@@ -2,6 +2,9 @@
 # Generalized from standalone-deep-v11/scripts/{preflight-validation.ps1, cloud-smoke.ps1, verify_auth.ps1}
 # (originals untouched; patterns only). ASCII-only, PS 5.1 compatible.
 #
+# QA_REQUIRE_DESKTOP=1: a missing mediagit-desktop.exe makes gate version-desktop False instead of SKIP
+# (set it for release campaigns, where the desktop app ships).
+#
 # Fixture generators (gen_chain_fixtures.py, gen_ml_fixtures.py, gen_vfx_fixtures.py) import,
 # on top of numpy (always required):
 #   gen_chain_fixtures.py : soundfile, PIL (Pillow), pygltflib
@@ -254,6 +257,40 @@ if ($fixturesPresent -and $pyOk -and $genReady["gen_chain_fixtures.py"]) {
 $fixturesGateOk = Test-Path $manifestFile
 Write-QaGate $Phase "preflight-hard-checks" (-not $hardFail) "binaries, selected backends, fixture generation, determinism"
 Write-QaGate $Phase "fixtures-present" $fixturesGateOk $manifestFile
+
+# --version of the server and the desktop app prints the Cargo version (c3dd2c81).
+# The expected value is read from the workspace Cargo.toml, never hard-coded. The desktop
+# binary is a GUI-subsystem exe, so it is run through Process with stdout redirected (a
+# plain `&` call would not wait for it or capture anything).
+function Get-QaVersionLine([string]$Exe) {
+  $p = New-Object System.Diagnostics.Process
+  $p.StartInfo.FileName = $Exe
+  $p.StartInfo.Arguments = "--version"
+  $p.StartInfo.UseShellExecute = $false
+  $p.StartInfo.RedirectStandardOutput = $true
+  $p.StartInfo.RedirectStandardError = $true
+  $p.StartInfo.CreateNoWindow = $true
+  try {
+    [void]$p.Start()
+    $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch { }; return "TIMEOUT" }
+    return ("$($so.Result)$($se.Result)").Trim()
+  } finally { $p.Dispose() }
+}
+$cargoText = [IO.File]::ReadAllText((Join-Path $QA.RepoRoot "Cargo.toml"))
+$wantVer = if ($cargoText -match '(?ms)^\[workspace\.package\]\s*\r?\n(?:(?!^\[).)*?^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "" }
+$desktopExe = Join-Path (Split-Path -Parent $QA.MGServer) "mediagit-desktop.exe"
+foreach ($bin in @(@{ n = "server"; exe = $QA.MGServer; name = "mediagit-server" }, @{ n = "desktop"; exe = $desktopExe; name = "mediagit-desktop" })) {
+  if (-not $wantVer) { Write-QaGate $Phase "version-$($bin.n)" $false "could not read workspace version from Cargo.toml"; continue }
+  if (-not (Test-Path $bin.exe)) {
+    # server absence is already a hard fail above; the desktop app is not part of every campaign
+    Write-QaGate $Phase "version-$($bin.n)" $(if ($bin.n -eq "desktop" -and $env:QA_REQUIRE_DESKTOP -ne "1") { "SKIP" } else { $false }) "not found at $($bin.exe) (QA_REQUIRE_DESKTOP=$($env:QA_REQUIRE_DESKTOP))"
+    continue
+  }
+  $line = Get-QaVersionLine $bin.exe
+  $ok = $line -eq "$($bin.name) $wantVer"
+  Write-QaGate $Phase "version-$($bin.n)" $ok "want='$($bin.name) $wantVer' got='$line'"
+}
 
 # The determinism check regenerates a full chain fixture set (~366MB) into work/ purely
 # to hash one svg; nothing downstream reads it.

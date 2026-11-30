@@ -266,6 +266,36 @@ test('B-08 Rebase: clean, conflict then continue, cancel', async () => {
   await closeTerm()
 })
 
+test('B-08b Rebase UPSTREAM BRANCH: refusals leave the current branch, then rebases BRANCH', async () => {
+  // The app's rebase panel only has "Rebase onto" (current branch), so the two-argument form is driven from the CLI.
+  const rec = await Recorder.start('B-08b', 'rebase-two-args')
+  const { repo, k, v2, f2 } = await seqRepo(rec, 'B-08b')
+  const head = () => readFileSync(join(repo, '.mediagit', 'HEAD'), 'utf8').trim()
+  const onMain = () => /refs\/heads\/main$/.test(head())
+  rec.check(onMain(), 'setup: on main', head())
+  await rec.step('Dirty tree: edit notes.txt (main and feat differ there), rebase main feat', async () => { writeFileSync(join(repo, 'notes.txt'), 'my unsaved edit\n') })
+  const dirty = await k.cli('rebase', 'main', 'feat')
+  rec.note(`dirty rebase: exit ${dirty.code} ${flat(dirty.stdout + dirty.stderr).slice(-300)}`)
+  rec.check(dirty.code !== 0, 'a dirty tree refuses the rebase')
+  rec.check(onMain(), 'the refusal happened before the switch: still on main', head())
+  rec.check(k.read('notes.txt') === 'my unsaved edit\n', 'the unsaved edit is untouched')
+  rec.check(k.left().length === 0, 'no operation left in progress', k.left().join(','))
+  await k.cli('reset', '--hard', 'HEAD')
+  const nobranch = await k.cli('rebase', 'main', 'no-such-branch')
+  rec.note(`missing branch: exit ${nobranch.code} ${flat(nobranch.stdout + nobranch.stderr).slice(-300)}`)
+  rec.check(nobranch.code !== 0 && onMain(), 'an unknown BRANCH is refused and the current branch stays put', head())
+  const ok = await k.cli('rebase', 'main', 'feat')
+  rec.note(`rebase main feat: exit ${ok.code} ${flat(ok.stdout + ok.stderr).slice(-300)}`)
+  rec.check(ok.code === 0, 'rebase main feat succeeds from a clean tree')
+  rec.check(/refs\/heads\/feat$/.test(head()), 'BRANCH (feat) is now the current branch', head())
+  const l = await k.log()
+  rec.check(l.map((c) => c.summary).join('|') === 'feat: photo|feat: extra art|v2 main moves on|v1 base' && l[2]?.oid === v2 && l[0]?.oid !== f2, 'feat now sits on top of main (rewritten onto v2)', l.map((c) => c.summary).join(' < '))
+  rec.check((await k.hash('art/banner.ai')) === (await corpus(banner(2))) && (await k.hash('art/extra.ai')) === (await corpus(banner(3))), 'files: main banner plus feat file, by hash')
+  rec.check(k.sweep('rebase two-arg'), 'no operation left in progress')
+  await rec.finish()
+  await closeTerm()
+})
+
 test('B-09 Cherry-pick: one, already applied, conflict, cancel, options', async () => {
   const rec = await Recorder.start('B-09', 'cherry-pick', { gui: true })
   const page = rec.page!

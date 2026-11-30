@@ -1,6 +1,11 @@
 import { test } from '@playwright/test'
 import { Recorder, closeTerm } from './rec'
-import { WORK } from './env'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { WORK, repoRoot } from './env'
+
+// [workspace.package] version of the repo root Cargo.toml, so a release never needs a spec edit.
+const VERSION = /\[workspace\.package\][^[]*?\nversion\s*=\s*"([^"]+)"/.exec(readFileSync(join(repoRoot, 'Cargo.toml'), 'utf8'))![1]!
 
 // Preflight 0.3: the harness itself. App frame, CLI frame, MP4, contact sheet, live capture.
 test('000 smoke: harness records the app and the CLI', async () => {
@@ -14,7 +19,7 @@ test('000 smoke: harness records the app and the CLI', async () => {
   rec.note(`body text: ${body.replace(/\n+/g, ' / ')}`)
   rec.check((await page.locator('#app *').count()) > 0 && !body.includes('ERR_CONNECTION'), 'the desktop exe renders the real UI (not a blank or error page)')
   const v = await rec.cli(WORK, ['--version'])
-  rec.check(v.stdout.includes('0.8.0-rc.1'), 'CLI reports 0.8.0-rc.1', v.stdout.trim())
+  rec.check(v.stdout.includes(VERSION), `CLI reports ${VERSION}`, v.stdout.trim())
   await rec.liveCapture(async () => {
     await page.mouse.move(300, 300)
     await new Promise((r) => setTimeout(r, 4000))

@@ -225,6 +225,19 @@ if (ShouldRun "SAFE10") {
   finally { Pop-Location }
 }
 
+# --- deleting the CURRENT branch must fail and leave it alone (7f3a75cd) ------
+
+if (ShouldRun "SAFE27") {
+  $sb = New-SafetySandbox "SAFE27"
+  $d = Invoke-MG $sb @("branch", "delete", "main") $Phase
+  $dD = Invoke-MG $sb @("branch", "delete", "-D", "main") $Phase
+  $list = (Invoke-MG $sb @("branch", "list") $Phase).Out
+  $survives = $list -match "(?m)^\s*\*\s*main\b"
+  $says = ($d.Out -match "(?i)current branch") -and ($dD.Out -match "(?i)current branch")
+  $pass = ($d.Exit -ne 0) -and ($dD.Exit -ne 0) -and $survives -and $says
+  Rec "SAFE27" "branch delete / -D of the current branch" $pass ("delete-exit={0} -D-exit={1} (both must be nonzero) main-still-current={2} says-current-branch={3}" -f $d.Exit, $dD.Exit, $survives, $says)
+}
+
 # --- commit must not author as nobody ----------------------------------------
 
 if (ShouldRun "SAFE11") {
@@ -669,6 +682,27 @@ if (ShouldRun "SAFE25") {
   $files = (Test-Path -LiteralPath (Join-Path $r "g.txt")) -and (Test-Path -LiteralPath (Join-Path $r "m.txt"))
   $pass = ($m.Exit -eq 0) -and $pending -and $mid -and ($cont.Exit -eq 0) -and $done -and $files
   Rec "SAFE25" "merge --no-commit is finished by merge --continue" $pass ("no-commit-exit={0} pending={1} head-held={2} continue-exit={3} merge-commit-made={4} both-sides-present={5}" -f $m.Exit, $pending, $mid, $cont.Exit, $done, $files)
+}
+
+# SAFE26: a protected branch can neither be renamed away nor be overwritten by a rename
+# (4e368c14, 977e17a4). Both must exit non-zero, say "protected" and change nothing.
+if (ShouldRun "SAFE26") {
+  $r = New-ForkRepo "SAFE26"
+  Invoke-MG $r @("branch", "create", "x") $Phase | Out-Null
+  $p1 = Invoke-MG $r @("branch", "protect", "feat") $Phase
+  $p2 = Invoke-MG $r @("branch", "protect", "main") $Phase
+  $mainTip = Get-HeadId $r
+  $tipOf = { param($b) ((Invoke-MG $r @("log", "--oneline", "-n", "1", $b) $Phase).Out.Trim() -split "\s+")[0] }
+  $xTip = & $tipOf "x"; $featTip = & $tipOf "feat"
+  $away = Invoke-MG $r @("branch", "rename", "feat", "feat-renamed") $Phase
+  $over = Invoke-MG $r @("branch", "rename", "-f", "x", "main") $Phase
+  $names = (Invoke-MG $r @("branch", "list") $Phase).Out
+  $unchanged = ($names -match "(?m)^\s*\*?\s*feat\s*$") -and ($names -notmatch "feat-renamed") -and ($names -match "(?m)^\s*\*?\s*x\s*$") -and ((Get-HeadId $r) -eq $mainTip) -and ((& $tipOf "x") -eq $xTip) -and ((& $tipOf "feat") -eq $featTip)
+  $cfgText = [IO.File]::ReadAllText((Join-Path $r ".mediagit\config.toml"))
+  $stillProtected = ($cfgText -match "\[protected_branches\.feat\]") -and ($cfgText -match "\[protected_branches\.main\]")
+  $says = ($away.Out -match "(?i)protected") -and ($over.Out -match "(?i)protected")
+  $pass = ($p1.Exit -eq 0) -and ($p2.Exit -eq 0) -and ($away.Exit -ne 0) -and ($over.Exit -ne 0) -and $unchanged -and $stillProtected -and $says
+  Rec "SAFE26" "branch rename away from / onto a protected branch" $pass ("protect-exit={0}/{1} rename-away-exit={2} rename-onto-exit={3} (both must be nonzero) branches-and-main/x/feat-tips-unchanged={4} feat+main-still-protected={6} says-protected={5}" -f $p1.Exit, $p2.Exit, $away.Exit, $over.Exit, $unchanged, $says, $stillProtected)
 }
 
 # --- summary -----------------------------------------------------------------

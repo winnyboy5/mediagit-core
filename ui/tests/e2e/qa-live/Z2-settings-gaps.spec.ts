@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { WORK } from './env'
 import { Recorder, closeTerm } from './rec'
-import { dialogText, flat, go, openRepo, toWelcome, visibleErrors } from './gui'
+import { dialogText, flat, go, openRepo, refocus, toWelcome, visibleErrors } from './gui'
 import { copyCorpus, walk } from './integrity'
 
 // Settings gaps from the first pass: repair from the app (T-06), encryption lock and unlock (T-08).
@@ -148,6 +148,48 @@ test('T-08b Encryption with a passphrase: lock, unlock, wrong passphrase', async
   rec.note(`CLI reset --hard with no passphrase given: exit ${noPass.code} ${flat(noPass.stdout + noPass.stderr).slice(-200)}`)
   const plain = walk(join(repo, '.mediagit'), () => false).filter((f) => statSync(f).size < 5e6).filter((f) => { const fd = openSync(f, 'r'); const buf = Buffer.alloc(Math.min(statSync(f).size, 5e6)); readSync(fd, buf, 0, buf.length, 0); closeSync(fd); return buf.includes(PASS) })
   rec.check(plain.length === 0, 'the passphrase is in no file under .mediagit', plain.join(', '))
+  await toWelcome(page)
+  await rec.finish(); await closeTerm()
+})
+
+test('T-08e Cancel on "Unlock this repository": refresh and focus stay quiet, Unlock asks again', async () => {
+  const rec = await Recorder.start('T-08e', 'unlock-cancel', { gui: true })
+  const page = rec.page!
+  const repo = fresh('T-08e')
+  const run = (...args: string[]) => rec.cli(repo, args, { env: NOKEY, quietFrame: true })
+  await run('init')
+  const PASS = 'Qa-Live!2026-passphrase'
+  const enc = page.getByTestId('encryption')
+  const dlg = page.getByRole('dialog')
+  const asking = () => dlg.getByText('Unlock this repository').first().isVisible().catch(() => false)
+  const unlockBtn = page.getByRole('button', { name: 'Unlock this repository' })
+
+  await toWelcome(page)
+  await rec.step('Open the project, turn on encryption with a passphrase, close the recovery code', async () => {
+    await openRepo(page, repo); await go(page, 'settings/security'); await page.waitForTimeout(2500)
+    await enc.getByRole('button', { name: 'Turn on encryption…' }).click(); await page.waitForTimeout(500)
+    await dlg.getByLabel('Passphrase (optional)').fill(PASS); await page.waitForTimeout(200)
+    await dlg.getByRole('button', { name: 'Turn on encryption', exact: true }).click(); await page.waitForTimeout(4000)
+    await dlg.getByText('I saved it').click(); await page.waitForTimeout(300)
+    await dlg.getByRole('button').last().click(); await page.waitForTimeout(1500)
+  })
+  await rec.step('Lock now, then include a new file so the key is needed', async () => {
+    await enc.getByRole('button', { name: 'Lock now' }).click().catch(() => {}); await page.waitForTimeout(800)
+    writeFileSync(join(repo, 'b.txt'), 'b.txt\n')
+    await go(page, 'files/changes'); await page.waitForTimeout(2500)
+    await page.getByRole('button', { name: 'Include all', exact: true }).click().catch(() => {}); await page.waitForTimeout(2500)
+  })
+  rec.check(await asking(), 'setup: the app asks to unlock the repository', await alerts(page))
+  await rec.step('Cancel the passphrase question', async () => { await dlg.getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(1000) })
+  rec.check(!(await asking()), 'Cancel closes the question')
+  await rec.step('Refresh the view and refocus the window, twice', async () => {
+    for (let i = 0; i < 2; i++) { await go(page, 'files/history'); await go(page, 'files/changes'); await refocus(page); await page.waitForTimeout(2500) }
+  })
+  rec.check(!(await asking()), 'refreshing and focusing do not ask again', `alerts ${await alerts(page)}`)
+  rec.check(await unlockBtn.isVisible().catch(() => false), 'the repository shows an Unlock action')
+  await rec.step('Click Unlock', async () => { await unlockBtn.click(); await page.waitForTimeout(1000) })
+  rec.check(await asking(), 'clicking Unlock asks for the passphrase again')
+  await rec.step('Cancel again and leave', async () => { await dlg.getByRole('button', { name: 'Cancel' }).click().catch(() => {}); await page.waitForTimeout(500) })
   await toWelcome(page)
   await rec.finish(); await closeTerm()
 })

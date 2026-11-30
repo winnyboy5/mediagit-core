@@ -28,6 +28,12 @@ $HEADER = @("row_id", "cmd", "class", "exit", "sec", "logRef")
 # Unroutable target for every server-bound row: TCP port 1 is reserved and nothing
 # listens on loopback there, so connects fail fast and deterministically.
 $DEAD_URL = "http://127.0.0.1:1/mx-repo"
+# coverage_matrix.tsv has no comment syntax (every line is a row), so rows that need a why carry
+# an optional 5th "note" column, which this runner ignores:
+#   remote add -f           ERROR: it now really fetches, and the dead URL makes the fetch fail
+#                           (the remote stays added). Success is gated by 06_remote remoteaddf-fetches.
+#   branch protect --require-reviews  USAGE: the flag was removed with the review feature. The
+#                           retired config keys are gated by 02_compat compat-legacy-protection-keys.
 
 Write-QaLog $Phase "matrix run starting, tier=$($QA.Tier)"
 
@@ -94,6 +100,8 @@ $posMap = @{
   "branch show" = @("feat"); "branch protect" = @("feat"); "branch list" = @(); "branch" = @()
   "tag create" = @("nt1"); "tag delete" = @("t1"); "tag show" = @("t1"); "tag verify" = @("t1"); "tag list" = @(); "tag" = @()
   "merge" = @("feat"); "rebase" = @("feat"); "cherry-pick" = @("HEAD"); "revert" = @("HEAD"); "reset" = @()
+  # restore asks before discarding; --yes after the path keeps the row from prompting (a flag row for --yes drops the duplicate)
+  "restore" = @("f1.svg", "--yes")
   "bisect start" = @(); "bisect good" = @(); "bisect bad" = @(); "bisect reset" = @(); "bisect skip" = @(); "bisect log" = @(); "bisect replay" = @("bisect.log"); "bisect" = @()
   "stash push" = @(); "stash save" = @("wip"); "stash pop" = @(); "stash apply" = @(); "stash drop" = @(); "stash list" = @(); "stash show" = @(); "stash clear" = @(); "stash" = @()
   "reflog" = @(); "reflog show" = @(); "reflog delete" = @("HEAD@{0}"); "reflog expire" = @()
@@ -149,6 +157,7 @@ $valMap = @(
   @{rx = 'date|expire'; v = "2026-01-01" },
   @{rx = 'branch|track'; v = "feat" },
   @{rx = 'ref|revision|commit|start|path'; v = "HEAD" },
+  @{rx = '^--source$'; v = "HEAD" },
   @{rx = 'author'; v = "QA <qa@test>" },
   @{rx = '.'; v = "x" }
 )

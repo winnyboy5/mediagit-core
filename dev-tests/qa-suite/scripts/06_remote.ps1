@@ -7,10 +7,11 @@
 #
 # Output: $QA.Logs\remote_results.tsv (backend, op, sizeMB, sec, MBps, parity, detail)
 
-# Usage: powershell -File 06_remote.ps1 [-Only gcrace|pullkill|lockowner]
+# Usage: powershell -File 06_remote.ps1 [-Only gcrace|pullkill|lockowner|remoteaddf]
 #   -Only gcrace : run ONLY the push+gc race gate (MinIO), skipping the backend matrix.
 #   -Only pullkill : run ONLY the interrupted-pull gates (local server).
 #   -Only lockowner : run ONLY the no-auth lock-owner unlock gates (local server).
+#   -Only remoteaddf : run ONLY the `remote add -f` fetch gate (local server).
 param(
   [string]$Only = ""
 )
@@ -559,6 +560,12 @@ if ((-not $Only) -or ($Only -eq "lockowner")) {
       if (-not $okB) { $script:AllPass = $false }
       # cleanup path / contract: --force by anyone still releases
       $lc2 = & $as "alice" @("lock", "create", "hero.psd")
+      # shorthand verb (f796ed93): `lock ls` lists like `lock list`; it used to become `lock create ls`
+      $lsh = & $as "alice" @("lock", "ls")
+      $lsl = & $as "alice" @("lock", "list")
+      $okLs = ($lc2.Exit -eq 0) -and ($lsh.Exit -eq 0) -and ($lsh.Out -match "hero\.psd") -and ($lsl.Out -match "hero\.psd") -and ($lsl.Out -notmatch '(?m)^ls\t') -and ($lsh.Out -notmatch '(?m)^ls\t')
+      Write-QaGate $Phase "lockshort-ls" $okLs ("create={0} lock-ls-exit={1} lists-hero.psd={2} no-lock-path-equals-ls={3}" -f $lc2.Exit, $lsh.Exit, ($lsh.Out -match "hero\.psd"), (($lsl.Out -notmatch '(?m)^ls\t') -and ($lsh.Out -notmatch '(?m)^ls\t')))
+      if (-not $okLs) { $script:AllPass = $false }
       $uf = & $as "bob" @("lock", "unlock", "hero.psd", "--force")
       $goneAfterForce = -not ((& $as "alice" @("lock", "list")).Out -match "hero\.psd")
       $okF = ($lc2.Exit -eq 0) -and ($uf.Exit -eq 0) -and $goneAfterForce
@@ -572,6 +579,50 @@ if ((-not $Only) -or ($Only -eq "lockowner")) {
     if ($null -ne $savedAuthor) { $env:MEDIAGIT_AUTHOR_NAME = $savedAuthor } else { Remove-Item Env:\MEDIAGIT_AUTHOR_NAME -EA SilentlyContinue }
     Stop-QaServer $lsrv
   }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: `remote add -f` really fetches (56ad1b02). It used to print "coming soon" and exit 0
+# with no remote refs. Seeds a server repo with two branches, adds it with -f to a fresh repo
+# and expects both remote-tracking branches to exist afterwards.
+# Usage: powershell -File 06_remote.ps1 -Only remoteaddf
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "remoteaddf")) {
+  $asrv = $null
+  try {
+    try { $asrv = Start-QaServer -Backend "local" -Phase $Phase }
+    catch {
+      if ("$_" -match "^SKIP:") { Write-QaGate $Phase "remoteaddf-all" "SKIP" "$_" }
+      else { Write-QaGate $Phase "remoteaddf-all" $false "server unavailable: $_"; $script:AllPass = $false }
+      $asrv = $null
+    }
+    if ($asrv) {
+      $aS = Join-Path $QA.Work "remote-addf-src"
+      $aD = Join-Path $QA.Work "remote-addf-dst"
+      foreach ($d in @($aS, $aD)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+      Invoke-MG $null @("init", $aS) $Phase | Out-Null
+      New-QaBinaryFixture (Join-Path $aS "m.bin") 1 64100
+      Invoke-MG $aS @("add", ".") $Phase | Out-Null
+      Invoke-MG $aS @("commit", "-m", "m") $Phase | Out-Null
+      Invoke-MG $aS @("branch", "create", "feat") $Phase | Out-Null
+      Invoke-MG $aS @("remote", "add", "origin", $asrv.Url) $Phase | Out-Null
+      $p1 = Invoke-MG $aS @("push", "origin", "main") $Phase
+      $p2 = Invoke-MG $aS @("push", "origin", "feat") $Phase
+      Invoke-MG $null @("init", $aD) $Phase | Out-Null
+      $rl0 = Invoke-MG $aD @("branch", "list", "-r") $Phase
+      $none = ($rl0.Exit -eq 0) -and ($rl0.Out -notmatch "origin/")
+      $af = Invoke-MG $aD @("remote", "add", "-f", "origin", $asrv.Url) $Phase
+      $rl = Invoke-MG $aD @("branch", "list", "-r") $Phase
+      $refs = ($rl.Out -match "origin/main") -and ($rl.Out -match "origin/feat")
+      $stub = $af.Out -match "(?i)coming soon"
+      $okAf = ($p1.Exit -eq 0) -and ($p2.Exit -eq 0) -and $none -and ($af.Exit -eq 0) -and $refs -and (-not $stub)
+      Write-QaGate $Phase "remoteaddf-fetches" $okAf ("push={0}/{1} no-remote-refs-before={2} add-f-exit={3} origin/main+origin/feat-exist={4} coming-soon-stub={5}" -f $p1.Exit, $p2.Exit, $none, $af.Exit, $refs, $stub)
+      if (-not $okAf) { $script:AllPass = $false }
+    }
+  } catch {
+    Write-QaGate $Phase "remoteaddf-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  } finally { Stop-QaServer $asrv }
 }
 
 Write-QaLog $Phase "=== 06_remote done: overall=$(if ($script:AllPass) { 'PASS' } else { 'FAIL' }) ==="

@@ -63,7 +63,7 @@ media info	-(bare invocation)	no	OK
 media info	--json	no	OK
 remote	-(bare invocation)	no	OK
 remote add	-(bare invocation)	no	OK
-remote add	-f,--fetch	no	OK
+remote add	-f,--fetch	no	ERROR	note: it really fetches; the dead URL fails the fetch, remote stays added. Success is gated by 06_remote remoteaddf-fetches
 remote remove	-(bare invocation)	no	ERROR
 remote list	-(bare invocation)	no	OK
 remote list	-v,--verbose	no	OK
@@ -94,7 +94,7 @@ branch rename	-(bare invocation)	no	OK
 branch rename	-f,--force	no	OK
 branch show	-(bare invocation)	no	OK
 branch protect	-(bare invocation)	no	OK
-branch protect	--require-reviews	no	OK
+branch protect	--require-reviews	no	USAGE	note: flag removed with the review feature; retired config keys are gated by 02_compat compat-legacy-protection-keys
 branch protect	--unprotect	no	OK
 tag	-(bare invocation)	no	OK
 tag list	-(bare invocation)	no	OK
@@ -307,3 +307,8 @@ auth admin list-grants	-(bare invocation)	no	EXPECTED-ERR
 auth admin list-grants	--server	yes	EXPECTED-ERR
 auth admin repo-access	-(bare invocation)	no	EXPECTED-ERR
 auth admin repo-access	--server	yes	EXPECTED-ERR
+restore	-(bare invocation)	no	OK
+restore	--source	yes	OK
+restore	--delete-new	no	OK
+restore	-y,--yes	no	OK
+restore	-q,--quiet	no	OK
