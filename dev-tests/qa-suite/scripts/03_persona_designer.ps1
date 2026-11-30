@@ -207,7 +207,7 @@ function Run-D3 {
   Edit-BytesInPlace $dest 303
   $modifiedHash = Get-QaHash $dest
 
-  $sp = Invoke-MG $repo @("stash", "push", "wip-ai-edit") $Phase
+  $sp = Invoke-MG $repo @("stash", "push", "-m", "wip-ai-edit") $Phase
   Add-Row $id "stash-push" "stash push" "exit 0" $sp.Exit $(if ($sp.Exit -eq 0) { "PASS" } else { "FAIL" }) $sp.Sec ""
   Assert-HashEq $id "restored-to-head" $headHash (Get-QaHash $dest) "working tree after stash push"
 
