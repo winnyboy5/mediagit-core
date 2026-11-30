@@ -206,6 +206,8 @@ function Write-QaFault([string]$Context, $ErrorRecord) {
 # -StdIn: lines fed to the child's stdin in order (one dialoguer Input/Password
 # prompt per line), for driving interactive commands like `mediagit auth login`
 # non-interactively. Omit (default) for every existing non-interactive call.
+# @("") still redirects (one empty line): the child must never inherit the
+# launcher's console, or a hidden-console launch reaches a real prompt.
 # How long to wait for a dead child's pipes to reach EOF before declaring the
 # handles leaked. Generous - this is a backstop against an inherited handle, not
 # a throughput knob - but finite, which is the whole point.
@@ -223,7 +225,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   $proc.StartInfo.UseShellExecute = $false
   $proc.StartInfo.RedirectStandardOutput = $true
   $proc.StartInfo.RedirectStandardError = $true
-  if ($StdIn) { $proc.StartInfo.RedirectStandardInput = $true }
+  if ($null -ne $StdIn) { $proc.StartInfo.RedirectStandardInput = $true }
   $proc.StartInfo.CreateNoWindow = $true
 
   # try/finally Dispose(): Process (and the pipe handles behind StandardOutput/
@@ -252,7 +254,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   try {
     $proc.Start() | Out-Null
     $started = $true
-    if ($StdIn) {
+    if ($null -ne $StdIn) {
       $stage = "stdin"
       foreach ($line in $StdIn) { $proc.StandardInput.WriteLine($line) }
       $proc.StandardInput.Close()

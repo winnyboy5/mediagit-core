@@ -361,8 +361,8 @@ impl RemoteCmd {
         } = action
         {
             output::ensure_interactive("repository delete confirmation (pass --yes)")?;
-            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-                anyhow::bail!("stdin is not a terminal; pass --yes to delete '{name}'");
+            if !output::can_prompt() {
+                anyhow::bail!("not a terminal; pass --yes to delete '{name}'");
             }
             let confirmed = dialoguer::Confirm::new()
                 .with_prompt(format!("Delete hosted repository '{name}'?"))

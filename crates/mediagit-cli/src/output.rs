@@ -65,6 +65,14 @@ pub fn ensure_interactive(what: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A y/N prompt can run: dialoguer reads stdin and draws on stderr, so both
+/// must be terminals. Checking stdin alone lets a console-stdin run with
+/// redirected output reach dialoguer, which fails with a bare "not a terminal".
+pub fn can_prompt() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
 static SECRET_STDIN: AtomicBool = AtomicBool::new(false);
 
 /// `--secret-stdin` (requires `--machine`): secret prompts read one line each

@@ -46,7 +46,7 @@ Also delete named files that are not in the source version. They are gone for
 good.
 
 #### `-y`, `--yes`
-Do not ask. Required with `--machine` and when stdin is not a terminal.
+Do not ask. Required with `--machine` and when not run in a terminal.
 
 #### `-q`, `--quiet`
 Print nothing on success.

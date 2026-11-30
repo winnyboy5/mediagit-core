@@ -272,8 +272,8 @@ impl RestoreCmd {
         delete: &[(&String, &Step)],
     ) -> Result<()> {
         output::ensure_interactive("restore confirmation (pass --yes)")?;
-        if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-            anyhow::bail!("stdin is not a terminal; pass --yes to restore without asking");
+        if !output::can_prompt() {
+            anyhow::bail!("not a terminal; pass --yes to restore without asking");
         }
         let size = |k: &str| {
             std::fs::metadata(repo_root.join(k))

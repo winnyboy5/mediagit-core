@@ -1217,7 +1217,7 @@ function Check-37-RestorePerFileDiscard {
   New-QaTextCommit $repo "b.txt" "b saved`n" "b"
   $aP = Join-Path $repo "a.txt"; $bP = Join-Path $repo "b.txt"; $nP = Join-Path $repo "n.txt"
   [IO.File]::WriteAllText($aP, "a EDITED`n"); [IO.File]::WriteAllText($bP, "b EDITED`n")
-  # No --yes and stdin is not a terminal (closed stdin): refused before any file is touched.
+  # No --yes and stdin is not a terminal (piped empty stdin, never the launcher console): refused before any file is touched.
   $ask = Invoke-MG $repo @("restore", "--", "a.txt") $Phase 120 @("")
   $refused = ($ask.Exit -ne 0) -and ($ask.Out -match "--yes") -and ([IO.File]::ReadAllText($aP) -eq "a EDITED`n")
   $yes = Invoke-MG $repo @("restore", "--yes", "--", "a.txt") $Phase

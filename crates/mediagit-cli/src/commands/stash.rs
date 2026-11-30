@@ -884,19 +884,15 @@ impl StashCmd {
             // Prompt for confirmation — fall back gracefully when stdin is not a terminal
             use dialoguer::Confirm;
             crate::output::ensure_interactive("stash clear confirmation")?;
-            let confirmed = match Confirm::new()
+            if !crate::output::can_prompt() {
+                anyhow::bail!(
+                    "not a terminal. Use 'mediagit stash clear --force' to clear without confirmation."
+                );
+            }
+            let confirmed = Confirm::new()
                 .with_prompt("Clear all stash entries?")
                 .default(false)
-                .interact()
-            {
-                Ok(answer) => answer,
-                Err(_) => {
-                    // Non-interactive context (pipe, script, CI) — require --force to proceed
-                    anyhow::bail!(
-                        "stdin is not a terminal. Use 'mediagit stash clear --force' to clear without confirmation."
-                    );
-                }
-            };
+                .interact()?;
 
             if !confirmed {
                 println!("Cancelled");

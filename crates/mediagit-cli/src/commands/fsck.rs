@@ -669,9 +669,9 @@ impl FsckCmd {
 
         if !self.yes {
             output::ensure_interactive("fsck --purge-quarantine confirmation (pass --yes)")?;
-            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            if !output::can_prompt() {
                 anyhow::bail!(
-                    "stdin is not a terminal; pass --yes to delete {} quarantined cop(ies)",
+                    "not a terminal; pass --yes to delete {} quarantined cop(ies)",
                     entries.len()
                 );
             }

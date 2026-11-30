@@ -1804,6 +1804,9 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
             // Auto mode skips the prompt — it runs unattended.
             if unreachable.len() > 100 && !opts.yes && !opts.auto {
                 crate::output::ensure_interactive("gc confirmation")?;
+                if !crate::output::can_prompt() {
+                    anyhow::bail!("not a terminal; pass --yes to delete without asking");
+                }
                 let confirmed = Confirm::new()
                     .with_prompt(format!(
                         "Delete {} unreachable objects ({})? This action cannot be undone.",
