@@ -3813,6 +3813,21 @@ impl ObjectDatabase {
                 "cannot verify chunk delta {chunk_id}: base {base_id} unreadable"
             ))
         })?;
+        self.write_chunk_delta_over_base(chunk_id, base_id, compressed_delta_bytes, base)
+            .await
+    }
+
+    /// [`Self::write_chunk_delta`] for a caller that already holds the base's
+    /// bytes. The server needs this for a base stored in a cloud pack: the pack
+    /// index lives in the server, not here, so `get_chunk` cannot find it.
+    /// `base` must be the decompressed bytes of `base_id`.
+    pub async fn write_chunk_delta_over_base(
+        &self,
+        chunk_id: &Oid,
+        base_id: &Oid,
+        compressed_delta_bytes: &[u8],
+        base: Vec<u8>,
+    ) -> anyhow::Result<()> {
         let smart = self.smart_compressor.clone();
         let compressor = self.compressor.clone();
         let payload = compressed_delta_bytes.to_vec();

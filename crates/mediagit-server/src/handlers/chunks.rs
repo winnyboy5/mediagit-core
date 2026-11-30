@@ -1113,16 +1113,98 @@ pub async fn upload_chunk_delta(
     // The client sends a chain's deltas in no fixed order. A base that is not
     // stored yet cannot be verified against: answer "failed dependency" and
     // store nothing, and the client retries after the base has landed.
-    if !odb.chunk_exists(&base_oid).await.unwrap_or(false) {
-        tracing::debug!(
-            repo = %repo,
-            chunk_id = %chunk_id,
-            base = %base_hex,
-            "Chunk-delta upload deferred: base chunk not stored yet"
-        );
-        return Err(StatusCode::FAILED_DEPENDENCY);
-    }
-    if let Err(e) = odb.write_chunk_delta(&chunk_oid, &base_oid, &body).await {
+    //
+    // "Stored" includes a cloud pack. `/packs/complete` records packed chunks
+    // in `state.pack_index` only, so `odb.chunk_exists` never sees them -- and
+    // cloud packs are the default push path, so every delta over a freshly
+    // packed base got 424 forever (GA 20261201-ga-080rc1-6).
+    let packed_base = if odb.chunk_exists(&base_oid).await.unwrap_or(false) {
+        None
+    } else {
+        {
+            let idx = state.pack_index.read().await;
+            if !idx.contains_key(&repo) {
+                drop(idx);
+                load_jsonl_index(&state, &repo, &repo_path).await?;
+            }
+        }
+        let loc = {
+            let idx = state.pack_index.read().await;
+            // Index keys are lowercase; the header passed validation in any case.
+            idx.get(&repo)
+                .and_then(|m| m.get(&base_oid.to_hex()))
+                .cloned()
+        };
+        let Some(loc) = loc.filter(|l| l.length >= 5) else {
+            tracing::debug!(
+                repo = %repo,
+                chunk_id = %chunk_id,
+                base = %base_hex,
+                "Chunk-delta upload deferred: base chunk not stored yet"
+            );
+            return Err(StatusCode::FAILED_DEPENDENCY);
+        };
+        let storage = get_or_init_storage(&state, &repo_path).await?;
+        // Skip the 5-byte pack entry header [type:1][size:4], as the proxy read does.
+        let compressed = storage
+            .get_range(
+                &format!("packs/{}", loc.pack_oid),
+                loc.offset + 5,
+                (loc.length as u64) - 5,
+            )
+            .await
+            .map_err(|e| {
+                tracing::error!(repo = %repo, base = %base_hex, error = %e, "Cannot read packed delta base");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?;
+        let compressor = Arc::new(crate::handlers::repo_compressor(&state, &repo_path)?);
+        let bytes = tokio::task::spawn_blocking(move || compressor.decompress(&compressed))
+            .await
+            .map_err(|e| {
+                tracing::error!(repo = %repo, base = %base_hex, error = %e, "Packed delta base decompress task failed");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?
+            .map_err(|e| {
+                tracing::error!(repo = %repo, base = %base_hex, error = %e, "Cannot decompress packed delta base");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?;
+        // Only the rebuilt target is hashed later, and a delta can be built to
+        // rebuild the right target from wrong base bytes. Its stored meta would
+        // then name a base it does not apply to, breaking every later read. So
+        // the base must be what its id says, whether or not its pack has been
+        // verified yet. A mismatch is a corrupt pack entry: evict it so the
+        // next push re-uploads the base, and answer 500 (not 424, which the
+        // client would retry against the same bytes).
+        if Oid::hash(&bytes) != base_oid {
+            tracing::error!(
+                repo = %repo,
+                base = %base_hex,
+                pack = %loc.pack_oid,
+                "Packed delta base does not match its id; evicting the pack entry"
+            );
+            if let Err(status) = crate::handlers::repo::evict_pack_entries(
+                &state,
+                &repo_path,
+                &repo,
+                &loc.pack_oid,
+                &[base_oid.to_hex()],
+            )
+            .await
+            {
+                tracing::warn!(repo = %repo, pack = %loc.pack_oid, ?status, "Failed to evict corrupt pack entry");
+            }
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+        Some(bytes)
+    };
+    let written = match packed_base {
+        Some(base) => {
+            odb.write_chunk_delta_over_base(&chunk_oid, &base_oid, &body, base)
+                .await
+        }
+        None => odb.write_chunk_delta(&chunk_oid, &base_oid, &body).await,
+    };
+    if let Err(e) = written {
         tracing::warn!(
             repo = %repo,
             chunk_id = %chunk_id,
@@ -2519,5 +2601,133 @@ mod download_chunk_streaming_tests {
             content.as_slice(),
             "streamed body must be byte-identical to the stored chunk"
         );
+    }
+}
+
+/// A chunk-delta whose base chunk lives in a cloud pack (registered through
+/// `/packs/complete`, so only in `state.pack_index`, never loose) must be
+/// accepted. Cloud packs are the DEFAULT push path, so a base that lands there
+/// is the common case, not an edge: answering 424 forever made a fresh push
+/// fail with "the server is missing the base chunk" (GA 20261201-ga-080rc1-6).
+#[cfg(test)]
+mod upload_chunk_delta_packed_base_tests {
+    use super::*;
+
+    struct Case {
+        _tmp: tempfile::TempDir,
+        state: Arc<AppState>,
+        repo: String,
+        repo_path: std::path::PathBuf,
+        base_id: Oid,
+        target_id: Oid,
+        status: Result<StatusCode, StatusCode>,
+    }
+
+    /// The pack entry is filed under the real base's id. It holds the base
+    /// itself, or (`packed_is_base == false`) other bytes; the delta is built
+    /// against whatever the entry holds.
+    async fn upload_over_packed(packed_is_base: bool) -> Case {
+        let repo = "test-repo".to_string();
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let storage = get_or_init_storage(&state, &repo_path).await.unwrap();
+
+        let base = b"base chunk bytes, long enough to delta against. ".repeat(64);
+        let wrong = b"other bytes that are NOT the base the id names!! ".repeat(64);
+        let target = [base.as_slice(), b" version two tail".as_slice()].concat();
+        let (base_id, target_id) = (Oid::hash(&base), Oid::hash(&target));
+        // A corrupt or forged entry: bytes X under the base's id, with a delta
+        // that rebuilds the right target from X. Only a base-hash check stops it.
+        let packed: &[u8] = if packed_is_base { &base } else { &wrong };
+
+        // Base only in a pack + pack_index, exactly as `complete_pack` leaves it.
+        let mut entry = vec![0u8; 5]; // [type:1][size:4] header
+        entry.extend_from_slice(&SmartCompressor::new().compress(packed).unwrap());
+        let pack_oid = "d".repeat(64);
+        storage
+            .put(&format!("packs/{pack_oid}"), &entry)
+            .await
+            .unwrap();
+        state
+            .pack_index
+            .write()
+            .await
+            .entry(repo.clone())
+            .or_default()
+            .insert(
+                base_id.to_hex(),
+                PackLoc {
+                    pack_oid,
+                    offset: 0,
+                    length: entry.len() as u32,
+                    compressed_hash: None,
+                },
+            );
+
+        let delta = mediagit_compression::Compressor::compress(
+            &mediagit_compression::ZlibCompressor::default_level(),
+            &mediagit_versioning::DeltaEncoder::encode(packed, &target).to_bytes(),
+        )
+        .unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(DELTA_BASE_HEADER, base_id.to_hex().parse().unwrap());
+
+        let status = upload_chunk_delta(
+            Path((repo.clone(), target_id.to_hex())),
+            State(Arc::clone(&state)),
+            None,
+            headers,
+            Bytes::from(delta),
+        )
+        .await;
+        Case {
+            _tmp: tmp,
+            state,
+            repo,
+            repo_path,
+            base_id,
+            target_id,
+            status,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delta_whose_base_is_in_a_cloud_pack_is_stored() {
+        let c = upload_over_packed(true).await;
+        assert_eq!(
+            c.status,
+            Ok(StatusCode::CREATED),
+            "a base stored in a cloud pack is stored; 424 here is permanent"
+        );
+        let odb = get_or_init_odb(&c.state, &c.repo_path).await.unwrap();
+        assert!(
+            odb.chunk_exists(&c.target_id).await.unwrap(),
+            "201 must mean the delta was stored"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_packed_base_that_does_not_match_its_id_is_refused_and_evicted() {
+        let c = upload_over_packed(false).await;
+        assert_eq!(
+            c.status,
+            Err(StatusCode::INTERNAL_SERVER_ERROR),
+            "wrong base bytes must not be accepted (not 424: retrying cannot help)"
+        );
+        let odb = get_or_init_odb(&c.state, &c.repo_path).await.unwrap();
+        assert!(
+            !odb.chunk_exists(&c.target_id).await.unwrap(),
+            "nothing may be stored over a base that is not what its id says"
+        );
+        let still_indexed = c
+            .state
+            .pack_index
+            .read()
+            .await
+            .get(&c.repo)
+            .is_some_and(|m| m.contains_key(&c.base_id.to_hex()));
+        assert!(!still_indexed, "the corrupt pack entry is evicted");
     }
 }

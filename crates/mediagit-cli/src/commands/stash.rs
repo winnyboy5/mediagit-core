@@ -881,7 +881,7 @@ impl StashCmd {
         let mediagit_dir = repo_root.join(".mediagit");
 
         if !opts.force {
-            // Prompt for confirmation — fall back gracefully when stdin is not a terminal
+            // Prompt for confirmation; off a terminal, refuse and name --force
             use dialoguer::Confirm;
             crate::output::ensure_interactive("stash clear confirmation")?;
             if !crate::output::can_prompt() {
