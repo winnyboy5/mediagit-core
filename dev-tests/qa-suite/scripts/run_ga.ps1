@@ -167,5 +167,14 @@ Write-QaLinkSummary -LogDir $logDir
 Write-Host "`n=== transfer health per backend (sustained reads, not handshakes) ==="
 Write-QaTransferHealth -LogDir $logDir
 
+# Standing rule: the AWS, GCS and Azure stores hold test data only and are
+# emptied after EVERY campaign. The cleaner re-lists to prove empty and refuses
+# (exit 81) while any mediagit process still runs. It does not change the GA
+# verdict; CLOUD_CLEAN_EXIT is reported beside it and must be 0.
+Write-Host "`n=== cloud cleanup ==="
+& powershell -NoProfile -File (Join-Path $PSScriptRoot "clean_after_run_cloud.ps1")
+$cleanCode = $LASTEXITCODE
+
 [void][Win32.Power]::SetThreadExecutionState($ES_CONTINUOUS)
-Write-Host "`nGA_DONE exit=$code"
+Write-Host "`nCLOUD_CLEAN_EXIT=$cleanCode"
+Write-Host "GA_DONE exit=$code"
