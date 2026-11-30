@@ -108,7 +108,7 @@ try {
     Invoke-MG $src @("push", "origin") $Phase | Out-Null
 
     $pull = Profile-Op "pull"  $clone @("pull") $payloadMB
-    $gc = Profile-Op "gc"    $src @("gc") $payloadMB
+    $gc = Profile-Op "gc"    $src @("gc", "-y") $payloadMB
 
     # ---- Gate 1: bench counters are live on the DEFAULT path ----
     # throughput_mbs silently read 0 on the default push/pull path until the pack-mode
