@@ -235,14 +235,30 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
     a.push({ ok: this.pageErrors.length === 0, what: 'ambient: no page errors', detail: this.pageErrors.slice(0, 8).join(' | ') })
     a.push({ ok: this.cliNoise.length === 0, what: 'ambient: no panic or backtrace in CLI output', detail: this.cliNoise.join(' | ') })
     const stray = () => pidsOf('mediagit.exe').filter((p) => !this.mgBefore.includes(p))
+    const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
     // Describe each stray while it is still alive: it can exit between the last poll and the report.
     const seen = new Map<number, string>()
-    const note = () => { for (const p of stray()) if (!seen.has(p)) seen.set(p, describePid(p)) }
-    note()
-    // children of a just-closed app/server need a moment to exit
-    for (let i = 0; i < 20 && stray().length; i++) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); note() }
+    const note = (pids: number[]) => { for (const p of pids) if (!seen.has(p)) seen.set(p, describePid(p)) }
+    // An orphan is a process that STAYS. The app is shared across cases and watches the open
+    // repo: a case that changes files makes it re-read status a debounce later, a mediagit.exe
+    // that lives for milliseconds. One sample caught such a call mid-flight and failed H-02
+    // twice ("ORPHAN gone": it had exited before it could be described). So a pid counts only
+    // when it is present in two samples a second apart; children of a just-closed app/server
+    // get up to ~10 s to exit, as before. A real orphan never exits, so it is still caught.
+    let orphans: number[] = []
+    for (let i = 0; i < 10; i++) {
+      const first = stray()
+      note(first)
+      if (!first.length) { orphans = []; break }
+      sleep(1000)
+      const second = stray()
+      note(second)
+      orphans = first.filter((p) => second.includes(p))
+      // Stop only when nothing is left: a pid that appeared between the samples (a fresh
+      // orphan) must be judged by the next pair, not waved through by an empty overlap.
+      if (!second.length) break
+    }
     for (const [p, d] of seen) this.line(`STRAY ${p} ${d}`)
-    const orphans = stray()
     a.push({ ok: orphans.length === 0, what: 'ambient: no orphan mediagit.exe', detail: orphans.join(',') })
     // Say what each orphan is: command line, start time, and whether its parent is alive (and what it is).
     for (const pid of orphans) this.line(`ORPHAN ${describePid(pid)}`)
