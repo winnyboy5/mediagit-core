@@ -9,7 +9,7 @@
 
 ## 🎯 Status
 
-**Version**: v0.8.0-rc.1, GA-validated, not yet tagged (the changes since v0.7.0-rc.1 are listed under Unreleased in the [CHANGELOG](CHANGELOG.md)). Latest tagged release: v0.7.0-rc.1 (gc data-safety fixes for concurrent push and add, interrupted-pull recovery, a faster `status`, cherry-pick/revert/rebase empty-commit fixes, Windows fixes; see [CHANGELOG](CHANGELOG.md)). Previous release: v0.6.0-rc.1.
+**Version**: v0.8.0-rc.1 (December 1, 2026): the MediaGit desktop app (preview), plus CLI and server fixes, among them a push that could fail with "the server is missing the base chunk"; see [CHANGELOG](CHANGELOG.md). Previous release: v0.7.0-rc.1 (gc data-safety fixes for concurrent push and add, interrupted-pull recovery, a faster `status`, cherry-pick/revert/rebase empty-commit fixes, Windows fixes). Before it: v0.6.0-rc.1.
 **Status**: 🚧 **RELEASE CANDIDATE**
 **Features**: 100% complete (all P0–P3 items from the rc.3 feature-completeness sprint implemented — a closed batch, distinct from the forward-looking backlog in [FUTURE_TODOS.md](FUTURE_TODOS.md), which reuses the same P0–P3 labels as effort/impact tiers for planned work)
 **Last Validated**: December 1, 2026 (v0.8.0-rc.1) — two consecutive SCALE QA campaigns on the same binaries, `20261201-ga-080rc1-12` and `20261201-ga-080rc1-13`, **330 gates each: 329 pass, 0 failures, 1 skip**, across MinIO, AWS S3, Azure Blob, GCS and local; then the live desktop campaign `qalive-080rc1-2` (the real app and CLI driven end to end), **85 cases: 85 pass, 0 failures, 0 skips**. The skip is `A8-disk-full`, which needs an elevated shell to attach a size-capped volume. Previous release v0.7.0-rc.1 was validated on November 3, 2026 by campaign `20261103-ga-070rc1-9` (292 gates, 0 failures, 1 skip). Before it, v0.6.0-rc.1 was validated on October 23, 2026 by campaigns `ga-060rc1-1` and `ga-060rc1-2` (279 gates, 0 failures, 1 skip).
@@ -931,4 +931,4 @@ Special thanks to:
 
 **Made with 🦀 and ❤️ by Aswin Krishnamoorthy**
 
-**Status**: Release Candidate | **Version**: v0.8.0-rc.1 (in development; latest tag v0.7.0-rc.1) | **Updated**: November 19, 2026 | **Cloud-Validated**: QA campaign `20261103-ga-070rc1-9` 291 pass, 0 failures, 1 skip; `20261103-ga-070rc1-8` plus a `10_scale` rerun (34 / 34) ✅
+**Status**: Release Candidate | **Version**: v0.8.0-rc.1 | **Updated**: December 1, 2026 | **Cloud-Validated**: QA campaigns `20261201-ga-080rc1-12` and `-13` 329 pass, 0 failures, 1 skip each; live desktop campaign `qalive-080rc1-2` 85 / 85 ✅

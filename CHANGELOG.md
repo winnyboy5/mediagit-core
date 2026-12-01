@@ -5,7 +5,11 @@ All notable changes to MediaGit will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v0.8.0-rc.1] - Unreleased
+## [v0.8.0-rc.1] - 2026-12-01
+
+Validated by two consecutive SCALE QA campaigns on the same binaries
+(`20261201-ga-080rc1-12` and `-13`: 330 gates each, 329 pass, 0 failures, 1 skip)
+and the live desktop campaign `qalive-080rc1-2` (85 cases, all pass).
 
 The headline is the **MediaGit desktop app** (preview). It drives the same
 `mediagit` program as the command line, so nothing it does is different from the
@@ -163,6 +167,8 @@ changes fix real bugs.
 
 ### Fixed
 
+- **A fresh push no longer fails with "the server is missing the base chunk".** When a chunk delta's base chunk had just landed in a cloud pack (the default push path), the server only looked for the base as a loose chunk and answered "not stored yet" forever, so the push stopped. The server now finds the base in the pack, checks that its bytes match its id, and stores the delta; a pack entry whose bytes do not match is removed and the upload fails instead of storing a delta that could never be read. Whether a push hit this depended on which chunks were packed, so the same push could pass one day and fail the next.
+- **Confirmations without a terminal name the flag to use.** `restore`, `fsck --purge-quarantine`, `remote repos delete`, `gc` (over 100 unreachable objects) and `stash clear` failed with a bare "IO error: not a terminal" when the output was redirected but the input was a console; they now refuse before showing anything and say to pass `--yes` (`--force` for `stash clear`). `restore` no longer prints "Your edits to these files are lost" before refusing.
 - **Staged new files are carried, not deleted or overwritten, by every checkout.** Branch switch, a fast-forward merge or pull, and bisect keep a file you added but did not commit, also when the target version lacks it. A merge, pull merge, rebase, cherry-pick or revert that can stop part-way refuses to start while any change is staged (see the next entry). The only refusal is when the target has a *different* file at that path: the command then stops with the error code `would_overwrite`, names the files and writes nothing. The app shows plain words with no Retry button. `reset --hard` stays destructive and discards such a file. A refused branch switch also leaves HEAD where it was.
 - **`commit` no longer builds on the wrong parent during a stopped operation.** While a merge, rebase, cherry-pick or revert waits on a conflict, or a bisect is running, `commit` refuses and names the next command (`--continue` / `--abort`, or `bisect reset`). After `merge --no-commit`, finish with `merge --continue`. The app disables Save while a step is stopped.
 - **`bisect` no longer overwrites your edits, and `bisect reset` puts the folder back.** `start`, `good`, `bad`, `skip` and `reset` refuse, and name the files, when you edited a tracked file or the next version would replace a staged file. `bisect reset` removes files that only existed in a version it tested and keeps your untracked files. To leave, undo the edits (restore the files) or copy them elsewhere, then `bisect reset`.
@@ -3131,7 +3137,9 @@ throughput improvements, pack negotiation fixes, and several cloud-backend bug f
 - Dependency security audits in CI
 - Encryption at rest with Argon2 key derivation
 
-[Unreleased]: https://github.com/winnyboy5/mediagit-core/compare/v0.6.0-rc.1...HEAD
+[Unreleased]: https://github.com/winnyboy5/mediagit-core/compare/v0.8.0-rc.1...HEAD
+[v0.8.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.7.0-rc.1...v0.8.0-rc.1
+[v0.7.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.6.0-rc.1...v0.7.0-rc.1
 [v0.6.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.5.0-rc.1...v0.6.0-rc.1
 [v0.5.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.4.0-rc.1...v0.5.0-rc.1
 [v0.4.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.3.0-rc.5...v0.4.0-rc.1
