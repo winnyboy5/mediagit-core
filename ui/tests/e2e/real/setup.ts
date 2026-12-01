@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -44,6 +44,9 @@ function freePort(): Promise<number> {
   })
 }
 
+// A probe throws this to abort waitFor at once (e.g. the process it waits on has died).
+class FatalProbeError extends Error {}
+
 async function waitFor(what: string, ms: number, probe: () => Promise<boolean>) {
   const end = Date.now() + ms
   let last = ''
@@ -51,6 +54,7 @@ async function waitFor(what: string, ms: number, probe: () => Promise<boolean>) 
     try {
       if (await probe()) return
     } catch (e) {
+      if (e instanceof FatalProbeError) throw e
       last = String(e)
     }
     await new Promise((r) => setTimeout(r, 500))
@@ -109,6 +113,8 @@ export default async function globalSetup() {
     return p
   }
 
+  let app: ChildProcess | undefined
+  let appExit = 'desktop app not started'
   try {
     // --- local server: a bare repo dir with a filesystem backend, as the QA suite does ---
     const srvDir = join(root, 'server')
@@ -168,7 +174,7 @@ export default async function globalSetup() {
 
     // --- desktop app with a CDP port on its WebView2 ---
     const wvData = join(root, 'webview2')
-    start(exe, [], 'desktop', {
+    app = start(exe, [], 'desktop', {
       MEDIAGIT_DESKTOP_CLI: cli,
       // W5: the app starts its own local server from an isolated data folder.
       MEDIAGIT_DESKTOP_SERVER: server,
@@ -178,9 +184,33 @@ export default async function globalSetup() {
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
       WEBVIEW2_USER_DATA_FOLDER: wvData,
     })
-    await waitFor(`CDP on :${cdpPort} (is another app already using it?)`, 60_000, () => up(`http://127.0.0.1:${cdpPort}/json/version`))
+    appExit = 'desktop app still running'
+    app.once('exit', (c, s) => {
+      // Code 0 right after start is usually the single-instance plugin handing off to a
+      // MediaGit desktop that is already open (it focuses that window and exits).
+      const hint = c === 0 ? ' (another mediagit-desktop already running? single-instance hands off and exits)' : ''
+      appExit = `desktop app exited (code ${c ?? s})${hint}`
+    })
+    await waitFor(`CDP on :${cdpPort} (is another app already using it?)`, 60_000, async () => {
+      if (app!.exitCode !== null || app!.signalCode !== null) throw new FatalProbeError(`${appExit}; see desktop.log tail above`)
+      return up(`http://127.0.0.1:${cdpPort}/json/version`)
+    })
     save()
   } catch (e) {
+    // Diagnostics before teardown deletes the logs; each step is guarded so it cannot mask `e`.
+    try {
+      for (const f of readdirSync(logs)) {
+        try {
+          const tail = readFileSync(join(logs, f), 'utf8').split(/\r?\n/).slice(-80).join('\n')
+          console.error(`--- ${f} (tail) ---\n${tail}`)
+        } catch (re) {
+          console.error(`--- ${f}: unreadable (${re}) ---`)
+        }
+      }
+      console.error(`desktop pid ${app?.pid} alive=${app ? app.exitCode === null && app.signalCode === null : false}; ${appExit}`)
+    } catch {
+      // diagnostics are best-effort
+    }
     await teardown()
     throw e
   }

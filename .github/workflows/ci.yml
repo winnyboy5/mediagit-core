@@ -604,6 +604,15 @@ jobs:
       - name: Build debug binaries
         run: cargo build --locked -p mediagit-cli -p mediagit-server -p mediagit-desktop
 
+      - name: WebView2 runtime version (diagnostic)
+        shell: pwsh
+        continue-on-error: true
+        # Per-machine and per-user Evergreen runtime; either may be the one installed.
+        run: |
+          reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" /v pv
+          reg query "HKCU\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" /v pv
+          exit 0
+
       - name: Real-app Playwright suite
         run: pnpm --dir ui e2e:real
 
