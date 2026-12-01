@@ -1676,6 +1676,14 @@ fn combine_part_crc64(parts: &[crate::MpuCompletedPart]) -> Option<String> {
 mod tests {
     use super::*;
 
+    // ponytail: pooled HTTP connections die with their runtime (http_pool::shared); production runs one runtime
+    static RT: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Failed to build shared runtime")
+    });
+
     fn refusal(status: u16, region: Option<&str>) -> String {
         head_bucket_refusal(status, region, "us-east-1", "media")
             .map(|e| e.to_string())
@@ -1988,55 +1996,61 @@ mod tests {
         assert_eq!(b.strip_prefix(&wire), logical);
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_new_valid_config() {
-        let backend = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
+    fn test_new_valid_config() {
+        RT.block_on(async {
+            let backend = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
 
-        assert!(backend.is_ok());
-        let backend = backend.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
-        assert_eq!(backend.bucket(), "mediagit-test");
+            assert!(backend.is_ok());
+            let backend = backend.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert_eq!(backend.bucket(), "mediagit-test");
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_new_https_endpoint() {
-        // Verify that https:// endpoints are accepted (validation only)
-        // This test validates URL parsing, not actual connection
-        let backend = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
+    fn test_new_https_endpoint() {
+        RT.block_on(async {
+            // Verify that https:// endpoints are accepted (validation only)
+            // This test validates URL parsing, not actual connection
+            let backend = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
 
-        assert!(backend.is_ok());
-        let backend = backend.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert!(backend.is_ok());
+            let backend = backend.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_new_removes_trailing_slash() {
-        let backend = MinIOBackend::new(
-            "http://localhost:9000/",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
+    fn test_new_removes_trailing_slash() {
+        RT.block_on(async {
+            let backend = MinIOBackend::new(
+                "http://localhost:9000/",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
 
-        assert!(backend.is_ok());
-        let backend = backend.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert!(backend.is_ok());
+            let backend = backend.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+        });
     }
 
     #[tokio::test]
@@ -2143,68 +2157,74 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("secret key"));
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_debug_impl() {
-        let backend = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await
-        .unwrap();
+    fn test_debug_impl() {
+        RT.block_on(async {
+            let backend = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await
+            .unwrap();
 
-        let debug_str = format!("{:?}", backend);
-        assert!(debug_str.contains("MinIOBackend"));
-        assert!(debug_str.contains("localhost:9000"));
-        assert!(debug_str.contains("***")); // Credentials should be masked
+            let debug_str = format!("{:?}", backend);
+            assert!(debug_str.contains("MinIOBackend"));
+            assert!(debug_str.contains("localhost:9000"));
+            assert!(debug_str.contains("***")); // Credentials should be masked
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_clone() {
-        let backend1 = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await
-        .unwrap();
+    fn test_clone() {
+        RT.block_on(async {
+            let backend1 = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await
+            .unwrap();
 
-        let backend2 = backend1.clone();
-        assert_eq!(backend2.endpoint(), backend1.endpoint());
-        assert_eq!(backend2.bucket(), backend1.bucket());
+            let backend2 = backend1.clone();
+            assert_eq!(backend2.endpoint(), backend1.endpoint());
+            assert_eq!(backend2.bucket(), backend1.bucket());
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_valid_bucket_names() {
-        // Validate that the CI-provisioned bucket works
-        let result = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
-        assert!(
-            result.is_ok(),
-            "Bucket name 'mediagit-test' should be valid"
-        );
+    fn test_valid_bucket_names() {
+        RT.block_on(async {
+            // Validate that the CI-provisioned bucket works
+            let result = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
+            assert!(
+                result.is_ok(),
+                "Bucket name 'mediagit-test' should be valid"
+            );
 
-        let result2 = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-repos",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
-        assert!(
-            result2.is_ok(),
-            "Bucket name 'mediagit-repos' should be valid"
-        );
+            let result2 = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-repos",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
+            assert!(
+                result2.is_ok(),
+                "Bucket name 'mediagit-repos' should be valid"
+            );
+        });
     }
 
     #[tokio::test]
@@ -2247,63 +2267,65 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_from_env_all_variables() {
-        // Save current env vars
-        let endpoint = std::env::var("MINIO_ENDPOINT").ok();
-        let bucket = std::env::var("MINIO_BUCKET").ok();
-        let access_key = std::env::var("MINIO_ACCESS_KEY").ok();
-        let secret_key = std::env::var("MINIO_SECRET_KEY").ok();
+    fn test_from_env_all_variables() {
+        RT.block_on(async {
+            // Save current env vars
+            let endpoint = std::env::var("MINIO_ENDPOINT").ok();
+            let bucket = std::env::var("MINIO_BUCKET").ok();
+            let access_key = std::env::var("MINIO_ACCESS_KEY").ok();
+            let secret_key = std::env::var("MINIO_SECRET_KEY").ok();
 
-        // Set test values matching docker-compose.test.yml
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_ENDPOINT", "http://localhost:9000") };
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_BUCKET", "mediagit-test") };
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_ACCESS_KEY", "minioadmin") };
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_SECRET_KEY", "minioadmin") };
+            // Set test values matching docker-compose.test.yml
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_ENDPOINT", "http://localhost:9000") };
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_BUCKET", "mediagit-test") };
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_ACCESS_KEY", "minioadmin") };
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_SECRET_KEY", "minioadmin") };
 
-        let result = MinIOBackend::from_env().await;
-        if let Err(ref e) = result {
-            eprintln!("from_env error: {}", e);
-        }
-        assert!(result.is_ok());
+            let result = MinIOBackend::from_env().await;
+            if let Err(ref e) = result {
+                eprintln!("from_env error: {}", e);
+            }
+            assert!(result.is_ok());
 
-        let backend = result.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
-        assert_eq!(backend.bucket(), "mediagit-test");
+            let backend = result.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert_eq!(backend.bucket(), "mediagit-test");
 
-        // Restore env vars
-        if let Some(v) = endpoint {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_ENDPOINT", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_ENDPOINT") };
-        }
-        if let Some(v) = bucket {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_BUCKET", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_BUCKET") };
-        }
-        if let Some(v) = access_key {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_ACCESS_KEY", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_ACCESS_KEY") };
-        }
-        if let Some(v) = secret_key {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_SECRET_KEY", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_SECRET_KEY") };
-        }
+            // Restore env vars
+            if let Some(v) = endpoint {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_ENDPOINT", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_ENDPOINT") };
+            }
+            if let Some(v) = bucket {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_BUCKET", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_BUCKET") };
+            }
+            if let Some(v) = access_key {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_ACCESS_KEY", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_ACCESS_KEY") };
+            }
+            if let Some(v) = secret_key {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_SECRET_KEY", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_SECRET_KEY") };
+            }
+        });
     }
 }
