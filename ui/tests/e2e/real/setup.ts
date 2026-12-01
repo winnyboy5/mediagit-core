@@ -218,7 +218,7 @@ export default async function globalSetup() {
 $ErrorActionPreference = 'Continue'
 $wv = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
 Write-Output '--- msedgewebview2 processes ---'
-$wv | ForEach-Object { $c = [string]$_.CommandLine; if ($c.Length -gt 400) { $c = $c.Substring(0, 400) }; "$($_.ProcessId) parent=$($_.ParentProcessId) $c" }
+$wv | ForEach-Object { $c = [string]$_.CommandLine; "$($_.ProcessId) parent=$($_.ParentProcessId) $c" }
 Write-Output '--- DevToolsActivePort files ---'
 foreach ($d in @($env:MG_DIAG_WV, (Join-Path $env:LOCALAPPDATA 'dev.mediagit.desktop'))) {
   if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Filter DevToolsActivePort -Force -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName): $((Get-Content $_.FullName -Raw))" } }

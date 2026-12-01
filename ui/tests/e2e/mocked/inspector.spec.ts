@@ -126,9 +126,9 @@ test.describe('Inspector', () => {
   test('multi-select still shows the summary, with no per-file sections', async ({ page }) => {
     await boot(page)
     await unstaged(page).getByRole('treeitem', { name: /vo_take3/ }).click()
-    await page.keyboard.down('Control')
+    await page.keyboard.down('ControlOrMeta')
     await unstaged(page).getByRole('treeitem', { name: /shot_010/ }).click()
-    await page.keyboard.up('Control')
+    await page.keyboard.up('ControlOrMeta')
     await expect(page.getByTestId('selection-summary')).toContainText('2 files selected')
     await expect(insp(page).getByTestId('preview')).toHaveCount(0)
   })

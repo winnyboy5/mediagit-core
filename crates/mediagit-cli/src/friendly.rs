@@ -341,8 +341,15 @@ mod tests {
         (26, "file_in_use"),
         (17, "already_exists"),
         (28, "disk_full"),
+        // ECONNREFUSED / ETIMEDOUT differ: Linux 111/110, macOS 61/60.
+        #[cfg(target_os = "linux")]
         (111, "server_unreachable"),
+        #[cfg(target_os = "linux")]
         (110, "server_timeout"),
+        #[cfg(target_os = "macos")]
+        (61, "server_unreachable"),
+        #[cfg(target_os = "macos")]
+        (60, "server_timeout"),
     ];
 
     #[test]

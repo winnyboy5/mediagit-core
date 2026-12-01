@@ -129,7 +129,11 @@ fn assert_no_widening(r: &Path, cwd: &Path, spec: &str) {
 fn pathspec_outside_the_repository_stages_no_deletion() {
     let t = repo_with_two_deletions();
     let outside = TempDir::new().unwrap();
-    let spec = outside.path().join("elsewhere.txt");
+    // Canonical form, so the message (which prints the resolved path) can
+    // contain it: Windows runners give 8.3 temp names like RUNNER~1.
+    let spec = dunce::canonicalize(outside.path())
+        .unwrap()
+        .join("elsewhere.txt");
     fs::write(&spec, "o").unwrap();
     assert_no_widening(t.path(), t.path(), spec.to_str().unwrap());
 }

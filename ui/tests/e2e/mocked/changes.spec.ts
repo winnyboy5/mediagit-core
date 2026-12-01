@@ -135,7 +135,7 @@ test.describe('Changes: selection and inspector', () => {
     await rows.getByRole('treeitem').nth(2).click({ modifiers: ['Shift'] })
     const sum = page.getByTestId('selection-summary')
     await expect(sum).toContainText('3 files selected')
-    await rows.getByRole('treeitem').nth(4).click({ modifiers: ['Control'] })
+    await rows.getByRole('treeitem').nth(4).click({ modifiers: ['ControlOrMeta'] })
     await expect(sum).toContainText('4 files selected')
     await expect(page.getByRole('heading', { name: 'By type' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Include selected (4)' })).toBeVisible()

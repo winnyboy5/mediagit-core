@@ -258,7 +258,7 @@ repo_namespace = "{ns}"
 [storage]
 backend = "s3"
 endpoint = "http://localhost:9000"
-bucket = "mediagit-m5a-tag-test"
+bucket = "mediagit-test"
 access_key_id = "minioadmin"
 secret_access_key = "minioadmin"
 region = "us-east-1"
