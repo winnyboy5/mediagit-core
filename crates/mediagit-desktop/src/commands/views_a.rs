@@ -898,7 +898,7 @@ mod tests {
     /// confirmed call, and new files need `delete_new` on top.
     #[test]
     fn restore_needs_confirmation_and_safe_paths() {
-        let repo = std::env::temp_dir();
+        let repo = crate::repo_path(std::env::temp_dir().to_str().unwrap()).unwrap();
         let one = s(&["art/hero.psd"]);
         assert!(bad(restore_argv(&repo, &one, None, false, false)));
         assert!(bad(restore_argv(&repo, &one, None, true, false)));

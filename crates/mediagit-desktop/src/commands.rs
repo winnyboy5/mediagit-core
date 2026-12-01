@@ -1816,7 +1816,7 @@ mod tests {
     #[test]
     fn merge_resolve_extracts_one_side_then_stages_the_path() {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path();
+        let repo = &crate::repo_path(tmp.path().to_str().unwrap()).unwrap();
         let ours = "fedcba9876543210fedcba9876543210";
         let theirs = "0123456789abcdef0123456789abcdef";
         let out = repo.join("art/hero.psd").to_string_lossy().into_owned();
@@ -1989,7 +1989,7 @@ mod tests {
     #[test]
     fn restoring_a_file_writes_it_inside_the_repo_only() {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path();
+        let repo = &crate::repo_path(tmp.path().to_str().unwrap()).unwrap();
         let oid = "0123456789abcdef";
         let (rel, argv) = file_at_argv(repo, oid, "a/b.png").unwrap();
         assert_eq!(rel, "a/b.png");

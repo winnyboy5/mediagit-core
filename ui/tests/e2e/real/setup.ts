@@ -104,9 +104,9 @@ export default async function globalSetup() {
     if (process.env.MG_E2E_KEEP === '1') return
     for (const d of state.tempDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   }
-  const start = (cmd: string, args: string[], name: string, extra: Record<string, string> = {}, shell = false): ChildProcess => {
+  const start = (cmd: string, args: string[], name: string, extra: Record<string, string> = {}, shell = false, hide = true): ChildProcess => {
     const out = openSync(join(logs, `${name}.log`), 'a')
-    const p = spawn(cmd, args, { env: { ...env, ...extra }, stdio: ['ignore', out, out], shell, windowsHide: true })
+    const p = spawn(cmd, args, { env: { ...env, ...extra }, stdio: ['ignore', out, out], shell, windowsHide: hide })
     if (!p.pid) throw new Error(`could not start ${name}`)
     state.pids.push(p.pid)
     save()
@@ -114,6 +114,7 @@ export default async function globalSetup() {
   }
 
   let app: ChildProcess | undefined
+  const wvData = join(root, 'webview2')
   let appExit = 'desktop app not started'
   try {
     // --- local server: a bare repo dir with a filesystem backend, as the QA suite does ---
@@ -173,7 +174,7 @@ export default async function globalSetup() {
     }
 
     // --- desktop app with a CDP port on its WebView2 ---
-    const wvData = join(root, 'webview2')
+    // windowsHide: false matches qa-live/env.ts; a hidden window may keep WebView2 from opening CDP.
     app = start(exe, [], 'desktop', {
       MEDIAGIT_DESKTOP_CLI: cli,
       // W5: the app starts its own local server from an isolated data folder.
@@ -183,7 +184,7 @@ export default async function globalSetup() {
       MEDIAGIT_DESKTOP_STATE_DIR: join(root, 'app-state'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${cdpPort}`,
       WEBVIEW2_USER_DATA_FOLDER: wvData,
-    })
+    }, false, false)
     appExit = 'desktop app still running'
     app.once('exit', (c, s) => {
       // Code 0 right after start is usually the single-instance plugin handing off to a
@@ -210,6 +211,30 @@ export default async function globalSetup() {
       console.error(`desktop pid ${app?.pid} alive=${app ? app.exitCode === null && app.signalCode === null : false}; ${appExit}`)
     } catch {
       // diagnostics are best-effort
+    }
+    if (process.platform === 'win32') {
+      // CDP never answered: show who runs WebView2, where it wrote its port file, and what listens.
+      const ps = `
+$ErrorActionPreference = 'Continue'
+$wv = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
+Write-Output '--- msedgewebview2 processes ---'
+$wv | ForEach-Object { $c = [string]$_.CommandLine; if ($c.Length -gt 400) { $c = $c.Substring(0, 400) }; "$($_.ProcessId) parent=$($_.ParentProcessId) $c" }
+Write-Output '--- DevToolsActivePort files ---'
+foreach ($d in @($env:MG_DIAG_WV, (Join-Path $env:LOCALAPPDATA 'dev.mediagit.desktop'))) {
+  if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Filter DevToolsActivePort -Force -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName): $((Get-Content $_.FullName -Raw))" } }
+}
+Write-Output '--- listening sockets of desktop + webview2 ---'
+$pids = @([int]$env:MG_DIAG_PID) + @($wv | ForEach-Object { [int]$_.ProcessId })
+Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.OwningProcess } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) pid=$($_.OwningProcess)" }
+`
+      try {
+        const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], {
+          encoding: 'utf8', timeout: 30_000, env: { ...process.env, MG_DIAG_WV: wvData, MG_DIAG_PID: String(app?.pid ?? 0) },
+        })
+        console.error(out)
+      } catch (de) {
+        console.error(`webview2 diagnostics failed: ${de}`)
+      }
     }
     await teardown()
     throw e
