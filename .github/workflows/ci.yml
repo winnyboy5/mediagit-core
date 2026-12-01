@@ -610,6 +610,16 @@ jobs:
       # Runners are elevated, and WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
       # in an elevated process, so CDP never opened (157 and 158 alike). The
       # per-app HKLM policy is honoured when elevated. Throwaway runner only.
+      # The runner screen is 1024x768, which clamps the 1440x900 window below the app's
+      # 1200 px narrow breakpoint, where the inspector becomes a closed overlay.
+      - name: Screen large enough for the desktop window
+        shell: pwsh
+        run: |
+          $v = { Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" } }
+          "before: $(& $v)"
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          "after: $(& $v)"
+
       - name: Open CDP on the desktop app's WebView2
         shell: pwsh
         run: |
