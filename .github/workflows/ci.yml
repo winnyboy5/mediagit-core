@@ -444,7 +444,9 @@ jobs:
   desktop:
     name: Desktop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # Windows needs ~90 min of steps (cold release sidecar build ~33 min) plus
+    # the rust-cache save; at 90 the post-step was cancelled after all passed.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
