@@ -223,6 +223,10 @@ Write-Output '--- DevToolsActivePort files ---'
 foreach ($d in @($env:MG_DIAG_WV, (Join-Path $env:LOCALAPPDATA 'dev.mediagit.desktop'))) {
   if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Filter DevToolsActivePort -Force -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName): $((Get-Content $_.FullName -Raw))" } }
 }
+Write-Output '--- Edge / WebView2 policies (a policy can drop --remote-debugging-port) ---'
+foreach ($k in 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge', 'HKCU:\\Software\\Policies\\Microsoft\\Edge', 'HKLM:\\SOFTWARE\\WOW6432Node\\Policies\\Microsoft\\Edge') {
+  if (Test-Path $k) { @(Get-Item $k) + @(Get-ChildItem $k -Recurse -ErrorAction SilentlyContinue) | ForEach-Object { $key = $_; "$($key.Name): " + (($key.GetValueNames() | ForEach-Object { "$_=$($key.GetValue($_))" }) -join '; ') } } else { "$k : (none)" }
+}
 Write-Output '--- listening sockets of desktop + webview2 ---'
 $pids = @([int]$env:MG_DIAG_PID) + @($wv | ForEach-Object { [int]$_.ProcessId })
 Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.OwningProcess } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) pid=$($_.OwningProcess)" }
