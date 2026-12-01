@@ -607,6 +607,17 @@ jobs:
       - name: Build debug binaries
         run: cargo build --locked -p mediagit-cli -p mediagit-server -p mediagit-desktop
 
+      # The image's WebView2 157 drops --remote-debugging-port from
+      # WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS when the app also sets browser args
+      # (Tauri does), so CDP never opens. 158+ merges them. No Edge policy is set.
+      - name: Update WebView2 runtime
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+          Invoke-WebRequest -UseBasicParsing -Uri 'https://go.microsoft.com/fwlink/?linkid=2124701' -OutFile $exe
+          $p = Start-Process -FilePath $exe -ArgumentList '/silent', '/install' -Wait -PassThru
+          "installer exit code: $($p.ExitCode)"
+
       - name: WebView2 runtime version (diagnostic)
         shell: pwsh
         continue-on-error: true
