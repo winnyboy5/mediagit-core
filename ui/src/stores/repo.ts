@@ -96,6 +96,7 @@ export const useRepoStore = defineStore('repo', () => {
     // The picked folder may be inside the repository; the app works on its root.
     const root = s.root
     if (path.value && path.value !== root) lock(path.value)
+    if (dir !== root) useUnlockStore().carry(dir, root)
     useUnlockStore().resume(root)
     path.value = root
     status.value = s

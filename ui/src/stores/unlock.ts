@@ -136,11 +136,25 @@ export const useUnlockStore = defineStore('unlock', () => {
       .catch(() => {})
   }
 
+  /**
+   * The folder that was opened (a subfolder, or the root under an 8.3 short name) resolved to
+   * `root`. The status call unlocked it under the opened spelling; the app keys everything by root
+   * (and so does the backend's passphrase cache). Called after that status succeeded, so a
+   * `locked` mark on the opened spelling is stale: drop it, never move it onto the root.
+   */
+  function carry(opened: string, root: string) {
+    if (unlocked.delete(opened)) {
+      unlocked.add(root)
+      locked.delete(root)
+    }
+    locked.delete(opened)
+  }
+
   /** The backend still wants the passphrase after an unlock: the "unlocked" fact was wrong. */
   function markLocked(repo: string) {
     unlocked.delete(repo)
     locked.add(repo)
   }
 
-  return { open, hold, retry, unlocked, locked, markLocked, resume, answer, unlockForCommand, withUnlock, unlockRepo, lock }
+  return { open, hold, retry, unlocked, locked, carry, markLocked, resume, answer, unlockForCommand, withUnlock, unlockRepo, lock }
 })

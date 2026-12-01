@@ -189,12 +189,22 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// The repository `dir` belongs to: the nearest folder holding `.mediagit`, the way the CLI
+/// finds it, so a repo opened through a subfolder shares one unlock with its root. A folder
+/// outside any repository is its own key.
+fn repo_key(dir: &Path) -> PathBuf {
+    dir.ancestors()
+        .find(|a| a.join(".mediagit").is_dir())
+        .unwrap_or(dir)
+        .to_path_buf()
+}
+
 /// Handle to the `mediagit` binary.
 #[derive(Debug, Clone)]
 pub struct Engine {
     bin: PathBuf,
     /// Encryption passphrases the person has unlocked repositories with, by canonical repo
-    /// path. Held in this process's memory only (never written, logged or sent to the
+    /// root ([`repo_key`]). Held in this process's memory only (never written, logged or sent to the
     /// webview) and answered on stdin to commands in that repo. `lock` forgets one.
     unlocked: Arc<Mutex<HashMap<PathBuf, Secret>>>,
     /// Set when [`Engine::locate`] failed: every run reports `cli_not_found`
@@ -222,18 +232,21 @@ impl Engine {
 
     /// Answer this repository's passphrase prompts with `secret` from now on.
     pub fn unlock(&self, repo: &Path, secret: Secret) {
+        // Key first: its stat walk must not run under the lock (a slow drive would stall all).
+        let key = repo_key(repo);
         self.unlocked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(repo.to_path_buf(), secret);
+            .insert(key, secret);
     }
 
     /// Forget the passphrase for `repo`; its next prompt fails `needs_input` again.
     pub fn lock(&self, repo: &Path) {
+        let key = repo_key(repo);
         self.unlocked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(repo);
+            .remove(&key);
     }
 
     /// What goes on the child's stdin: the caller's own secrets, else this repo's unlock
@@ -253,15 +266,16 @@ impl Engine {
         {
             return Vec::new();
         }
-        repo.and_then(|r| {
-            self.unlocked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(r)
-                .map(Secret::duplicate)
-        })
-        .into_iter()
-        .collect()
+        repo.map(repo_key)
+            .and_then(|key| {
+                self.unlocked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&key)
+                    .map(Secret::duplicate)
+            })
+            .into_iter()
+            .collect()
     }
 
     /// Path of the CLI binary this engine runs.
@@ -699,6 +713,31 @@ mod tests {
         e.lock(a);
         assert!(c.stdin_secrets(Some(a), &["log"], &[]).is_empty());
         assert!(!format!("{e:?}").contains("pw-a"));
+    }
+
+    #[test]
+    fn an_unlock_through_a_subfolder_belongs_to_the_repository_root() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("film");
+        let sub = root.join("shots");
+        std::fs::create_dir_all(root.join(".mediagit")).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        let e = Engine::new(PathBuf::from("mediagit"));
+        // Opened as a subfolder: commands that follow run on the root and get the passphrase.
+        e.unlock(&sub, Secret::new("pw".into()).unwrap());
+        assert_eq!(e.stdin_secrets(Some(&root), &["log"], &[]).len(), 1);
+        assert_eq!(e.stdin_secrets(Some(&sub), &["log"], &[]).len(), 1);
+        // A repository nested inside it is its own: the innermost `.mediagit` wins.
+        let inner = sub.join("inner");
+        let inner_sub = inner.join("scene");
+        std::fs::create_dir_all(inner.join(".mediagit")).unwrap();
+        std::fs::create_dir_all(&inner_sub).unwrap();
+        assert!(e.stdin_secrets(Some(&inner_sub), &["log"], &[]).is_empty());
+        assert!(e.stdin_secrets(Some(&inner), &["log"], &[]).is_empty());
+        // Lock on the root forgets it for every folder of the repository.
+        e.lock(&root);
+        assert!(e.stdin_secrets(Some(&sub), &["log"], &[]).is_empty());
+        assert!(e.stdin_secrets(Some(&root), &["log"], &[]).is_empty());
     }
 
     #[test]
