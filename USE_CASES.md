@@ -196,8 +196,7 @@ mediagit remote add origin http://host:3000/training
 mediagit push -u origin main --tags
 mediagit clone http://host:3000/training training-clone
 
-# maintenance: repack, aggressive gc, full integrity check
-mediagit gc --repack -y
+# maintenance: repack and full integrity check
 mediagit gc --repack -y
 mediagit fsck --full
 mediagit stats --json
@@ -270,7 +269,7 @@ mediagit add env_courtyard.hdr
 mediagit merge --continue
 
 # shelve an in-progress edit without committing
-mediagit stash push wip-relight
+mediagit stash push -m wip-relight
 
 # approved build: signed tag, push to cloud, verify after sync
 MEDIAGIT_SIGN=1 MEDIAGIT_SIGN_KEY=~/.ssh/id_ed25519 \

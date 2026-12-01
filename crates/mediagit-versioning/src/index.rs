@@ -117,6 +117,14 @@ impl Index {
     pub fn save(&self, repo_root: &Path) -> Result<()> {
         let index_path = repo_root.join(".mediagit/index");
 
+        // BUG-008: every writer saves through here, so this is the one place
+        // that stops an absolute or `..` path from ever reaching a tree.
+        // Deleted paths are exempt: staging the removal of a bad entry is the
+        // way out of a repository that already holds one.
+        for path in self.entries.keys() {
+            crate::tree::check_tracked_path(&path.to_string_lossy())?;
+        }
+
         let contents = serde_json::to_string_pretty(self).context("Failed to serialize index")?;
 
         // VC-4: atomic replace. A plain `fs::write` truncates first, so a
@@ -138,6 +146,7 @@ impl Index {
     /// accepted the side the resolver checked out for a binary one.
     pub fn add_entry(&mut self, entry: IndexEntry) {
         self.unresolved.remove(&entry.path);
+        self.deleted_entries.remove(&entry.path);
         self.entries.insert(entry.path.clone(), entry);
     }
 
@@ -166,6 +175,11 @@ impl Index {
     /// Remove an entry from the index
     pub fn remove_entry(&mut self, path: &Path) -> Option<IndexEntry> {
         self.entries.remove(path)
+    }
+
+    /// Drop a staged deletion of `path`; `true` if one was staged.
+    pub fn unmark_deleted(&mut self, path: &Path) -> bool {
+        self.deleted_entries.remove(path)
     }
 
     /// Get an entry from the index
@@ -218,7 +232,11 @@ impl Index {
     // ===== Deletion tracking methods =====
 
     /// Mark a file as deleted (to be removed from tree at commit time)
+    ///
+    /// Like [`Index::add_entry`], staging a deletion clears any
+    /// unresolved-conflict marker: deleting a clashing file is a decision.
     pub fn mark_deleted(&mut self, path: PathBuf) {
+        self.unresolved.remove(&path);
         // If file was staged for addition, remove it from entries
         self.entries.remove(&path);
         // Add to deleted entries
@@ -263,6 +281,68 @@ mod tests {
         assert!(index.is_empty());
         assert_eq!(index.len(), 0);
         assert_eq!(index.version, 1);
+    }
+
+    fn index_with(path: &str) -> Index {
+        let mut index = Index::new();
+        let entry = IndexEntry::new(PathBuf::from(path), Oid::hash(b"x"), 0o100644, 1, None);
+        index.add_entry(entry);
+        index
+    }
+
+    #[test]
+    fn test_index_save_refuses_absolute_and_parent_paths() {
+        let temp = TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join(".mediagit")).unwrap();
+        for bad in [
+            "//?/D:/work/repo/a.txt",
+            "D:/work/repo/a.txt",
+            "/etc/passwd",
+            "../a.txt",
+            "dir/../../a.txt",
+        ] {
+            let err = index_with(bad).save(temp.path()).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(bad),
+                "error must name {bad}: {err:#}"
+            );
+            assert!(
+                !temp.path().join(".mediagit/index").exists(),
+                "{bad} must not be written"
+            );
+        }
+    }
+
+    /// The way out of a repository that already holds a bad path: staging its
+    /// removal must be saveable.
+    #[test]
+    fn test_index_save_accepts_deletion_of_unsafe_path() {
+        let temp = TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join(".mediagit")).unwrap();
+        let mut index = Index::new();
+        index.mark_deleted(PathBuf::from("//?/D:/work/repo/a.txt"));
+        index.save(temp.path()).unwrap();
+        assert_eq!(Index::load(temp.path()).unwrap().deleted_count(), 1);
+    }
+
+    #[test]
+    fn test_index_save_accepts_legitimate_paths() {
+        let temp = TempDir::new().unwrap();
+        fs::create_dir_all(temp.path().join(".mediagit")).unwrap();
+        let deep = vec!["d"; 40].join("/");
+        for ok in [
+            "plain.txt",
+            "my dir/with space.txt",
+            "caf\u{e9}/\u{65e5}\u{672c}.psd",
+            "shot.v1.final.exr",
+            "a..b/c.txt",
+            ".hidden/.file",
+            deep.as_str(),
+        ] {
+            index_with(ok)
+                .save(temp.path())
+                .unwrap_or_else(|e| panic!("{ok}: {e:#}"));
+        }
     }
 
     #[test]

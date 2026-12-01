@@ -305,3 +305,87 @@ fn test_reset_quiet() {
         .success()
         .stdout(predicate::str::is_empty());
 }
+
+// ============================================================================
+// BUG-035: every revision form that log/checkout accept works for reset
+// ============================================================================
+
+fn tip(dir: &Path) -> String {
+    fs::read_to_string(dir.join(".mediagit/refs/heads/main"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn bug035_reset_accepts_remote_tracking_tag_and_caret() {
+    let temp_dir = TempDir::new().unwrap();
+    let d = temp_dir.path();
+    init_repo(d);
+    add_and_commit(d, "f.txt", "v1", "One");
+    let first = tip(d);
+    fs::create_dir_all(d.join(".mediagit/refs/remotes/origin")).unwrap();
+    fs::create_dir_all(d.join(".mediagit/refs/tags")).unwrap();
+    fs::write(d.join(".mediagit/refs/remotes/origin/main"), &first).unwrap();
+    fs::write(d.join(".mediagit/refs/tags/v1"), &first).unwrap();
+    add_and_commit(d, "f.txt", "v2", "Two");
+
+    for spec in ["origin/main", "v1", "HEAD^"] {
+        add_and_commit(d, "f.txt", &format!("again-{spec}"), "More");
+        mediagit()
+            .args(["reset", "--hard", spec])
+            .current_dir(d)
+            .assert()
+            .success();
+    }
+    mediagit()
+        .args(["reset", "--hard", "origin/main"])
+        .current_dir(d)
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(d.join("f.txt")).unwrap(), "v1");
+    assert_eq!(tip(d), first);
+}
+
+/// R-12 / IMP-097: `reset --hard` over a file another program holds open
+/// fails with a plain headline. The raw OS text (`os error 5/32`) stays in
+/// the Details line only.
+#[cfg(windows)]
+#[test]
+fn reset_hard_over_a_locked_file_has_a_plain_headline() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    init_repo(dir);
+    add_and_commit(dir, "a.txt", "one", "c1");
+    add_and_commit(dir, "a.txt", "two", "c2");
+
+    // Share mode 0: no other process may read, write or delete it.
+    let _held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(dir.join("a.txt"))
+        .unwrap();
+    let out = mediagit()
+        .args(["--verbose", "reset", "--hard", "HEAD~1"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let headline = stderr
+        .lines()
+        .find(|l| l.contains("Error:"))
+        .unwrap_or_else(|| panic!("no headline: {stderr}"));
+    assert!(!headline.contains("os error"), "raw headline: {stderr}");
+    assert!(
+        headline.contains("in use by another program") || headline.contains("denied"),
+        "{stderr}"
+    );
+    // The failure must be the rename over the held file, not an earlier read.
+    let details = stderr
+        .lines()
+        .find(|l| l.contains("Details:"))
+        .unwrap_or("");
+    assert!(details.contains("rename"), "{stderr}");
+}

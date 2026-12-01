@@ -20,17 +20,18 @@ If the current branch is a plain ancestor of `BRANCH`, the merge fast-forwards
 by default. Otherwise it computes a three-way merge and, if there are no
 conflicts, creates a merge commit with both branches as parents.
 
+If the current branch already contains `BRANCH`, `merge` prints "Already up to date." and changes nothing (machine status `up_to_date`).
+
 ## Options
 
 | Flag | Description |
 |---|---|
-| `-m`, `--message <MESSAGE>` | Merge commit message (default: `Merge branch '<BRANCH>' into HEAD`, or a squash-merge equivalent with `--squash`) |
+| `-m`, `--message <MESSAGE>` | Merge commit message (default: `Merge branch '<BRANCH>' into <current branch>`, or a squash-merge equivalent with `--squash`) |
 | `--no-ff` | Always create a merge commit, even when a fast-forward is possible |
 | `--ff-only` | Fail instead of merging if a fast-forward isn't possible |
 | `--squash` | Collapse `BRANCH`'s changes into a single-parent commit instead of a merge commit |
 | `-s`, `--strategy <STRATEGY>` | `ours`, `theirs`, or `recursive` (default) |
-| `-X`, `--strategy-option <OPTION>` | Accepted and parsed, but not currently applied by any strategy |
-| `--no-commit` | Perform the merge but leave the result staged, uncommitted |
+| `--no-commit` | Write and stage the merge but do not commit it; finish with `--continue` or drop it with `--abort` |
 | `--abort` | Discard an in-progress merge and restore the pre-merge working tree |
 | `-q`, `--quiet` | Suppress non-error output |
 | `-v`, `--verbose` | Print conflict type detail |
@@ -44,7 +45,9 @@ from the staged (resolved) index and the pending `MERGE_HEAD`, with both the
 pre-merge HEAD and `MERGE_HEAD` as parents.
 
 `merge` refuses with an error before writing anything if the working tree has
-uncommitted changes.
+uncommitted changes, including a staged new file that the other branch has a different file for. A fast-forward keeps a staged new file the other branch lacks. A merge that can stop on a conflict refuses to start while any change is staged: commit it, or unstage it with `mediagit reset <path>`.
+
+Finish a conflicted or `--no-commit` merge with `merge --continue`; a plain `commit` refuses.
 
 ## Examples
 

@@ -28,6 +28,12 @@ $HEADER = @("row_id", "cmd", "class", "exit", "sec", "logRef")
 # Unroutable target for every server-bound row: TCP port 1 is reserved and nothing
 # listens on loopback there, so connects fail fast and deterministically.
 $DEAD_URL = "http://127.0.0.1:1/mx-repo"
+# coverage_matrix.tsv has no comment syntax (every line is a row), so rows that need a why carry
+# an optional 5th "note" column, which this runner ignores:
+#   remote add -f           ERROR: it now really fetches, and the dead URL makes the fetch fail
+#                           (the remote stays added). Success is gated by 06_remote remoteaddf-fetches.
+#   branch protect --require-reviews  USAGE: the flag was removed with the review feature. The
+#                           retired config keys are gated by 02_compat compat-legacy-protection-keys.
 
 Write-QaLog $Phase "matrix run starting, tier=$($QA.Tier)"
 
@@ -87,13 +93,15 @@ Invoke-MG $TPL @("remote", "add", "origin", $DEAD_URL) $Phase | Out-Null
 # ---- positional-arg / value maps (same intent as v11's run_matrix.ps1) ----
 # Commands that need a server. They are still invoked; they just have a different
 # success contract (see EXPECTED-ERR above).
-$remoteCmds = "^(clone|push|pull|fetch|download|auth)"
+$remoteCmds = "^(clone|push|pull|fetch|download|auth|remote ls-tree)"
 $posMap = @{
   "add" = @("f1.svg"); "commit" = @(); "diff" = @(); "log" = @(); "show" = @("HEAD"); "status" = @()
   "branch create" = @("nb1"); "branch delete" = @("feat"); "branch switch" = @("feat"); "branch rename" = @("feat", "feat2")
   "branch show" = @("feat"); "branch protect" = @("feat"); "branch list" = @(); "branch" = @()
   "tag create" = @("nt1"); "tag delete" = @("t1"); "tag show" = @("t1"); "tag verify" = @("t1"); "tag list" = @(); "tag" = @()
   "merge" = @("feat"); "rebase" = @("feat"); "cherry-pick" = @("HEAD"); "revert" = @("HEAD"); "reset" = @()
+  # restore asks before discarding; --yes after the path keeps the row from prompting (a flag row for --yes drops the duplicate)
+  "restore" = @("f1.svg", "--yes")
   "bisect start" = @(); "bisect good" = @(); "bisect bad" = @(); "bisect reset" = @(); "bisect skip" = @(); "bisect log" = @(); "bisect replay" = @("bisect.log"); "bisect" = @()
   "stash push" = @(); "stash save" = @("wip"); "stash pop" = @(); "stash apply" = @(); "stash drop" = @(); "stash list" = @(); "stash show" = @(); "stash clear" = @(); "stash" = @()
   "reflog" = @(); "reflog show" = @(); "reflog delete" = @("HEAD@{0}"); "reflog expire" = @()
@@ -113,6 +121,8 @@ $posMap = @{
   "remote add" = @("mx-extra", $DEAD_URL); "remote remove" = @("mx-extra"); "remote list" = @()
   "remote rename" = @("origin", "origin2"); "remote set-url" = @("origin", $DEAD_URL)
   "remote show" = @("origin"); "remote" = @()
+  "remote ls-tree" = @("origin")
+  "remote repos list" = @(); "remote repos create" = @("mx-repo"); "remote repos delete" = @("mx-repo")
   # auth: every subcommand is server-bound; --server keeps it from needing a repo remote.
   "auth login" = @("--server", $DEAD_URL); "auth register" = @("--server", $DEAD_URL)
   "auth status" = @("--server", $DEAD_URL); "auth logout" = @("--server", $DEAD_URL)
@@ -125,6 +135,7 @@ $posMap = @{
   "auth admin reset-password" = @("--server", $DEAD_URL, "mxuser")
   "auth admin grant" = @("--server", $DEAD_URL, "mxuser", "mxrepo", "read")
   "auth admin revoke-grant" = @("--server", $DEAD_URL, "mxuser", "mxrepo")
+  "auth admin disable-user" = @("--server", $DEAD_URL, "mxuser"); "auth admin enable-user" = @("--server", $DEAD_URL, "mxuser"); "auth admin list-grants" = @("--server", $DEAD_URL, "mxuser"); "auth admin repo-access" = @("--server", $DEAD_URL, "mxrepo")
 }
 $valMap = @(
   # --server must be a REACHABLE-SHAPED url that nothing answers, not the generic
@@ -146,6 +157,7 @@ $valMap = @(
   @{rx = 'date|expire'; v = "2026-01-01" },
   @{rx = 'branch|track'; v = "feat" },
   @{rx = 'ref|revision|commit|start|path'; v = "HEAD" },
+  @{rx = '^--source$'; v = "HEAD" },
   @{rx = 'author'; v = "QA <qa@test>" },
   @{rx = '.'; v = "x" }
 )

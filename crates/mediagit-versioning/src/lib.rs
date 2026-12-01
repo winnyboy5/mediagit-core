@@ -67,6 +67,7 @@ mod diff;
 pub mod format;
 pub mod fsck;
 mod index;
+pub mod lazy_refs;
 mod lca;
 mod merge;
 mod metrics;
@@ -100,7 +101,7 @@ pub fn checkout_chunk_prefetch_for_test(total_bytes: u64, chunk_count: usize) ->
 
 pub use bitmap::{ReachabilityBitmap, bitmap_enabled, bitmap_key};
 pub use branch::{BranchInfo, BranchManager, DetachedHead};
-pub use checkout::{CheckoutManager, CheckoutStats, FreshCheckoutPlan};
+pub use checkout::{CheckoutManager, CheckoutStats, FreshCheckoutPlan, case_only_collisions};
 pub use chunking::{
     ChunkId, ChunkManifest, ChunkRef, ChunkStore, ChunkStoreStats, ChunkStrategy, ChunkType,
     CodecHint, ContentChunk, ContentChunker, PositionalBase, tensor_delta_enabled,
@@ -111,8 +112,11 @@ pub use conflict::{Conflict, ConflictDetector, ConflictSide, ConflictStats, Conf
 pub use delta::{Delta, DeltaDecoder, DeltaEncoder};
 pub use diff::{ModifiedEntry, ThreeWayDiff, TreeDiff, TreeDiffer};
 pub use index::{Index, IndexEntry, is_stage_debris_key};
-pub use lca::{LcaFinder, LcaResult};
-pub use merge::{FastForwardInfo, MergeEngine, MergeResult, MergeStrategy, apply_merge_to_workdir};
+pub use lca::{LcaFinder, LcaResult, ancestors};
+pub use merge::{
+    FastForwardInfo, MergeEngine, MergeResult, MergeStrategy, apply_merge_to_workdir,
+    clear_merge_state, stage_tree, tree_with_index,
+};
 pub use metrics::OdbMetrics;
 pub use object::ObjectType;
 pub use odb::{ObjectDatabase, RepackStats};
@@ -124,7 +128,7 @@ pub use pack::{
 pub use reachability::walk_reachable;
 pub use reflog::{Reflog, ReflogEntry};
 pub use refs::{Ref, RefDatabase, RefType, normalize_ref_name};
-pub use revision::resolve_revision;
+pub use revision::{RevRange, resolve_revision, split_range};
 pub use similarity::{ObjectMetadata, SimilarityDetector, SimilarityScore};
 pub use sparse::{SparseFilter, SparseMode};
 pub use stat_cache::StatCache;
@@ -134,11 +138,13 @@ pub use streaming_pack::{
 };
 pub use tag_object::Tag;
 pub use transaction::PackTransaction;
-pub use tree::{FileMode, Tree, TreeEntry};
+pub use tree::{FileMode, Tree, TreeEntry, check_no_new_case_collisions, check_tracked_path};
 
 // Re-export fsck module
 pub use fsck::{
     FsckChecker, FsckIssue, FsckOptions, FsckRepair, FsckReport, IssueCategory, IssueSeverity,
+    QuarantineEntry, QuarantineStatus, ReferencingFile, RepairOutcome, list_quarantine,
+    scan_hex_oids, sweep_quarantine,
 };
 
 #[cfg(test)]

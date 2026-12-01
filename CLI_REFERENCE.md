@@ -15,9 +15,11 @@ see [book/src/architecture/](book/src/architecture/README.md).
 | `add` | Stage file contents for commit with smart compression, chunking, and delta encoding | [book/src/cli/add.md](book/src/cli/add.md) |
 | `commit` | Record staged changes as a commit | [book/src/cli/commit.md](book/src/cli/commit.md) |
 | `status` | Show working tree status | [book/src/cli/status.md](book/src/cli/status.md) |
+| `ls-files` | List every working-folder file with its status | [book/src/cli/ls-files.md](book/src/cli/ls-files.md) |
 | `log` | Show commit history | [book/src/cli/log.md](book/src/cli/log.md) |
 | `diff` | Show changes between commits, the index, and the working tree | [book/src/cli/diff.md](book/src/cli/diff.md) |
 | `show` | Show object details | [book/src/cli/show.md](book/src/cli/show.md) |
+| `restore` | Put chosen files back to a saved version, after confirmation (`--yes` in scripts) | [book/src/cli/restore.md](book/src/cli/restore.md) |
 
 ## Branch Management
 
@@ -64,6 +66,135 @@ see [book/src/architecture/](book/src/architecture/README.md).
 | `stats` | Show repository statistics | [book/src/cli/stats.md](book/src/cli/stats.md) |
 | `config` | Get and set repository configuration | [book/src/cli/config.md](book/src/cli/config.md) |
 | `key` | Manage this repository's at-rest encryption key | [book/src/cli/key.md](book/src/cli/key.md) |
+
+## Machine-readable output (`--machine`)
+
+The global `--machine` flag is for programs (the desktop app, scripts): it turns
+off colour and human output and replaces them with one JSON envelope on stdout
+and NDJSON progress on stderr.
+
+```
+mediagit -C <repo> --machine status
+```
+
+**Envelope** (one line, contract version `v` = 1; bumped only on incompatible change):
+
+```json
+{"v":1,"ok":true,"data":{ }}
+{"v":1,"ok":false,"error":{"code":"error","message":"..."}}
+{"v":1,"ok":false,"error":{"code":"not_signed_in","message":"...","details":"..."}}
+```
+
+`details` appears only when `message` is a rewritten plain sentence; it holds the raw
+error chain with URL credentials and query strings removed.
+
+**Error codes and exit codes**
+
+| `error.code` | Meaning | Exit |
+|--------------|---------|------|
+| `json_unsupported` | Only `completions`, which prints shell code and has no machine output | 2 |
+| `keychain_unavailable` | `remote add --token` or `--token-stdin` was refused because no OS keychain can be used (none present, or `MEDIAGIT_NO_KEYRING` is set) | 1 |
+| `needs_input` | A prompt (passphrase, confirmation) was reached; collect the input and re-run with it supplied | 1 |
+| `invalid_args` | Flags combined wrongly, or a secret passed in argv under `--machine` (for example `show --output` without `<rev>:<path>`, `show --tree` with `<rev>:<path>`, `remote add --token`, `config set` of a secret with a value) | 1 |
+| `would_overwrite` | A checkout, merge, pull, rebase, cherry-pick, revert or bisect step would overwrite or delete uncommitted work (a different file at the same path as one you added); nothing is written; `message` lists the paths. `reset --hard` discards instead | 1 |
+| `staged_changes` | A non-fast-forward merge, pull merge, rebase, cherry-pick or revert was asked to start while the index differs from HEAD; nothing is written; `message` lists the staged paths; commit them or run `mediagit reset <path>` | 1 |
+| `would_conflict` | `cherry-pick --onto <branch>` would conflict on that branch; nothing is written; `message` lists the paths. Switch to the branch and cherry-pick there to resolve | 1 |
+| `would_delete` | `restore` named files that are not in the source version, without `--delete-new`; nothing is changed; `message` lists them | 1 |
+| `empty_commit` | `cherry-pick` (including `--continue`) or `revert` would create a commit whose tree equals HEAD's; nothing is committed (`revert --no-commit` skips the check) | 1 |
+| `server_unreachable` | Nothing answered at the server address (refused, unknown host, no route) | 1 |
+| `server_timeout` | The server did not answer in time | 1 |
+| `not_signed_in` | The server answered 401: no sign-in, or it expired | 1 |
+| `no_access` | The server answered 403: this account may not do that | 1 |
+| `remote_not_found` | The server answered 404 for the repository or path | 1 |
+| `conflict` | The server answered 409; `message` is the server's reason when it gave one | 1 |
+| `request_rejected` | The server answered 400 or 422; `message` is the server's reason when it gave one | 1 |
+| `server_error` | The server answered 5xx | 1 |
+| `request_failed` | Any other HTTP status | 1 |
+| `permission_denied` | The operating system refused access to a file or folder | 1 |
+| `file_in_use` | Another program holds the file (Windows sharing or lock violation, Unix busy) | 1 |
+| `already_exists` | A file or folder with that name exists | 1 |
+| `disk_full` | No space left on the disk | 1 |
+| `internal` | The program panicked (a bug); always exit 2 | 2 |
+| `error` | Any other failure; `message` is the full error chain | 1 |
+
+Success exits 0. A panic exits 2; under `--machine` it prints an `internal` error envelope first.
+
+**Progress** (stderr, one line per bar roughly every 200 ms, final line has `done:true`):
+
+```json
+{"type":"progress","id":3,"msg":"Pushing","pos":10,"len":100,"unit":"bytes","done":false}
+```
+
+`id` is stable for one run, `len` is `null` while the total is unknown, and
+`unit` is `bytes` or `items`. Other stderr text is ordinary log output; ignore
+lines that are not `type:"progress"`.
+
+**Supported commands:** every subcommand except `completions` (the history of how this list grew follows; `ls-files` is the newest addition). Originally `status`, `version`, `log`, `show`, `branch`, `tag`,
+`add`, `commit`, `init`, `media`, `remote`, `lock`, `fetch`, `pull`, `push`,
+`clone`, `merge`, `diff`, `stash`, `reset`, `revert`, `download`. A `merge` or
+`revert` that stops on conflicts prints an `ok:true` envelope with
+`status:"conflict"` and a `conflicts` list, and exits 1. `show <rev> --tree` lists a commit's files; `show <rev>:<path> --output <file>`
+writes a blob to a file. `completions` prints a `json_unsupported`
+envelope and exits 2 without running.
+
+W4 completes the set: every subcommand now has machine output (`auth register|passwd|key|admin`,
+`branch protect|show`, `commit --dry-run`, `reflog show --all|delete|expire`, `remote rename|show|set-url`,
+`tag show|verify`, `verify <commit>|--start|--end`, `bisect replay`). Destructive ones (`reflog delete|expire`,
+`auth key revoke`, `auth admin disable-user|revoke-grant`, `remote repos delete`, `fsck --purge-quarantine`) need `--yes` in machine mode, else `needs_input`.
+
+W3 adds `auth` (`login|status|whoami|logout`; `whoami`/`status` carry the
+account `identity` to compare with lock owners), `key`, `stats`, `gc`, `fsck`,
+`verify` (whole repository only), `config`, `sparse-checkout`, `rebase`,
+`cherry-pick`, `bisect` (not `replay`) and `reflog` (one ref's entries). `rebase`,
+`cherry-pick` and `revert` conflicts use the same `status:"conflict"` shape as
+`merge`; `fsck --repair` adds `restored`, `quarantined`, `refs_removed`,
+`unrestorable_files` and `repair_errors`, and every `fsck` adds `quarantine_count` and
+`quarantine_bytes`; `fsck --purge-quarantine` needs `--yes` and returns
+`deleted_count`, `deleted_bytes` and `unrestorable_files`;
+`fsck`/`verify`/`gc` that find errors print their report with
+`healthy:false` / non-empty `errors` and exit 1. `config get` of an unset key
+returns `value:null`. `commit` with no message after `merge --squash` uses `MERGE_MSG` (no editor unless `-e`), and `MERGE_MSG` is removed after any commit when no merge is in progress. `reset` refuses `HEAD^^`, `HEAD^2` and a bare `HEAD~`. `remote remove` keeps the shared sign-in; `auth logout` removes it. `rebase --continue` commits a resolution equal to the new base, unlike `cherry-pick`/`revert`. The app shows sizes in decimal units (GB, MB); the CLI shows GiB and MiB. `rebase` drops a replayed commit that adds nothing unless
+`--keep-empty` is given. `key init` returns the one-time `recovery_code` in its
+envelope: show it once, it is not stored.
+
+**Secrets (`--secret-stdin`).** Passphrases, passwords and recovery codes are
+never accepted in argv or the environment under `--machine`. With
+`--machine --secret-stdin` (the flag requires `--machine`) every secret prompt
+(`key init|recover`, the encryption passphrase any object-touching command asks
+for, `auth login` password) reads exactly one line from stdin, in the order the
+prompts occur, into a zeroizing buffer; no confirmation re-type is asked. Without
+the flag the prompt fails `needs_input` and stdin is left unread. Empty stdin is
+`invalid_args`. `--secret-stdin` on `key init`/`rotate-master`/`clone` selects a
+passphrase master even where an OS keychain exists (a key file named by
+`MEDIAGIT_ENCRYPTION_KEYFILE` still wins and leaves stdin unread); the envelope's
+`source` reports which master was used. A passphrase repository is unwrapped once
+per process, so `push`/`fetch`/`pull` read exactly one line. `key recover <CODE>` and `auth login --token/--api-key` are
+`invalid_args` in machine mode, because they put the secret in argv.
+
+Later additions: `ls-files` returns `{files:[{path, status, staged, size}]}`;
+`config schema` describes every settable key (type, default, docs, secret flag,
+limits); `config set` of a secret key reads the value from stdin with
+`--secret-stdin` and never prints it back; `remote add --token-stdin` reads a
+bearer token from stdin (needs `--machine --secret-stdin`) and `--token` is
+`invalid_args` in machine mode; `remote repos list|create|delete` administer
+repositories hosted on a server; `add` streams a bytes bar and a files bar.
+`add` warns by name and exits 1 for a file it cannot store under a
+repo-relative path (a name ending in `.` or a space on Windows, a symlink that
+leaves the repository), after staging the rest; `add --all` also repairs an
+existing absolute or `..` entry, and `commit`, `merge`, `rebase`, `cherry-pick`,
+`revert` and `stash` refuse such a version up front and name the way out
+(`add` lists what it repaired in `--machine` data as `repaired_unsafe_paths`);
+`fsck` reports an absolute or `..` path inside a stored version as an error.
+The hidden `__cli-tree` command prints the clap command tree as JSON; the
+desktop test suite checks it against `ui/parity.toml`, so a new flag cannot
+miss the GUI silently.
+
+`tag` supports `create`, `list`, `delete`, `show` and `verify`. `remote ls-tree <remote> [path] [--ref <ref>]` lists one remote directory
+(`{remote, ref, path, entries:[{name, path, kind: file|dir, size|null, oid}]}`);
+human output is `<type>\t<size>\t<path>` per entry. See `book/src/cli/remote.md`.
+
+Report types are generated for TypeScript into `ui/src/api/generated/` by
+`cargo test -p mediagit-cli`.
 
 ## See Also
 

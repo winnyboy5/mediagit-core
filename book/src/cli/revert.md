@@ -30,7 +30,9 @@ refs (e.g., `HEAD~2`).
 
 #### `-n`, `--no-commit`
 Apply the inverse changes to the working tree without creating commits.
-Allows inspection and editing before committing.
+Allows inspection and editing before committing. Takes one version at a time:
+with several versions the command refuses and changes nothing. Undo them one
+at a time, or leave out `-n` to save each one.
 
 #### `-m <MESSAGE>`, `--message <MESSAGE>`
 Override the auto-generated revert commit message.
@@ -45,6 +47,14 @@ Abort a multi-commit revert in progress and restore pre-revert state.
 
 #### `--skip`
 Skip the current commit during a multi-commit revert sequence.
+
+If the rest is refused after `--continue` or `--skip` (for example a file you
+edited would be overwritten), the versions not yet undone stay listed. Fix
+the cause, then run `--continue` again, or `--skip` to drop the next one.
+
+After a conflict, finish with `--continue`; a plain `commit` refuses while the revert is stopped.
+
+`revert` refuses to start while any change is staged. Commit it, or unstage it with `mediagit reset <path>`.
 
 #### `-q`, `--quiet`
 Suppress output.
@@ -83,10 +93,10 @@ $ mediagit revert def5678
 [main ghi9012] Revert "Update hero texture"
 ```
 
-### Revert multiple commits
+### Revert multiple commits (listed explicitly)
 
 ```bash
-$ mediagit revert HEAD~3..HEAD
+$ mediagit revert HEAD HEAD~1 HEAD~2
 Reverting: Update audio mix (3/3)
 Reverting: Add V2 render assets (2/3)
 Reverting: Adjust lighting rig (1/3)
@@ -96,7 +106,7 @@ Reverting: Adjust lighting rig (1/3)
 ### Revert without committing (inspect first)
 
 ```bash
-$ mediagit revert --no-commit HEAD~2..HEAD
+$ mediagit revert --no-commit HEAD
 Changes staged but not committed. Review and then:
   mediagit commit -m "Revert recent changes"
 ```
@@ -131,8 +141,8 @@ $ mediagit revert --abort
 ## Exit Status
 
 - **0**: Success
-- **1**: Conflicts detected, manual resolution required
-- **2**: Commit not found or invalid operation
+- **1**: Conflicts detected (manual resolution required), or the commit was not found
+- **2**: Invalid options (usage error)
 
 ## See Also
 

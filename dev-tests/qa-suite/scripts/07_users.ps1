@@ -61,10 +61,30 @@ function Get-Code([string]$Uri, [string]$Bearer) {
   } catch { if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode } else { return -1 } }
 }
 
+# Login attempt returning status, the error message and wall-clock ms (PS 5.1 throws on non-2xx).
+function Try-Login([string]$Uri, [string]$Id, [string]$Password) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $code = 200; $msg = ""
+  try {
+    Invoke-RestMethod -Method Post -Uri $Uri -ContentType "application/json" -Body (@{ identifier = $Id; password = $Password } | ConvertTo-Json) | Out-Null
+  } catch {
+    $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 }
+    $raw = "$($_.ErrorDetails.Message)"
+    $msg = try { ($raw | ConvertFrom-Json).error } catch { $raw }
+  }
+  $sw.Stop()
+  return @{ Code = $code; Msg = "$msg"; Ms = [math]::Round($sw.Elapsed.TotalMilliseconds, 1) }
+}
+
 Write-QaLog $Phase "=== 07_users start ==="
 
 $prevToken = $env:MEDIAGIT_TOKEN
 $prevNoKeyring = $env:MEDIAGIT_NO_KEYRING
+# U5: the server under test must not be forced to colour by the caller's environment.
+$prevClicolor = $env:CLICOLOR_FORCE; $prevForceColor = $env:FORCE_COLOR
+Remove-Item Env:CLICOLOR_FORCE -ErrorAction SilentlyContinue
+Remove-Item Env:FORCE_COLOR -ErrorAction SilentlyContinue
+$noColorState = if ($null -ne $env:NO_COLOR) { "set" } else { "unset" }
 $env:MEDIAGIT_NO_KEYRING = "1"
 Remove-Item Env:MEDIAGIT_TOKEN -ErrorAction SilentlyContinue
 
@@ -153,6 +173,65 @@ try {
   Rec "U4-admin-provision" $u4 `
     "admin-bootstrapped=$adminIsAdmin create-user=$($prov.Ok) provisioned-login=$($erinLogin.Ok) reset-password=$reset post-reset-login=$($erinNewLogin.Ok)"
 
+
+  # ---- U5-server-log-no-ansi (27442dc4) ----
+  # The server's stdout/stderr are files here, not a terminal, so the log must carry no ESC [
+  # colour codes. Read the RAW files (07_abuse strips ANSI before matching, which would hide
+  # exactly this). Non-empty logs are required so an empty file cannot pass.
+  $esc = 0; $logBytes = 0
+  foreach ($lp in @($srv.OutLog, $srv.ErrLog)) {
+    if ($lp -and (Test-Path $lp)) {
+      $fs = [IO.File]::Open($lp, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+      try {
+        $ms = New-Object IO.MemoryStream; $fs.CopyTo($ms); $bytes = $ms.ToArray()
+      } finally { $fs.Dispose() }
+      $logBytes += $bytes.Length
+      for ($i = 0; $i -lt ($bytes.Length - 1); $i++) { if ($bytes[$i] -eq 27 -and $bytes[$i + 1] -eq 91) { $esc++ } }
+    }
+  }
+  Rec "U5-server-log-no-ansi" (($logBytes -gt 0) -and ($esc -eq 0)) "log-bytes=$logBytes esc-bracket-sequences=$esc (want 0; log read raw, stdout is a file not a TTY) env: CLICOLOR_FORCE=unset FORCE_COLOR=unset NO_COLOR=$noColorState"
+
+  # ---- U6-unknown-user-login-timing (2e09bb74) ----
+  # An unknown identifier must pay a bcrypt verify like a wrong password does, or response time
+  # reveals which accounts exist. Median of 5 interleaved tries each after one warm-up. The
+  # bound is loose on purpose: HTTP and scheduler noise are a few ms against a bcrypt verify
+  # of tens to hundreds of ms, while the unfixed path skips bcrypt entirely and answers in
+  # ~1-2 ms (ratio about 0.01-0.1). PASS at ratio >= 0.5, so only a real skip of the hash fails.
+  $regT = Post-Json "$base/auth/register" @{ username = "timer"; email = "timer@qa.local"; password = "copper-valley-signal-41" }
+  $tKnown = @(); $tUnknown = @(); $allTry = @()
+  [void](Try-Login "$base/auth/login" "timer" "wrong-password-known")
+  [void](Try-Login "$base/auth/login" "nobody-qa-unknown" "wrong-password-known")
+  for ($k = 0; $k -lt 5; $k++) {
+    $a = Try-Login "$base/auth/login" "timer" "wrong-password-known"
+    $b = Try-Login "$base/auth/login" "nobody-qa-unknown" "wrong-password-known"
+    $tKnown += $a.Ms; $tUnknown += $b.Ms; $allTry += $a.Code; $allTry += $b.Code
+  }
+  # Every timed try must be a plain 401: a 429/500/connect error is not a timing sample.
+  $all401 = (@($allTry | Where-Object { $_ -ne 401 }).Count -eq 0) -and ($allTry.Count -gt 0)
+  $median = { param($v) $s = @($v | Sort-Object); $s[[int][math]::Floor($s.Count / 2)] }
+  $medK = & $median $tKnown; $medU = & $median $tUnknown
+  $ratio = if ($medK -gt 0) { [math]::Round($medU / $medK, 2) } else { 0 }
+  # medK floor: a bcrypt verify takes far longer than 20 ms, so a known-user path that skipped
+  # bcrypt too (both fast) cannot pass on a meaningless ratio of two tiny numbers.
+  $floorOk = $medK -ge 20
+  Rec "U6-unknown-user-login-timing" ($regT.Ok -and $all401 -and $floorOk -and ($ratio -ge 0.5)) "samples=$($tKnown.Count)+$($tUnknown.Count) all-401=$all401 known-wrong-median-ms=$medK (floor 20: $floorOk) unknown-median-ms=$medU ratio=$ratio (want >= 0.5; unfixed is ~0.01-0.1)"
+
+  # ---- U7-disabled-reported-after-password (d8df136c) ----
+  # Only the holder of the correct password is told the account is disabled; a wrong password
+  # on the same account gets the generic message, so "disabled" is no account-exists oracle.
+  $fr = Post-Json "$base/auth/users" @{ username = "frank"; email = "frank@qa.local"; password = "copper-valley-signal-42"; role = "Write" } $adminTok
+  $frDisabled = $false
+  if ($fr.Ok) {
+    try {
+      Invoke-RestMethod -Method Patch -Uri "$base/auth/users/$($fr.Body.id)/disabled" -ContentType "application/json" -Body (@{ disabled = $true } | ConvertTo-Json) -Headers @{ Authorization = "Bearer $adminTok" } | Out-Null
+      $frDisabled = $true
+    } catch { $frDisabled = $false }
+  }
+  $fBad = Try-Login "$base/auth/login" "frank" "wrong-password-frank"
+  $fGood = Try-Login "$base/auth/login" "frank" "copper-valley-signal-42"
+  $badGeneric = ($fBad.Code -eq 401) -and ($fBad.Msg -eq "Invalid credentials")
+  $goodSaysDisabled = ($fGood.Code -eq 401) -and ($fGood.Msg -match "(?i)disabled")
+  Rec "U7-disabled-reported-after-password" ($frDisabled -and $badGeneric -and $goodSaysDisabled) "created=$($fr.Ok) disabled=$frDisabled wrong-pw=$($fBad.Code) '$($fBad.Msg)' (want generic 'Invalid credentials') correct-pw=$($fGood.Code) '$($fGood.Msg)' (want 'disabled')"
 } catch {
   $skip = "$_" -match "^SKIP:"
   $tag = if ($skip) { "SKIP" } else { $false }
@@ -162,6 +241,8 @@ try {
   Stop-QaServer $srv
   $env:MEDIAGIT_TOKEN = $prevToken
   $env:MEDIAGIT_NO_KEYRING = $prevNoKeyring
+  if ($null -ne $prevClicolor) { $env:CLICOLOR_FORCE = $prevClicolor }
+  if ($null -ne $prevForceColor) { $env:FORCE_COLOR = $prevForceColor }
 }
 
 Write-QaLog $Phase "=== 07_users done: overall=$(if ($script:AllPass) { 'PASS' } else { 'FAIL' }) ==="

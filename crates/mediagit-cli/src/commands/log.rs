@@ -5,7 +5,11 @@ use super::super::repo::{create_storage_backend, find_repo_root};
 use anyhow::{Context, Result};
 use clap::Parser;
 use console::style;
-use mediagit_versioning::{Commit, ObjectDatabase, Oid, RefDatabase, Tag, Tree, resolve_revision};
+use mediagit_versioning::{
+    Commit, ObjectDatabase, Oid, RefDatabase, RevRange, Tag, Tree, ancestors, resolve_revision,
+    split_range,
+};
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -42,7 +46,7 @@ use std::path::{Path, PathBuf};
 SEE ALSO:
     mediagit-show(1), mediagit-diff(1), mediagit-reflog(1)")]
 pub struct LogCmd {
-    /// Revision range (e.g., main..feature, v1.0..v2.0)
+    /// Commit to start from (branch, tag or commit; default HEAD), or a range: A..B (in B, not in A), A...B (in either, not both)
     #[arg(value_name = "REVISION")]
     pub revision: Option<String>,
 
@@ -65,10 +69,6 @@ pub struct LogCmd {
     /// Show commit statistics
     #[arg(long)]
     pub stat: bool,
-
-    /// Show patches
-    #[arg(short = 'p', long)]
-    pub patch: bool,
 
     /// Show commits by author
     #[arg(long, value_name = "PATTERN")]
@@ -113,61 +113,71 @@ impl LogCmd {
             return Ok(());
         }
 
+        if crate::output::machine_mode() {
+            return self.execute_machine().await;
+        }
+
         let repo_root = find_repo_root()?;
         let storage_path = repo_root.join(".mediagit");
         let storage = create_storage_backend(&repo_root).await?;
         let refdb = RefDatabase::new(&storage_path);
         let odb = ObjectDatabase::with_smart_compression(storage, 1000);
 
-        // Get starting commit OID
-        let start_oid = if let Some(revision) = &self.revision {
-            let oid = resolve_revision(revision, &refdb, &odb)
-                .await
-                .with_context(|| format!("Invalid revision: {}", revision))?;
-            // Peel annotated tags (resolve to a tag object, not a commit).
-            Self::peel_to_commit(oid, &odb).await?
+        let range = self.range()?;
+        // Get starting commit OID(s); a range also names what to leave out.
+        let (stack_init, exclude) = if let Some(r) = &range {
+            Self::range_starts(r, &refdb, &odb).await?
         } else {
-            // Use HEAD
-            match refdb.read("HEAD").await {
-                Ok(head) => {
-                    match head.oid {
-                        Some(oid) => oid,
-                        None => {
-                            // HEAD might be symbolic, resolve it
-                            if let Some(target) = head.target {
-                                match refdb.read(&target).await {
-                                    Ok(target_ref) => match target_ref.oid {
-                                        Some(oid) => oid,
-                                        None => {
+            let start_oid = if let Some(revision) = &self.revision {
+                let oid = resolve_revision(revision, &refdb, &odb)
+                    .await
+                    .with_context(|| format!("Invalid revision: {}", revision))?;
+                // Peel annotated tags (resolve to a tag object, not a commit).
+                Self::peel_to_commit(oid, &odb).await?
+            } else {
+                // Use HEAD
+                match refdb.read("HEAD").await {
+                    Ok(head) => {
+                        match head.oid {
+                            Some(oid) => oid,
+                            None => {
+                                // HEAD might be symbolic, resolve it
+                                if let Some(target) = head.target {
+                                    match refdb.read(&target).await {
+                                        Ok(target_ref) => match target_ref.oid {
+                                            Some(oid) => oid,
+                                            None => {
+                                                println!("{}", style("No commits yet").dim());
+                                                return Ok(());
+                                            }
+                                        },
+                                        Err(_) => {
+                                            // Branch doesn't exist yet (e.g., refs/heads/main on fresh repo)
                                             println!("{}", style("No commits yet").dim());
                                             return Ok(());
                                         }
-                                    },
-                                    Err(_) => {
-                                        // Branch doesn't exist yet (e.g., refs/heads/main on fresh repo)
-                                        println!("{}", style("No commits yet").dim());
-                                        return Ok(());
                                     }
+                                } else {
+                                    println!("{}", style("No commits yet").dim());
+                                    return Ok(());
                                 }
-                            } else {
-                                println!("{}", style("No commits yet").dim());
-                                return Ok(());
                             }
                         }
                     }
+                    Err(_) => {
+                        // HEAD doesn't exist yet
+                        println!("{}", style("No commits yet").dim());
+                        return Ok(());
+                    }
                 }
-                Err(_) => {
-                    // HEAD doesn't exist yet
-                    println!("{}", style("No commits yet").dim());
-                    return Ok(());
-                }
-            }
+            };
+            (vec![start_oid], HashSet::new())
         };
 
         // Traverse commit history
         let mut commits_to_show = Vec::new();
         let mut visited = HashSet::new();
-        let mut stack = vec![start_oid];
+        let mut stack = stack_init;
 
         // When --all is requested, seed the stack with every branch tip
         if self.all {
@@ -199,7 +209,7 @@ impl LogCmd {
         }
 
         while let Some(oid) = stack.pop() {
-            if visited.contains(&oid) {
+            if visited.contains(&oid) || exclude.contains(&oid) {
                 continue;
             }
             visited.insert(oid);
@@ -253,7 +263,18 @@ impl LogCmd {
                 continue;
             }
 
-            commits_to_show.push((oid, commit.clone()));
+            let parent_tree = match commit.parents.first() {
+                Some(p) if !self.paths.is_empty() => {
+                    Some(Commit::deserialize(&odb.read(p).await?)?.tree)
+                }
+                _ => None,
+            };
+            if self
+                .touches_paths(&odb, &commit.tree, parent_tree.as_ref())
+                .await?
+            {
+                commits_to_show.push((oid, commit.clone()));
+            }
 
             // Add parents to stack
             for parent in &commit.parents {
@@ -522,6 +543,302 @@ impl LogCmd {
             }
             Ok(())
         })
+    }
+}
+
+/// `--machine` data for `log`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct LogReport {
+    /// Topological order, newest first: every commit precedes its parents.
+    pub commits: Vec<LogCommitReport>,
+    /// All refs (not subject to `--skip`/`-n`), for decorating the graph.
+    pub refs: Vec<LogRefReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct LogCommitReport {
+    pub oid: String,
+    pub parents: Vec<String>,
+    pub author: LogAuthorReport,
+    /// Author time, unix seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub time: i64,
+    pub summary: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct LogAuthorReport {
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct LogRefReport {
+    pub name: String,
+    /// Commit the ref points at (annotated tags are peeled).
+    pub oid: String,
+    /// `branch`, `tag`, `remote` or `head`.
+    pub kind: String,
+}
+
+/// `p` (repo-relative) matches `file` exactly or as a directory prefix.
+fn path_matches(file: &Path, p: &str) -> bool {
+    let f = file.to_string_lossy().replace('\\', "/");
+    let p = p.replace('\\', "/");
+    let p = p.trim_matches('/');
+    f == p || f.starts_with(&format!("{p}/"))
+}
+
+impl LogCmd {
+    /// True when no paths were given, or the commit changed one of them
+    /// (added, modified or removed, versus its first parent).
+    async fn touches_paths(
+        &self,
+        odb: &ObjectDatabase,
+        tree: &Oid,
+        parent_tree: Option<&Oid>,
+    ) -> Result<bool> {
+        if self.paths.is_empty() {
+            return Ok(true);
+        }
+        let cur = Self::get_tree_file_list(odb, tree).await?;
+        let prev = match parent_tree {
+            Some(t) => Self::get_tree_file_list(odb, t).await?,
+            None => HashMap::new(),
+        };
+        Ok(self.paths.iter().any(|p| {
+            cur.iter()
+                .any(|(f, o)| path_matches(f, p) && prev.get(f) != Some(o))
+                || prev
+                    .keys()
+                    .any(|f| path_matches(f, p) && !cur.contains_key(f))
+        }))
+    }
+
+    /// The revision as an `A..B` / `A...B` range, if it is one. `--all` with a
+    /// range would show everything again, so it is refused.
+    fn range(&self) -> Result<Option<RevRange>> {
+        let Some(r) = self
+            .revision
+            .as_deref()
+            .map(split_range)
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(None);
+        };
+        if self.all {
+            return Err(crate::output::CodedError::new(
+                "invalid_args",
+                "--all cannot be combined with a range (A..B); drop one of them",
+            )
+            .into());
+        }
+        Ok(Some(r))
+    }
+
+    /// Start commits and the commits to leave out for `range`:
+    /// `A..B` = reachable from B, not from A; `A...B` = reachable from
+    /// either, not from both.
+    async fn range_starts(
+        r: &RevRange,
+        refdb: &RefDatabase,
+        odb: &ObjectDatabase,
+    ) -> Result<(Vec<Oid>, HashSet<Oid>)> {
+        let mut side = Vec::with_capacity(2);
+        for rev in [&r.from, &r.to] {
+            let oid = resolve_revision(rev, refdb, odb)
+                .await
+                .with_context(|| format!("Invalid revision: {}", rev))?;
+            side.push(Self::peel_to_commit(oid, odb).await?);
+        }
+        let (from, to) = (side[0], side[1]);
+        let from_anc = ancestors(odb, &from).await?;
+        if r.symmetric {
+            let to_anc = ancestors(odb, &to).await?;
+            let both = from_anc.intersection(&to_anc).copied().collect();
+            Ok((vec![from, to], both))
+        } else {
+            Ok((vec![to], from_anc))
+        }
+    }
+
+    // ponytail: loads every reachable commit to order it; stream/paginate if histories reach millions.
+    async fn execute_machine(&self) -> Result<()> {
+        let repo_root = find_repo_root()?;
+        let storage_path = repo_root.join(".mediagit");
+        let storage = create_storage_backend(&repo_root).await?;
+        let refdb = RefDatabase::new(&storage_path);
+        let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+
+        let mut starts: Vec<Oid> = Vec::new();
+        let mut exclude: HashSet<Oid> = HashSet::new();
+        if let Some(r) = self.range()? {
+            (starts, exclude) = Self::range_starts(&r, &refdb, &odb).await?;
+        } else if let Some(revision) = &self.revision {
+            let oid = resolve_revision(revision, &refdb, &odb)
+                .await
+                .with_context(|| format!("Invalid revision: {}", revision))?;
+            starts.push(Self::peel_to_commit(oid, &odb).await?);
+        } else if let Ok(oid) = refdb.resolve("HEAD").await {
+            starts.push(oid);
+        }
+        if self.all {
+            for r in refdb.list_branches().await.unwrap_or_default() {
+                if let Ok(x) = refdb.read(&r).await
+                    && let Some(oid) = x.oid
+                    && !starts.contains(&oid)
+                {
+                    starts.push(oid);
+                }
+            }
+        }
+
+        let since_bound = match self.since.as_deref() {
+            Some(raw) => Some(parse_date_bound(raw, "--since")?),
+            None => None,
+        };
+        let until_bound = match self.until.as_deref() {
+            Some(raw) => Some(parse_date_bound(raw, "--until")?),
+            None => None,
+        };
+
+        // Load the whole reachable set.
+        let mut commits: HashMap<Oid, Commit> = HashMap::new();
+        let mut stack = starts;
+        while let Some(oid) = stack.pop() {
+            if commits.contains_key(&oid) || exclude.contains(&oid) {
+                continue;
+            }
+            let data = odb.read(&oid).await?;
+            let commit = Commit::deserialize(&data)
+                .with_context(|| format!("Failed to deserialize commit {}", oid))?;
+            stack.extend(
+                commit
+                    .parents
+                    .iter()
+                    .filter(|p| !commits.contains_key(*p) && !exclude.contains(*p)),
+            );
+            commits.insert(oid, commit);
+        }
+
+        // Kahn's algorithm, newest author time first among ready commits:
+        // a commit is emitted only after all its children.
+        let mut pending_children: HashMap<Oid, usize> = commits.keys().map(|o| (*o, 0)).collect();
+        for c in commits.values() {
+            for p in &c.parents {
+                if let Some(n) = pending_children.get_mut(p) {
+                    *n += 1;
+                }
+            }
+        }
+        let mut ready: std::collections::BinaryHeap<(i64, Oid)> = pending_children
+            .iter()
+            .filter(|(_, n)| **n == 0)
+            .map(|(o, _)| (commits[o].author.timestamp.timestamp(), *o))
+            .collect();
+        let mut ordered: Vec<Oid> = Vec::with_capacity(commits.len());
+        while let Some((_, oid)) = ready.pop() {
+            ordered.push(oid);
+            for p in &commits[&oid].parents {
+                if let Some(n) = pending_children.get_mut(p) {
+                    *n -= 1;
+                    if *n == 0 {
+                        ready.push((commits[p].author.timestamp.timestamp(), *p));
+                    }
+                }
+            }
+        }
+
+        let mut out: Vec<LogCommitReport> = Vec::new();
+        for oid in ordered {
+            let c = &commits[&oid];
+            if let Some(a) = &self.author
+                && !c.author.name.contains(a)
+                && !c.author.email.contains(a)
+            {
+                continue;
+            }
+            if let Some(g) = &self.grep
+                && !c.message.contains(g)
+            {
+                continue;
+            }
+            let ts = c.author.timestamp;
+            if since_bound.is_some_and(|b| ts < b) || until_bound.is_some_and(|b| ts > b) {
+                continue;
+            }
+            // A range leaves the boundary parent out of `commits`: read it.
+            let parent_tree = match c.parents.first() {
+                Some(p) => match commits.get(p) {
+                    Some(pc) => Some(pc.tree),
+                    None => Some(Commit::read(&odb, p).await?.tree),
+                },
+                None => None,
+            };
+            if !self
+                .touches_paths(&odb, &c.tree, parent_tree.as_ref())
+                .await?
+            {
+                continue;
+            }
+            out.push(LogCommitReport {
+                oid: oid.to_hex(),
+                parents: c.parents.iter().map(|p| p.to_hex()).collect(),
+                author: LogAuthorReport {
+                    name: c.author.name.clone(),
+                    email: c.author.email.clone(),
+                },
+                time: ts.timestamp(),
+                summary: c.message.lines().next().unwrap_or("").to_string(),
+                message: c.message.clone(),
+            });
+        }
+        let out: Vec<_> = out
+            .into_iter()
+            .skip(self.skip.unwrap_or(0))
+            .take(self.max_count.unwrap_or(usize::MAX))
+            .collect();
+
+        let mut refs = Vec::new();
+        if let Ok(oid) = refdb.resolve("HEAD").await {
+            refs.push(LogRefReport {
+                name: "HEAD".into(),
+                oid: oid.to_hex(),
+                kind: "head".into(),
+            });
+        }
+        let groups = [
+            ("refs/heads/", refdb.list("heads").await?, "branch"),
+            ("refs/remotes/", refdb.list("remotes").await?, "remote"),
+            ("refs/tags/", refdb.list_tags().await?, "tag"),
+        ];
+        for (prefix, names, kind) in groups {
+            for r in names {
+                let norm = r.replace('\\', "/");
+                let short = norm.strip_prefix(prefix).unwrap_or(&norm).to_string();
+                let Some(oid) = refdb.read(&r).await.ok().and_then(|x| x.oid) else {
+                    continue;
+                };
+                let oid = Self::peel_to_commit(oid, &odb).await.unwrap_or(oid);
+                refs.push(LogRefReport {
+                    name: short,
+                    oid: oid.to_hex(),
+                    kind: kind.into(),
+                });
+            }
+        }
+
+        crate::output::emit_ok(&LogReport { commits: out, refs })
     }
 }
 

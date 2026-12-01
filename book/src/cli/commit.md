@@ -20,6 +20,10 @@ MediaGit commits include:
 - Commit message
 - Compression and deduplication statistics
 
+After a squash merge, a plain `commit` (no `-m`, `-F`) uses the saved merge message without opening an editor; add `-e` to edit it. The saved message is removed after any commit once no merge is in progress.
+
+`commit` refuses while a merge, rebase, cherry-pick or revert is stopped, or a bisect is running, and names the next command: the command's own continue or abort step for the first four, `bisect reset` for a bisect. A merge started without committing is finished with the merge command's continue step, not with `commit`.
+
 ## Options
 
 ### `-m, --message <MESSAGE>`
@@ -38,10 +42,9 @@ Allow creating a commit with no changes.
 Stage the listed paths before committing. Useful for including files in a single step instead of separate `add` and `commit` commands.
 
 ### `-a, --all`
-Present in `--help` (clap describes it as staging modified and deleted files before committing),
-but MediaGit's `commit` always rejects it: `commit -a is not supported in MediaGit`. `add` performs
-chunking, delta encoding, and compression, which is too heavy to trigger silently from `commit`.
-Use `mediagit add .` followed by `mediagit commit -m "..."` instead.
+Stage every changed or deleted file that is already tracked, then commit. Same as
+`mediagit add -u` followed by `mediagit commit`. New files are not added, and files
+outside a sparse checkout are left alone.
 
 ### `-s, --signoff`
 Add a `Signed-off-by` trailer to the commit message. If the trailer is already present, it will not be duplicated.
@@ -171,7 +174,7 @@ Empty commits require explicit flag:
 
 ```bash
 $ mediagit commit -m "Trigger CI rebuild"
-error: no changes added to commit
+Error: nothing to commit
 
 $ mediagit commit -m "Trigger CI rebuild" --allow-empty
 [main i1k5f8h] Trigger CI rebuild
@@ -225,6 +228,7 @@ Closes #456"
 
 - **0**: Commit created successfully
 - **1**: Nothing to commit (no staged changes)
+- **1**: also when a merge, rebase, cherry-pick or revert is stopped, or a bisect is running
 - **2**: Invalid options or commit message
 
 ## Notes

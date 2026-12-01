@@ -91,14 +91,15 @@ fn chunk_get_is_transient(status: reqwest::StatusCode) -> bool {
 /// unreachable in exactly the case it was written for — campaign
 /// 20260804-sigfix hit it and reported the generic text.
 fn chunk_get_error(chunk_id: &Oid, status: reqwest::StatusCode) -> anyhow::Error {
+    let mut e =
+        crate::http_error::http_error("GET", &format!("/chunks/{chunk_id}"), status.as_u16(), "");
     if status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
-        anyhow::anyhow!(
-            "GET /chunks/{} failed: server storage backend unreachable (503) — verify the storage service (MinIO/S3/Azure) is running and accessible to the server",
-            chunk_id
-        )
-    } else {
-        anyhow::anyhow!("GET /chunks/{} failed with status: {}", chunk_id, status)
+        e.reason = Some(
+            "server storage backend unreachable; check that the storage service (MinIO/S3/Azure) is running and the server can reach it"
+                .into(),
+        );
     }
+    e.into()
 }
 
 /// Bounded retry for the proxy chunk-GET fallback.
@@ -430,10 +431,7 @@ impl ProtocolClient {
         .context("Failed to send want request")?;
 
         if !response.status().is_success() {
-            anyhow::bail!(
-                "POST /objects/want failed with status: {}",
-                response.status()
-            );
+            return Err(crate::http_error::fail("POST", "/objects/want", response).await);
         }
 
         // Parse the response to get the request_id (required for GET /objects/pack)
@@ -468,17 +466,9 @@ impl ProtocolClient {
         .context("Failed to download pack file")?;
 
         if !response.status().is_success() {
-            // Include the server's message. An incomplete-closure refusal is
-            // operator-actionable ("run fsck on the server"), and a bare
-            // status code strands the user with "500 Internal Server Error"
-            // for a condition the server can name precisely.
-            let status = response.status();
-            let detail = response.text().await.unwrap_or_default();
-            let detail = detail.trim();
-            if detail.is_empty() {
-                anyhow::bail!("GET /objects/pack failed with status: {}", status);
-            }
-            anyhow::bail!("GET /objects/pack failed ({}): {}", status, detail);
+            // The body carries the server's reason (an incomplete-closure
+            // refusal is operator-actionable); `fail` keeps it.
+            return Err(crate::http_error::fail("GET", "/objects/pack", response).await);
         }
 
         // Parse X-Chunked-Objects header for large files that need separate transfer
@@ -553,10 +543,7 @@ impl ProtocolClient {
         .context("Failed to send want request")?;
 
         if !response.status().is_success() {
-            anyhow::bail!(
-                "POST /objects/want failed with status: {}",
-                response.status()
-            );
+            return Err(crate::http_error::fail("POST", "/objects/want", response).await);
         }
 
         let want_response: WantResponse = response
@@ -590,17 +577,9 @@ impl ProtocolClient {
         .context("Failed to download pack file")?;
 
         if !response.status().is_success() {
-            // Include the server's message. An incomplete-closure refusal is
-            // operator-actionable ("run fsck on the server"), and a bare
-            // status code strands the user with "500 Internal Server Error"
-            // for a condition the server can name precisely.
-            let status = response.status();
-            let detail = response.text().await.unwrap_or_default();
-            let detail = detail.trim();
-            if detail.is_empty() {
-                anyhow::bail!("GET /objects/pack failed with status: {}", status);
-            }
-            anyhow::bail!("GET /objects/pack failed ({}): {}", status, detail);
+            // The body carries the server's reason (an incomplete-closure
+            // refusal is operator-actionable); `fail` keeps it.
+            return Err(crate::http_error::fail("GET", "/objects/pack", response).await);
         }
 
         // Parse X-Chunked-Objects header
@@ -741,10 +720,8 @@ impl ProtocolClient {
             .context(format!("Failed to GET /manifests/{}", oid))?;
 
         if !response.status().is_success() {
-            anyhow::bail!(
-                "GET /manifests/{} failed with status: {}",
-                oid,
-                response.status()
+            return Err(
+                crate::http_error::fail("GET", &format!("/manifests/{}", oid), response).await,
             );
         }
 
@@ -898,11 +875,12 @@ impl ProtocolClient {
                         .await
                         .with_context(|| format!("Failed to GET /manifests/{}", oid))?;
                         if !resp.status().is_success() {
-                            anyhow::bail!(
-                                "GET /manifests/{} failed with status: {}",
-                                oid,
-                                resp.status()
-                            );
+                            return Err(crate::http_error::fail(
+                                "GET",
+                                &format!("/manifests/{}", oid),
+                                resp,
+                            )
+                            .await);
                         }
                         let data = resp.bytes().await?;
                         let manifest = ChunkManifest::from_bytes(&data)
@@ -1018,6 +996,10 @@ impl ProtocolClient {
         // the push side and to keep any derived rate under link capacity.
         let mut total_net_bytes = 0u64;
         let mut bytes_done: u64 = 0;
+        // Deltas whose base was not readable when they arrived. Written by
+        // `write_deferred_deltas` once every object is in.
+        let deferred_deltas: std::sync::Arc<std::sync::Mutex<Vec<DeferredDelta>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
 
         for (
             obj_idx,
@@ -1048,9 +1030,12 @@ impl ProtocolClient {
                 // server actually stores. A chunk that the server reports as a
                 // delta MUST be downloaded via `/chunk-deltas/<id>` — hitting
                 // `/chunks/<id>` for it would 404 because no full copy exists.
-                // Delta chains (depth ≥ 2) are fine: all chunks in the chain
-                // land locally as deltas in this single pass; reads later
-                // follow the chain via the .meta sidecars.
+                // A delta is verified before it is stored, which needs its base
+                // readable. Bases and deltas arrive in no fixed order (across
+                // objects, and unordered inside a pass), so a delta whose base
+                // is not there yet is set aside in `deferred_deltas` and
+                // written after every object has arrived. It is never fetched
+                // as a full chunk: the server holds it only as a delta.
                 //
                 // Cycle pre-filter still applies: if writing a chunk as a delta
                 // would create a cycle with the LOCAL on-disk chain (e.g. a
@@ -1205,6 +1190,7 @@ impl ProtocolClient {
                             let download_urls = std::sync::Arc::clone(&download_urls);
                             let chunk_size_map = std::sync::Arc::clone(&chunk_size_map);
                             let odb = odb.clone();
+                            let deferred_deltas = std::sync::Arc::clone(&deferred_deltas);
                             async move {
                                 let hex = chunk_id.to_hex();
                                 let size_hint = chunk_size_map.get(&hex).copied().unwrap_or(0);
@@ -1257,12 +1243,20 @@ impl ProtocolClient {
                                             Ok(dr) if dr.status().is_success() => {
                                                 let delta_bytes = dr.bytes().await?.to_vec();
                                                 let net = delta_bytes.len() as u64;
-                                                odb.write_chunk_delta(
-                                                    &chunk_id,
-                                                    &base_id,
-                                                    &delta_bytes,
-                                                )
-                                                .await?;
+                                                if odb
+                                                    .write_chunk_delta(
+                                                        &chunk_id,
+                                                        &base_id,
+                                                        &delta_bytes,
+                                                    )
+                                                    .await
+                                                    .is_err()
+                                                {
+                                                    deferred_deltas
+                                                        .lock()
+                                                        .unwrap_or_else(|e| e.into_inner())
+                                                        .push((chunk_id, base_id, delta_bytes));
+                                                }
                                                 return Ok::<_, anyhow::Error>((chunk_id, net));
                                             }
                                             _ => {}
@@ -1360,11 +1354,12 @@ impl ProtocolClient {
                                     )
                                 })?;
                                 if !response.status().is_success() {
-                                    anyhow::bail!(
-                                        "GET /chunk-deltas/{} failed with status: {}",
-                                        chunk_id,
-                                        response.status()
-                                    );
+                                    return Err(crate::http_error::fail(
+                                        "GET",
+                                        &format!("/chunk-deltas/{}", chunk_id),
+                                        response,
+                                    )
+                                    .await);
                                 }
                                 let data = response.bytes().await.map_err(|e| {
                                     anyhow::anyhow!(
@@ -1393,14 +1388,16 @@ impl ProtocolClient {
                             .write_chunk_delta(&chunk_id, &base_id, &delta_bytes)
                             .await
                         {
-                            tracing::warn!(
+                            tracing::debug!(
                                 chunk = %chunk_id,
                                 base = %base_id,
                                 error = %e,
-                                "Delta write failed (cycle?), falling back to full chunk"
+                                "Delta not written yet (base not local?); setting it aside"
                             );
-                            let full = self.download_chunk(&chunk_id).await?;
-                            odb.put_compressed_chunk(&chunk_id, &full).await?;
+                            deferred_deltas
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .push((chunk_id, base_id, delta_bytes));
                         }
                         total_chunks_downloaded += 1;
                         bytes_done += chunk_size_map.get(&chunk_id.to_hex()).copied().unwrap_or(0);
@@ -1438,6 +1435,10 @@ impl ProtocolClient {
             tracing::debug!(oid = %oid, "Chunked object downloaded");
         }
 
+        let pending =
+            std::mem::take(&mut *deferred_deltas.lock().unwrap_or_else(|e| e.into_inner()));
+        write_deferred_deltas(odb, pending).await?;
+
         if let Some(b) = &_download_bench {
             b.summary();
         }
@@ -1445,9 +1446,75 @@ impl ProtocolClient {
     }
 }
 
+/// A chunk delta set aside until its base is local: (chunk, base, payload).
+type DeferredDelta = (Oid, Oid, Vec<u8>);
+
+/// Write deltas that arrived before their base, in rounds. Every write goes
+/// through the verifying `write_chunk_delta`, so nothing unverified becomes
+/// visible. A round writes whatever has its base by now; the next round picks
+/// up deltas that were waiting on those. Stops when all are written, or when
+/// a round writes nothing: the rest are bad deltas (or have a base the server
+/// never sent), and the pull fails.
+async fn write_deferred_deltas(
+    odb: &ObjectDatabase,
+    mut pending: Vec<DeferredDelta>,
+) -> Result<()> {
+    while !pending.is_empty() {
+        let before = pending.len();
+        let mut still = Vec::new();
+        let mut last: Option<(Oid, Oid, anyhow::Error)> = None;
+        for (chunk_id, base_id, bytes) in pending {
+            if let Err(e) = odb.write_chunk_delta(&chunk_id, &base_id, &bytes).await {
+                last = Some((chunk_id, base_id, e));
+                still.push((chunk_id, base_id, bytes));
+            }
+        }
+        if still.len() == before {
+            let (chunk_id, base_id, e) = last.expect("a round that wrote nothing failed once");
+            let base_local = odb.get_chunk(&base_id).await.is_ok();
+            anyhow::bail!(
+                "{}",
+                deferred_failure_message(&e, base_local, &chunk_id, &base_id, before)
+            );
+        }
+        pending = still;
+    }
+    Ok(())
+}
+
+/// Say why a round of deferred deltas wrote nothing. Three different causes,
+/// three different next steps: a local write failure (this computer), a base
+/// that is not here (this download did not include it), or a delta that does
+/// not rebuild its chunk (the server's data).
+fn deferred_failure_message(
+    e: &anyhow::Error,
+    base_local: bool,
+    chunk_id: &Oid,
+    base_id: &Oid,
+    count: usize,
+) -> String {
+    // A storage `Io` error keeps the OS error as its source, so this finds it.
+    let local_io = e.chain().any(|c| c.is::<std::io::Error>());
+    if local_io {
+        format!(
+            "could not save downloaded data on this computer: {e:#}. Check free disk space and folder permissions, then try again"
+        )
+    } else if !base_local {
+        format!(
+            "{count} chunk(s) need data (for example chunk {base_id}) that this download did not include. Fetch all branches, then try again"
+        )
+    } else {
+        format!(
+            "the server sent a bad delta: chunk {chunk_id} (base {base_id}): {e:#}. {count} chunk(s) could not be rebuilt; nothing was stored for them"
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{chunk_get_error, chunk_get_is_transient, get_chunk_with_retry};
+    use super::{
+        chunk_get_error, chunk_get_is_transient, deferred_failure_message, get_chunk_with_retry,
+    };
     use reqwest::StatusCode;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -1491,6 +1558,35 @@ mod tests {
         let msg = format!("{}", chunk_get_error(&oid, StatusCode::SERVICE_UNAVAILABLE));
         assert!(msg.contains("storage backend unreachable"), "got: {msg}");
         assert!(msg.contains("MinIO/S3/Azure"), "got: {msg}");
+    }
+
+    /// F-3: only a delta that does not rebuild is "the server sent a bad
+    /// delta"; a local I/O failure and a base this pull never had are not.
+    #[test]
+    fn deferred_failures_are_told_apart() {
+        let (c, b) = (
+            mediagit_versioning::Oid::from_bytes([1u8; 32]),
+            mediagit_versioning::Oid::from_bytes([2u8; 32]),
+        );
+        let disk = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::StorageFull))
+            .context("Failed to store chunk delta");
+        let denied = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        let bad = anyhow::anyhow!("refusing chunk delta: it rebuilds chunk X, not Y");
+        let table = [
+            (&disk, true, "on this computer", "free disk space"),
+            (&denied, true, "on this computer", "permissions"),
+            (&bad, false, "did not include", "Fetch all branches"),
+            (&bad, true, "server sent a bad delta", "nothing was stored"),
+        ];
+        for (e, base_local, a, z) in table {
+            let m = deferred_failure_message(e, base_local, &c, &b, 3);
+            assert!(m.contains(a) && m.contains(z), "{m}");
+            assert_eq!(
+                m.contains("server sent a bad delta"),
+                a == "server sent a bad delta",
+                "{m}"
+            );
+        }
     }
 
     #[test]

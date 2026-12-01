@@ -22,7 +22,7 @@ The script detects Apple Silicon and fetches the native ARM64 build.
 
 ```bash
 # Download latest ARM64 binary
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.7.0-rc.1/mediagit-0.7.0-rc.1-aarch64-macos.tar.gz \
+curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-macos.tar.gz \
   | sudo tar xz -C /usr/local/bin
 
 # Verify native ARM64
@@ -213,17 +213,10 @@ Apple Silicon performance vs Intel:
 
 ## Updating
 
-### Via Homebrew
-
-```bash
-brew update
-brew upgrade mediagit-core
-```
-
 ### Manual Update
 
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.7.0-rc.1/mediagit-0.7.0-rc.1-aarch64-macos.tar.gz \
+curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-macos.tar.gz \
   | sudo tar xz -C /usr/local/bin
 ```
 

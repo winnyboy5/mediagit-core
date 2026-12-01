@@ -23,6 +23,8 @@ After O(log N) iterations, it identifies the first bad commit.
 
 Short commit hashes (from `mediagit log --oneline`) are supported.
 
+`start`, `good`, `bad` and `skip` refuse, naming the files, when you edited a tracked file or the next version has a different file than a staged new file. `commit` refuses during a bisect; run `bisect reset` first.
+
 ## Subcommands
 
 ### `start`
@@ -68,6 +70,8 @@ End the bisect session and return to the original branch.
 mediagit bisect reset [<COMMIT>]
 ```
 
+Refuses, naming the files, when you edited a tracked file (undo the edits or copy them elsewhere, then `bisect reset`). Removes files that only existed in a tested version and keeps your untracked files.
+
 ### `log`
 
 Show the bisect session log (good/bad/skip decisions made so far).
@@ -111,7 +115,7 @@ abc1234 is the first bad commit
 ### Start with explicit commits
 
 ```bash
-$ mediagit bisect start HEAD~20 HEAD~5
+$ mediagit bisect start HEAD~5 HEAD~20
 # HEAD~5 is bad, HEAD~20 is good
 ```
 
@@ -149,13 +153,7 @@ Returned to branch 'main'
 ## Session State
 
 Bisect state is stored in a single file, `.mediagit/BISECT_STATE`, written as
-pretty-printed JSON (`commands/bisect.rs:595`). `mediagit bisect reset` deletes
-it (`bisect.rs:320`).
-
-This section previously named `.mediagit/BISECT_HEAD`, `.mediagit/BISECT_LOG`
-and `.mediagit/BISECT_TERMS` — those are **git's** bisect state files, and none
-of them exists anywhere in this codebase. The subcommands above are real; only
-the on-disk layout was borrowed from git.
+pretty-printed JSON. `mediagit bisect reset` deletes it.
 
 ## Exit Status
 

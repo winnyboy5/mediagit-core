@@ -59,6 +59,13 @@ Cloning into 'game-assets'...
 $ mediagit clone --branch production http://media-server.example.com/my-project
 ```
 
+## Other branches
+
+A clone downloads the default branch only. The other branches are listed and
+stay on the server until you need them: `mediagit branch switch <branch>`
+downloads one on demand. `mediagit fsck` prints a "not downloaded yet" note for
+each and passes.
+
 ## After Cloning
 
 ```bash
@@ -70,8 +77,8 @@ mediagit status           # check working tree
 ## Exit Status
 
 - **0**: Success
-- **1**: Network error or repository not found
-- **2**: Destination directory already exists
+- **1**: Network error, repository not found, or the destination folder exists and is not empty (an empty folder is fine)
+- **2**: Invalid options (usage error)
 
 
 ## Common options

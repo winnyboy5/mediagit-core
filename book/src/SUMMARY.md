@@ -24,6 +24,7 @@
   - [add](./cli/add.md)
   - [commit](./cli/commit.md)
   - [status](./cli/status.md)
+  - [ls-files](./cli/ls-files.md)
   - [log](./cli/log.md)
   - [diff](./cli/diff.md)
   - [show](./cli/show.md)
@@ -35,6 +36,7 @@
   - [bisect](./cli/bisect.md)
   - [stash](./cli/stash.md)
   - [reset](./cli/reset.md)
+  - [restore](./cli/restore.md)
   - [revert](./cli/revert.md)
   - [tag](./cli/tag.md)
   - [lock](./cli/lock.md)
@@ -82,6 +84,7 @@
 # User Guides
 
 - [Basic Workflow](./guides/basic-workflow.md)
+- [Desktop App](./guides/desktop-app.md)
 - [Branching Strategies](./guides/branching-strategies.md)
 - [Merging Media Files](./guides/merging-media.md)
 - [Working with Remote Repositories](./guides/remote-repos.md)

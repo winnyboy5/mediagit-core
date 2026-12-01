@@ -8,11 +8,150 @@ use console::style;
 use mediagit_versioning::{
     Commit, Index, ObjectDatabase, Oid, RefDatabase, Tag, Tree, TreeDiffer, resolve_revision,
 };
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::textdiff::{self, FileText, Side};
 use crate::ignore_rules::IgnoreMatcher;
+use crate::output;
+
+/// `--machine` data for `diff`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct DiffReport {
+    /// `commits` (`diff <a> <b>`), `working` (`diff`, working tree vs HEAD) or
+    /// `cached` (`diff --cached`, index vs HEAD).
+    pub mode: String,
+    /// Source commit; `None` only when there is no left-hand commit to name.
+    pub from: Option<String>,
+    /// Target commit; `None` for `working` and `cached`.
+    pub to: Option<String>,
+    pub files: Vec<DiffFileReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct DiffFileReport {
+    pub path: String,
+    /// `added`, `modified` or `deleted`.
+    pub status: String,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub old_size: Option<u64>,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub new_size: Option<u64>,
+    /// Either side looks binary (NUL byte in the first 8000 bytes, or too
+    /// large to sniff).
+    pub binary: bool,
+    /// `diff -p` only: line-by-line changes, for text files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub text: Option<FileText>,
+}
+
+const BINARY_SNIFF: usize = 8000;
+/// Blobs above this are reported binary without being read.
+// ponytail: size cutoff instead of streaming a prefix; add a ranged read if text files >8 MiB matter.
+const BINARY_READ_LIMIT: u64 = 8 * 1024 * 1024;
+
+/// (size, binary) of a stored blob; `(None, false)` when absent.
+async fn oid_side(odb: &ObjectDatabase, oid: Option<&Oid>) -> (Option<u64>, bool) {
+    let Some(oid) = oid else {
+        return (None, false);
+    };
+    let size = odb.get_object_size(oid).await.ok().map(|s| s as u64);
+    let binary = match size {
+        Some(s) if s <= BINARY_READ_LIMIT => match odb.read(oid).await {
+            Ok(b) => b.iter().take(BINARY_SNIFF).any(|&c| c == 0),
+            Err(_) => false,
+        },
+        Some(_) => true,
+        None => false,
+    };
+    (size, binary)
+}
+
+/// (size, binary) of a working-tree file; `(None, false)` when unreadable.
+fn file_side(path: &Path) -> (Option<u64>, bool) {
+    use std::io::Read;
+    let size = std::fs::metadata(path).ok().map(|m| m.len());
+    let mut buf = [0u8; BINARY_SNIFF];
+    let binary = match std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)) {
+        Ok(n) => buf[..n].contains(&0),
+        Err(_) => false,
+    };
+    (size, binary)
+}
+
+/// A stored side for `diff -p`: chunked (big media) or above the cutoff is
+/// never read in full.
+async fn stored_side(odb: &ObjectDatabase, oid: Option<&Oid>) -> Side {
+    let Some(oid) = oid else {
+        return Side::Absent;
+    };
+    if odb.is_chunked(oid).await.unwrap_or(true) {
+        return Side::TooLarge;
+    }
+    match odb.get_object_size(oid).await {
+        Ok(n) if n as u64 <= textdiff::MAX_SIDE => match odb.read(oid).await {
+            Ok(b) => Side::Bytes(b),
+            // Unreadable: no line view (the size row still shows).
+            Err(_) => Side::TooLarge,
+        },
+        _ => Side::TooLarge,
+    }
+}
+
+/// A working-tree side for `diff -p`.
+fn disk_side(path: &Path) -> Side {
+    match std::fs::metadata(path) {
+        Err(_) => Side::Absent,
+        Ok(m) if m.len() > textdiff::MAX_SIDE => Side::TooLarge,
+        Ok(_) => std::fs::read(path).map_or(Side::TooLarge, Side::Bytes),
+    }
+}
+
+/// A stored `old`/`new` pair becomes one report row (hunks with `patch`).
+async fn stored_file(
+    odb: &ObjectDatabase,
+    path: String,
+    status: &str,
+    old: Option<&Oid>,
+    new: Option<&Oid>,
+    patch: bool,
+) -> DiffFileReport {
+    let (old_size, old_bin) = oid_side(odb, old).await;
+    let (new_size, new_bin) = oid_side(odb, new).await;
+    let text = if patch {
+        Some(textdiff::compare(
+            &stored_side(odb, old).await,
+            &stored_side(odb, new).await,
+        ))
+    } else {
+        None
+    };
+    DiffFileReport {
+        path,
+        status: status.into(),
+        old_size,
+        new_size,
+        binary: old_bin || new_bin,
+        text,
+    }
+}
+
+/// `diff -p` in a terminal: unified changes after the file list.
+fn print_patches(files: Option<Vec<DiffFileReport>>) {
+    for f in files.into_iter().flatten() {
+        if let Some(t) = &f.text {
+            println!();
+            print!("{}", textdiff::render(&f.path, t));
+        }
+    }
+}
 
 /// Show changes between commits
 ///
@@ -49,13 +188,9 @@ pub struct DiffCmd {
     #[arg(value_name = "REVISION2")]
     pub to: Option<String>,
 
-    /// Compare with working directory
+    /// Show staged changes (index vs HEAD)
     #[arg(long)]
     pub cached: bool,
-
-    /// Show word-level changes (not yet implemented)
-    #[arg(long, hide = true)]
-    pub word_diff: bool,
 
     /// Show statistics
     #[arg(long)]
@@ -65,12 +200,12 @@ pub struct DiffCmd {
     #[arg(long)]
     pub summary: bool,
 
-    /// Number of context lines
-    #[arg(short = 'U', long, value_name = "NUM")]
-    pub unified: Option<usize>,
+    /// Show line-by-line changes for text files (binary and large files: sizes only)
+    #[arg(short = 'p', long)]
+    pub patch: bool,
 
-    /// Paths to diff
-    #[arg(value_name = "PATHS")]
+    /// Only show these paths (files or directories), after `--`
+    #[arg(last = true, value_name = "PATHS")]
     pub paths: Vec<String>,
 
     /// Quiet mode
@@ -79,13 +214,20 @@ pub struct DiffCmd {
 }
 
 impl DiffCmd {
+    /// `path` is one of the requested PATHS or lies under one (no PATHS: all).
+    fn keep(&self, path: &str) -> bool {
+        let path = path.replace('\\', "/");
+        self.paths.is_empty()
+            || self.paths.iter().any(|p| {
+                let p = p.replace('\\', "/");
+                let p = p.trim_start_matches("./").trim_end_matches('/');
+                p.is_empty() || p == "." || path == p || path.starts_with(&format!("{p}/"))
+            })
+    }
+
     pub async fn execute(&self) -> Result<()> {
-        // UX-5: declared but never read, so it silently produced an ordinary
-        // diff. Refuse rather than pretend (see `rebase --rebase-merges`).
-        if self.word_diff {
-            anyhow::bail!("--word-diff is not yet implemented.");
-        }
-        if self.quiet {
+        // --machine always answers: quiet would leave stdout empty.
+        if self.quiet && !output::machine_mode() {
             return Ok(());
         }
 
@@ -120,6 +262,70 @@ impl DiffCmd {
         let to_commit = Commit::deserialize(&to_data)
             .context(format!("Failed to deserialize commit {}", to_oid))?;
 
+        let patched = if output::machine_mode() || self.patch {
+            let mut files = Vec::new();
+            if from_commit.tree != to_commit.tree {
+                let mut diff = TreeDiffer::new(odb.clone())
+                    .diff_trees(&from_commit.tree, &to_commit.tree)
+                    .await
+                    .context("Failed to diff trees")?;
+                diff.added.retain(|e| self.keep(&e.name));
+                diff.modified.retain(|e| self.keep(&e.path));
+                diff.deleted.retain(|e| self.keep(&e.name));
+                for e in &diff.added {
+                    files.push(
+                        stored_file(
+                            &odb,
+                            e.name.clone(),
+                            "added",
+                            None,
+                            Some(&e.oid),
+                            self.patch,
+                        )
+                        .await,
+                    );
+                }
+                for e in &diff.modified {
+                    files.push(
+                        stored_file(
+                            &odb,
+                            e.path.clone(),
+                            "modified",
+                            Some(&e.source.oid),
+                            Some(&e.target.oid),
+                            self.patch,
+                        )
+                        .await,
+                    );
+                }
+                for e in &diff.deleted {
+                    files.push(
+                        stored_file(
+                            &odb,
+                            e.name.clone(),
+                            "deleted",
+                            Some(&e.oid),
+                            None,
+                            self.patch,
+                        )
+                        .await,
+                    );
+                }
+                files.sort_by(|a, b| a.path.cmp(&b.path));
+            }
+            if output::machine_mode() {
+                return output::emit_ok(&DiffReport {
+                    mode: "commits".into(),
+                    from: Some(from_oid.to_hex()),
+                    to: Some(to_oid.to_hex()),
+                    files,
+                });
+            }
+            Some(files)
+        } else {
+            None
+        };
+
         // Display diff header
         println!("{} Comparing commits:", style("📊").cyan().bold());
         println!(
@@ -141,10 +347,13 @@ impl DiffCmd {
         }
 
         let differ = TreeDiffer::new(odb.clone());
-        let diff = differ
+        let mut diff = differ
             .diff_trees(&from_commit.tree, &to_commit.tree)
             .await
             .context("Failed to diff trees")?;
+        diff.added.retain(|e| self.keep(&e.name));
+        diff.modified.retain(|e| self.keep(&e.path));
+        diff.deleted.retain(|e| self.keep(&e.name));
 
         let total = diff.added.len() + diff.deleted.len() + diff.modified.len();
         if total == 0 {
@@ -174,6 +383,7 @@ impl DiffCmd {
             );
         }
 
+        print_patches(patched);
         Ok(())
     }
 
@@ -215,11 +425,17 @@ impl DiffCmd {
         let mut deleted = Vec::new();
         let mut added = Vec::new();
 
+        // Sparse-excluded paths are absent by design, not deleted (BUG-041).
+        let sparse = mediagit_versioning::SparseFilter::load(repo_root)
+            .context("Failed to load sparse-checkout patterns")?;
+
         // Check for modified and deleted files
         for (path, head_oid) in &head_files {
             let full_path = repo_root.join(path);
             if !working_files.contains(path) {
-                deleted.push(path.clone());
+                if sparse.is_included(path) {
+                    deleted.push(path.clone());
+                }
             } else {
                 // Hash working tree file and compare
                 // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- read-only probe of local worktree
@@ -248,6 +464,75 @@ impl DiffCmd {
                 added.push(path.clone());
             }
         }
+
+        let wanted = |p: &PathBuf| self.keep(&p.to_string_lossy());
+        modified.retain(wanted);
+        added.retain(wanted);
+        deleted.retain(wanted);
+
+        let patched = if output::machine_mode() || self.patch {
+            let mut files = Vec::new();
+            for path in &modified {
+                let name = path.to_string_lossy().replace('\\', "/");
+                let (new_size, new_bin) = file_side(&repo_root.join(path));
+                let (old_size, old_bin) = oid_side(odb, head_files.get(path)).await;
+                let text = if self.patch {
+                    Some(textdiff::compare(
+                        &stored_side(odb, head_files.get(path)).await,
+                        &disk_side(&repo_root.join(path)),
+                    ))
+                } else {
+                    None
+                };
+                files.push(DiffFileReport {
+                    path: name,
+                    status: "modified".into(),
+                    old_size,
+                    new_size,
+                    binary: old_bin || new_bin,
+                    text,
+                });
+            }
+            for path in &added {
+                let (new_size, binary) = file_side(&repo_root.join(path));
+                let text = self
+                    .patch
+                    .then(|| textdiff::compare(&Side::Absent, &disk_side(&repo_root.join(path))));
+                files.push(DiffFileReport {
+                    path: path.to_string_lossy().replace('\\', "/"),
+                    status: "added".into(),
+                    old_size: None,
+                    new_size,
+                    binary,
+                    text,
+                });
+            }
+            for path in &deleted {
+                files.push(
+                    stored_file(
+                        odb,
+                        path.to_string_lossy().replace('\\', "/"),
+                        "deleted",
+                        head_files.get(path),
+                        None,
+                        self.patch,
+                    )
+                    .await,
+                );
+            }
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            if output::machine_mode() {
+                return output::emit_ok(&DiffReport {
+                    mode: "working".into(),
+                    from: Some(head_oid.to_hex()),
+                    to: None,
+                    files,
+                });
+            }
+            Some(files)
+        } else {
+            None
+        };
 
         // Display results
         let short_head = &head_oid.to_hex()[..7];
@@ -293,6 +578,7 @@ impl DiffCmd {
             );
         }
 
+        print_patches(patched);
         Ok(())
     }
 
@@ -326,18 +612,21 @@ impl DiffCmd {
         // Load index
         let index = Index::load(repo_root)?;
 
-        if index.is_empty() {
+        let machine = output::machine_mode();
+        if index.is_empty() && !machine {
             println!("{} No staged changes (index is empty)", style("ℹ").blue());
             return Ok(());
         }
 
         let short_head = &head_oid.to_hex()[..7];
-        println!(
-            "{} Diff: index vs HEAD ({})",
-            style("📊").cyan().bold(),
-            style(short_head).yellow()
-        );
-        println!();
+        if !machine {
+            println!(
+                "{} Diff: index vs HEAD ({})",
+                style("📊").cyan().bold(),
+                style(short_head).yellow()
+            );
+            println!();
+        }
 
         let mut staged_new = Vec::new();
         let mut staged_modified = Vec::new();
@@ -352,6 +641,42 @@ impl DiffCmd {
             }
         }
 
+        staged_new.retain(|p| self.keep(&p.to_string_lossy()));
+        staged_modified.retain(|p| self.keep(&p.to_string_lossy()));
+
+        let patched = if machine || self.patch {
+            let staged: HashMap<&PathBuf, &Oid> =
+                index.entries().map(|e| (&e.path, &e.oid)).collect();
+            let mut files = Vec::new();
+            for (paths, status) in [(&staged_modified, "modified"), (&staged_new, "added")] {
+                for path in paths {
+                    files.push(
+                        stored_file(
+                            odb,
+                            path.to_string_lossy().replace('\\', "/"),
+                            status,
+                            head_files.get(path),
+                            staged.get(path).copied(),
+                            self.patch,
+                        )
+                        .await,
+                    );
+                }
+            }
+            files.sort_by(|a, b| a.path.cmp(&b.path));
+            if machine {
+                return output::emit_ok(&DiffReport {
+                    mode: "cached".into(),
+                    from: Some(head_oid.to_hex()),
+                    to: None,
+                    files,
+                });
+            }
+            Some(files)
+        } else {
+            None
+        };
+
         if staged_new.is_empty() && staged_modified.is_empty() {
             println!("{}", style("No staged changes vs HEAD").dim());
             return Ok(());
@@ -365,6 +690,7 @@ impl DiffCmd {
         }
 
         println!();
+        print_patches(patched);
         Ok(())
     }
 

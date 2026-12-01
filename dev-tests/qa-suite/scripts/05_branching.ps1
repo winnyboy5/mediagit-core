@@ -739,6 +739,156 @@ function Check-26-StatusStatCacheSeesEdits {
 }
 
 # ============================================================================
+# CHK27-29 - QA-live regression gates (2026-11-23), local filesystem server.
+# CHK27 BUG-032  push --force-with-lease must use the pusher's OWN last-seen tip
+# CHK28 BUG-006  a fresh clone of a repo with two branches must pass fsck
+# CHK29 BUG-033  pull that conflicts stops like merge (no "no tree result")
+# ============================================================================
+function New-QaSeededServerRepo([string]$Tag, $Srv, [string]$File = "base.bin", [int]$Seed = 2701) {
+  $src = New-SandboxRepo "$Tag-src" $Phase
+  New-QaCommit $src $File "v1" 1 $Seed
+  Invoke-MG $src @("remote", "add", "origin", $Srv.Url) $Phase | Out-Null
+  $p = Invoke-MG $src @("push", "origin") $Phase
+  if ($p.Exit -ne 0) { throw "seed push failed: $($p.Out)" }
+  return $src
+}
+
+function New-QaClone([string]$Name, $Srv) {
+  $c = Join-Path $QA.Work $Name
+  if (Test-Path $c) { Remove-Item -Recurse -Force $c }
+  $r = Invoke-MG $null @("clone", $Srv.Url, $c) $Phase
+  if ($r.Exit -ne 0) { throw "clone failed: $($r.Out)" }
+  return $c
+}
+
+function Check-27-ForceWithLeaseRefusesStaleLease {
+  $id = "CHK27-force-with-lease-refuses-stale"
+  if (-not (ShouldRun $id)) { return }
+  $srv = $null
+  try {
+    $srv = Start-QaServer -Backend "local" -Phase $Phase
+    $seed = New-QaSeededServerRepo "c27" $srv
+    $a = New-QaClone "c27-a" $srv
+    $b = New-QaClone "c27-b" $srv
+    # Ben pushes b1. Ana never fetches.
+    New-QaCommit $b "ben.bin" "b1" 1 2702
+    $bp = Invoke-MG $b @("push", "origin") $Phase
+    New-QaCommit $a "ana.bin" "a1" 1 2703
+    # Baseline: a plain push is refused, so the server really is ahead of Ana.
+    $plain = Invoke-MG $a @("push", "origin") $Phase
+    $lease = Invoke-MG $a @("push", "--force-with-lease", "origin", "main") $Phase
+    $v = New-QaClone "c27-verify" $srv
+    $benKept = Test-Path (Join-Path $v "ben.bin")
+    $anaIn = Test-Path (Join-Path $v "ana.bin")
+    # After Ana has seen Ben's tip the same command is allowed (the lease is valid).
+    Invoke-MG $a @("fetch", "origin") $Phase | Out-Null
+    $lease2 = Invoke-MG $a @("push", "--force-with-lease", "origin", "main") $Phase
+    $pass = ($bp.Exit -eq 0) -and ($plain.Exit -ne 0) -and ($lease.Exit -ne 0) -and $benKept -and (-not $anaIn) -and ($lease2.Exit -eq 0)
+    Rec $id "push --force-with-lease with a stale tracking ref" $pass "ben-push=$($bp.Exit) plain-push-exit=$($plain.Exit) stale-lease-exit=$($lease.Exit) server-kept-bens-work=$benKept anas-work-leaked=$anaIn lease-after-fetch-exit=$($lease2.Exit)"
+  } catch {
+    if ("$_" -match "^SKIP:") { Rec $id "force-with-lease" "SKIP" "$_" } else { Rec $id "force-with-lease" $false "unexpected error: $_" }
+  } finally { Stop-QaServer $srv }
+}
+
+# CHK39 - push --all --force-with-lease is all-or-nothing (4f94e9c0, 3ee1da40): main is
+# fresh, feat is stale (Ben advanced it). The push must fail naming feat AND leave main
+# untouched on the server too - the old code wrote main first and then refused feat.
+function Check-39-ForceWithLeaseAllOrNothing {
+  $id = "CHK39-force-with-lease-all-or-nothing"
+  if (-not (ShouldRun $id)) { return }
+  $srv = $null
+  try {
+    $srv = Start-QaServer -Backend "local" -Phase $Phase
+    $seed = New-QaSeededServerRepo "c39" $srv
+    Br $seed "feat"
+    $fp = Invoke-MG $seed @("push", "origin", "feat") $Phase
+    $a = New-QaClone "c39-a" $srv
+    $b = New-QaClone "c39-b" $srv
+    # Ben advances feat on the server. Ana never fetches, so her feat lease is stale.
+    Br $b "feat"; Sw $b "feat" | Out-Null
+    New-QaCommit $b "ben-feat.bin" "b1" 1 3902
+    $bp = Invoke-MG $b @("push", "origin", "feat") $Phase
+    Br $a "feat"
+    New-QaCommit $a "ana-main.bin" "a-main" 1 3903
+    Sw $a "feat" | Out-Null
+    New-QaCommit $a "ana-feat.bin" "a-feat" 1 3904
+    $r = Invoke-MG $a @("push", "--all", "--force-with-lease", "origin") $Phase
+    $names = @($r.Out -split "`r?`n" | Where-Object { $_ -match "feat" -and $_ -match "(?i)changed since last fetch" }).Count -gt 0
+    $v = New-QaClone "c39-verify" $srv
+    $mainClean = -not (Test-Path (Join-Path $v "ana-main.bin"))
+    Sw $v "feat" | Out-Null
+    $benKept = Test-Path (Join-Path $v "ben-feat.bin")
+    $anaFeatIn = Test-Path (Join-Path $v "ana-feat.bin")
+    $pass = ($fp.Exit -eq 0) -and ($bp.Exit -eq 0) -and ($r.Exit -ne 0) -and $names -and $mainClean -and $benKept -and (-not $anaFeatIn)
+    Rec $id "push --all --force-with-lease with one stale branch" $pass "seed-feat-push=$($fp.Exit) ben-push=$($bp.Exit) lease-push-exit=$($r.Exit) (must be nonzero) names-feat-and-reason=$names server-main-untouched=$mainClean server-feat-kept-bens-work=$benKept anas-feat-leaked=$anaFeatIn"
+  } catch {
+    if ("$_" -match "^SKIP:") { Rec $id "force-with-lease all-or-nothing" "SKIP" "$_" } else { Rec $id "force-with-lease all-or-nothing" $false "unexpected error: $_" }
+  } finally { Stop-QaServer $srv }
+}
+
+function Check-28-CloneOfTwoBranchesPassesFsck {
+  $id = "CHK28-clone-two-branches-fsck"
+  if (-not (ShouldRun $id)) { return }
+  $srv = $null
+  try {
+    $srv = Start-QaServer -Backend "local" -Phase $Phase
+    $src = New-SandboxRepo "c28-src" $Phase
+    New-QaCommit $src "m.bin" "main file" 1 2801
+    Br $src "feat"; Sw $src "feat" | Out-Null
+    New-QaCommit $src "f.bin" "feat file" 1 2802
+    $featHash = Get-QaHash (Join-Path $src "f.bin")
+    Sw $src "main" | Out-Null
+    Invoke-MG $src @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $p = Invoke-MG $src @("push", "--all", "origin") $Phase
+    $c = New-QaClone "c28-clone" $srv
+    $fs = Invoke-MG $c @("fsck", "--full") $Phase
+    $clean = ($fs.Exit -eq 0) -and ($fs.Out -notmatch "(?i)missing commit")
+    $ve = Invoke-MG $c @("verify") $Phase
+    $sw = Sw $c "feat"
+    $got = if (Test-Path (Join-Path $c "f.bin")) { Get-QaHash (Join-Path $c "f.bin") } else { "" }
+    $fs2 = Invoke-MG $c @("fsck", "--full") $Phase
+    $pass = ($p.Exit -eq 0) -and $clean -and ($ve.Exit -eq 0) -and ($sw.Exit -eq 0) -and ($got -eq $featHash) -and ($fs2.Exit -eq 0)
+    Rec $id "clone with 2 branches: fsck clean, branch switch downloads the other" $pass "push-all=$($p.Exit) fsck-after-clone=$($fs.Exit) verify=$($ve.Exit) switch-exit=$($sw.Exit) feat-bytes-ok=$($got -eq $featHash) fsck-after-switch=$($fs2.Exit)"
+  } catch {
+    if ("$_" -match "^SKIP:") { Rec $id "clone fsck" "SKIP" "$_" } else { Rec $id "clone fsck" $false "unexpected error: $_" }
+  } finally { Stop-QaServer $srv }
+}
+
+function Check-29-PullConflictStopsLikeMerge {
+  $id = "CHK29-pull-conflict-stops-like-merge"
+  if (-not (ShouldRun $id)) { return }
+  $srv = $null
+  try {
+    $srv = Start-QaServer -Backend "local" -Phase $Phase
+    $src = New-SandboxRepo "c29-src" $Phase
+    [IO.File]::WriteAllText((Join-Path $src "notes.txt"), "line1`nline2`nline3`n")
+    Invoke-MG $src @("add", "notes.txt") $Phase | Out-Null
+    Invoke-MG $src @("commit", "-m", "base") $Phase | Out-Null
+    Invoke-MG $src @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-MG $src @("push", "origin") $Phase | Out-Null
+    $a = New-QaClone "c29-a" $srv
+    $b = New-QaClone "c29-b" $srv
+    [IO.File]::WriteAllText((Join-Path $b "notes.txt"), "line1`nBEN`nline3`n")
+    Invoke-MG $b @("add", "notes.txt") $Phase | Out-Null
+    Invoke-MG $b @("commit", "-m", "ben") $Phase | Out-Null
+    Invoke-MG $b @("push", "origin") $Phase | Out-Null
+    [IO.File]::WriteAllText((Join-Path $a "notes.txt"), "line1`nANA`nline3`n")
+    Invoke-MG $a @("add", "notes.txt") $Phase | Out-Null
+    Invoke-MG $a @("commit", "-m", "ana") $Phase | Out-Null
+    $pl = Invoke-MG $a @("pull", "origin", "main") $Phase
+    $stopped = Test-Path (Join-Path $a ".mediagit\MERGE_HEAD")
+    $notes = if (Test-Path (Join-Path $a "notes.txt")) { [IO.File]::ReadAllText((Join-Path $a "notes.txt")) } else { "" }
+    $markers = ($notes -match "<<<<<<<") -and ($notes -match "ANA") -and ($notes -match "BEN")
+    $ab = Invoke-MG $a @("merge", "--abort") $Phase
+    $restored = ([IO.File]::ReadAllText((Join-Path $a "notes.txt")) -eq "line1`nANA`nline3`n")
+    $pass = ($pl.Exit -ne 0) -and ($pl.Out -notmatch "no tree result") -and $stopped -and $markers -and ($ab.Exit -eq 0) -and $restored
+    Rec $id "pull with a conflict writes merge state and markers" $pass "pull-exit=$($pl.Exit) no-'no tree result'=$($pl.Out -notmatch 'no tree result') merge-state=$stopped both-sides-in-markers=$markers abort-exit=$($ab.Exit) own-edit-restored=$restored"
+  } catch {
+    if ("$_" -match "^SKIP:") { Rec $id "pull conflict" "SKIP" "$_" } else { Rec $id "pull conflict" $false "unexpected error: $_" }
+  } finally { Stop-QaServer $srv }
+}
+
+# ============================================================================
 # Generic op matrix: {reset --soft/--mixed/--hard+reflog, revert, stash, switch(dirty),
 # merge --no-ff, cherry-pick, rebase} against a fresh 2-branch binary-file repo each time.
 # ============================================================================
@@ -874,6 +1024,275 @@ function Matrix-Rebase {
 }
 
 # ============================================================================
+# CHK30-36 - History-shaping CLI features: cherry-pick --onto, rebase UPSTREAM BRANCH,
+# log A..B / A...B, diff -p. These checks use TEXT fixtures (line hunks need text).
+# ============================================================================
+function New-QaTextCommit([string]$Repo, [string]$RelPath, [string]$Text, [string]$Msg) {
+  [IO.File]::WriteAllText((Join-Path $Repo $RelPath), $Text)
+  Invoke-MG $Repo @("add", $RelPath) $Phase | Out-Null
+  Invoke-MG $Repo @("commit", "-m", $Msg) $Phase | Out-Null
+}
+
+function Get-QaTip([string]$Repo, [string]$Branch) {
+  $r = Invoke-MG $Repo @("log", "--oneline", "-n", "1", $Branch) $Phase
+  # unique sentinel per failed read, so two failed reads never compare equal
+  if ($r.Exit -ne 0) { return "ERR-$([guid]::NewGuid())" }
+  return ($r.Out.Trim() -split "\s+")[0]
+}
+
+function Get-QaCurrentBranch([string]$Repo) {
+  $l = (Invoke-MG $Repo @("branch", "list") $Phase).Out -split "`n" | Where-Object { $_ -match '^\s*\*' } | Select-Object -First 1
+  return ("$l" -replace '^\s*\*\s*', '').Trim()
+}
+
+function Get-QaRangeCount([string]$Repo, [string]$Range) {
+  $r = Invoke-MG $Repo @("log", "--oneline", $Range) $Phase
+  if ($r.Exit -ne 0) { return -1 }
+  # count only oneline commit rows; "No commits to show" and error text are not commits
+  return @($r.Out -split "`n" | Where-Object { $_ -match '^[0-9a-f]{7} ' }).Count
+}
+
+function Check-30-CherryPickOntoCopiesWithoutSwitch {
+  $id = "CHK30-cherrypick-onto-copies-without-switch"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c30-cp-onto" $Phase
+  New-QaTextCommit $repo "t.txt" "a`nb`n" "base"
+  Br $repo "feature"; Br $repo "topic"
+  Sw $repo "feature" | Out-Null
+  New-QaTextCommit $repo "f.txt" "from feature`n" "feature adds f.txt"
+  $pick = Get-QaTip $repo "feature"
+  Sw $repo "main" | Out-Null
+  $mainTip = Get-QaTip $repo "main"
+  $topicBefore = Get-QaTip $repo "topic"
+  $tHash = Get-QaHash (Join-Path $repo "t.txt")
+  $r = Invoke-MG $repo @("cherry-pick", "--onto", "topic", "-x", $pick) $Phase
+  $topicAfter = Get-QaTip $repo "topic"
+  $moved = $topicAfter -ne $topicBefore
+  $topicHas = (Get-QaRangeCount $repo "main..topic") -eq 1
+  $mainSame = (Get-QaTip $repo "main") -eq $mainTip
+  $stayed = (Get-QaCurrentBranch $repo) -eq "main"
+  $wtSame = (-not (Test-Path (Join-Path $repo "f.txt"))) -and ((Get-QaHash (Join-Path $repo "t.txt")) -eq $tHash)
+  $fsckOk = Test-QaFsckClean $repo
+  # a COPY, not a fast-forward: topic's tip is a new commit, carries f.txt's content, and -x left its trailer
+  $isCopy = $topicAfter -ne $pick
+  $content = (Invoke-MG $repo @("diff", "main", "topic", "-p") $Phase).Out -match '(?m)^\+from feature\s*$'
+  $trailer = (Invoke-MG $repo @("show", "topic") $Phase).Out -match 'cherry picked from commit'
+  $pass = ($r.Exit -eq 0) -and $moved -and $topicHas -and $mainSame -and $stayed -and $wtSame -and $fsckOk -and $isCopy -and $content -and $trailer
+  Rec $id "cherry-pick --onto topic -x <commit> from main" $pass "exit=$($r.Exit) topic-moved=$moved topic-one-ahead=$topicHas main-tip-same=$mainSame head-still-main=$stayed worktree-same=$wtSame fsck=$fsckOk new-commit-not-ff=$isCopy content-on-topic=$content x-trailer=$trailer"
+}
+
+function Check-31-CherryPickOntoRefusals {
+  $id = "CHK31-cherrypick-onto-refuses-conflict-and-alias"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c31-cp-onto-refuse" $Phase
+  New-QaTextCommit $repo "t.txt" "base`n" "base"
+  Br $repo "feature"; Br $repo "topic"
+  Sw $repo "topic" | Out-Null
+  New-QaTextCommit $repo "t.txt" "topic edit`n" "topic edits t"
+  Sw $repo "feature" | Out-Null
+  New-QaTextCommit $repo "t.txt" "feature edit`n" "feature edits t"
+  $pick = Get-QaTip $repo "feature"
+  Sw $repo "main" | Out-Null
+  $topicBefore = Get-QaTip $repo "topic"
+  $mainTip = Get-QaTip $repo "main"
+  $tHash = Get-QaHash (Join-Path $repo "t.txt")
+  $r = Invoke-MG $repo @("cherry-pick", "--onto", "topic", $pick) $Phase
+  $topicSame = (Get-QaTip $repo "topic") -eq $topicBefore
+  $mainSame = (Get-QaTip $repo "main") -eq $mainTip
+  $stayed = (Get-QaCurrentBranch $repo) -eq "main"
+  $wtSame = (Get-QaHash (Join-Path $repo "t.txt")) -eq $tHash
+  # another spelling of an existing branch name must be refused, not silently create/alias
+  $ra = Invoke-MG $repo @("cherry-pick", "--onto", "MAIN", $pick) $Phase
+  $mainSame2 = (Get-QaTip $repo "main") -eq $mainTip
+  $why1 = $r.Out -match 'conflicts in'
+  $why2 = $ra.Out -match 'case-sensitive'
+  $fsckOk = Test-QaFsckClean $repo
+  $pass = $why1 -and $why2 -and ($r.Exit -ne 0) -and $topicSame -and $mainSame -and $stayed -and $wtSame -and ($ra.Exit -ne 0) -and $mainSame2 -and $fsckOk
+  Rec $id "cherry-pick --onto with a conflicting commit, and --onto MAIN" $pass "conflict-exit=$($r.Exit) (must be nonzero) topic-tip-same=$topicSame main-tip-same=$mainSame head-still-main=$stayed worktree-same=$wtSame alias-exit=$($ra.Exit) (must be nonzero) main-tip-same-after-alias=$mainSame2 reason-conflicts-in=$why1 reason-case-sensitive=$why2 fsck=$fsckOk"
+}
+
+function Check-32-RebaseUpstreamBranch {
+  $id = "CHK32-rebase-upstream-branch-switches-and-rebases"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c32-rebase-ub" $Phase
+  New-QaTextCommit $repo "t.txt" "base`n" "base"
+  Br $repo "feature"; Sw $repo "feature" | Out-Null
+  New-QaTextCommit $repo "f1.txt" "f1`n" "feature one"
+  New-QaTextCommit $repo "f2.txt" "f2`n" "feature two"
+  Sw $repo "main" | Out-Null
+  New-QaTextCommit $repo "m1.txt" "m1`n" "main one"
+  $r = Invoke-MG $repo @("rebase", "main", "feature") $Phase
+  $onFeature = (Get-QaCurrentBranch $repo) -eq "feature"
+  $ahead = (Get-QaRangeCount $repo "main..feature") -eq 2
+  $behind = (Get-QaRangeCount $repo "main...feature") -eq 2   # main contained: symmetric diff is just feature's 2
+  $files = (Test-Path (Join-Path $repo "m1.txt")) -and (Test-Path (Join-Path $repo "f1.txt")) -and (Test-Path (Join-Path $repo "f2.txt"))
+  $fsckOk = Test-QaFsckClean $repo
+  $pass = ($r.Exit -eq 0) -and $onFeature -and $ahead -and $behind -and $files -and $fsckOk
+  Rec $id "rebase main feature (run from main)" $pass "exit=$($r.Exit) head-on-feature=$onFeature feature-2-ahead-of-main=$ahead main-fully-contained=$behind all-files-present=$files fsck=$fsckOk"
+}
+
+function Check-33-RebaseRefusesBeforeSwitch {
+  $id = "CHK33-rebase-refusal-leaves-head-on-original-branch"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c33-rebase-refuse" $Phase
+  New-QaTextCommit $repo "t.txt" "base`n" "base"
+  Br $repo "feature"; Sw $repo "feature" | Out-Null
+  New-QaTextCommit $repo "f1.txt" "f1`n" "feature one"
+  Sw $repo "main" | Out-Null
+  $featTip = Get-QaTip $repo "feature"
+  $r = Invoke-MG $repo @("rebase", "no-such-upstream", "feature") $Phase
+  $stayed = (Get-QaCurrentBranch $repo) -eq "main"
+  $featSame = (Get-QaTip $repo "feature") -eq $featTip
+  $r2 = Invoke-MG $repo @("rebase", "main", "no-such-branch") $Phase
+  $stayed2 = (Get-QaCurrentBranch $repo) -eq "main"
+  # pre-flight only: from a third branch, an untracked file that main tracks (and feature does not)
+  Br $repo "third"
+  New-QaTextCommit $repo "u.txt" "tracked on main`n" "main adds u.txt"
+  Sw $repo "third" | Out-Null
+  $uPath = Join-Path $repo "u.txt"
+  [IO.File]::WriteAllText($uPath, "local untracked`n")
+  $uHash = Get-QaHash $uPath
+  $r3 = Invoke-MG $repo @("rebase", "main", "feature") $Phase
+  $stayed3 = (Get-QaCurrentBranch $repo) -eq "third"
+  $uSame = (Get-QaHashOrNull $uPath) -eq $uHash
+  $featSame3 = (Get-QaTip $repo "feature") -eq $featTip
+  $fsckOk = Test-QaFsckClean $repo
+  $pass = ($r.Exit -ne 0) -and $stayed -and $featSame -and ($r2.Exit -ne 0) -and $stayed2 -and $fsckOk -and ($r3.Exit -ne 0) -and $stayed3 -and $uSame -and $featSame3
+  Rec $id "rebase with a bad upstream, then a missing branch" $pass "bad-upstream-exit=$($r.Exit) (must be nonzero) head-still-main=$stayed feature-tip-same=$featSame missing-branch-exit=$($r2.Exit) (must be nonzero) head-still-main2=$stayed2 untracked-clash-exit=$($r3.Exit) (must be nonzero) head-still-third=$stayed3 untracked-file-same=$uSame feature-tip-same2=$featSame3 fsck=$fsckOk"
+}
+
+function Check-34-LogRanges {
+  $id = "CHK34-log-two-and-three-dot-ranges"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c34-log-ranges" $Phase
+  New-QaTextCommit $repo "t.txt" "base`n" "base"
+  Br $repo "feature"
+  New-QaTextCommit $repo "m1.txt" "m1`n" "main one"
+  New-QaTextCommit $repo "m2.txt" "m2`n" "main two"
+  Sw $repo "feature" | Out-Null
+  New-QaTextCommit $repo "f1.txt" "f1`n" "feature one"
+  New-QaTextCommit $repo "f2.txt" "f2`n" "feature two"
+  New-QaTextCommit $repo "f3.txt" "f3`n" "feature three"
+  $two = Get-QaRangeCount $repo "main..feature"
+  $three = Get-QaRangeCount $repo "main...feature"
+  $pass = ($two -eq 3) -and ($three -eq 5)
+  Rec $id "log main..feature / main...feature" $pass "two-dot=$two (want 3) three-dot=$three (want 5)"
+}
+
+function Check-35-DiffPatchTextHunks {
+  $id = "CHK35-diff-patch-text-hunks"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c35-diff-patch-text" $Phase
+  New-QaTextCommit $repo "t.txt" "alpha`nbeta`ngamma`n" "base"
+  [IO.File]::WriteAllText((Join-Path $repo "t.txt"), "alpha`nBETA-NEW`ngamma`n")
+  $r = Invoke-MG $repo @("diff", "-p") $Phase
+  $hunk = $r.Out -match '(?m)^@@ '
+  $minus = $r.Out -match '(?m)^-beta\s*$'
+  $plus = $r.Out -match '(?m)^\+BETA-NEW\s*$'
+  $m = Invoke-MG $repo @("diff", "--patch", "--machine") $Phase
+  $machine = ($m.Out -match '"hunks"') -and ($m.Out -match 'BETA-NEW')
+  $pass = ($r.Exit -eq 0) -and $hunk -and $minus -and $plus -and $machine
+  Rec $id "diff -p on a modified text file" $pass "exit=$($r.Exit) @@-header=$hunk -old-line=$minus +new-line=$plus machine-hunks=$machine"
+}
+
+function Check-36-DiffPatchBinaryNoHunks {
+  $id = "CHK36-diff-patch-binary-no-hunks"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c36-diff-patch-bin" $Phase
+  New-QaCommit $repo "b.bin" "base binary" 1 3601
+  New-QaBinaryFixture (Join-Path $repo "b.bin") 1 3602
+  $r = Invoke-MG $repo @("diff", "-p") $Phase
+  $noHunk = $r.Out -notmatch '(?m)^@@ '
+  $says = $r.Out -match '(?i)binary file|too large'
+  $pass = ($r.Exit -eq 0) -and $noHunk -and $says
+  Rec $id "diff -p on a modified binary file" $pass "exit=$($r.Exit) no-@@=$noHunk says-binary=$says"
+}
+
+# CHK37 - restore discards chosen files only, and only after a yes (f136a9e6, 69972ddc).
+function Check-37-RestorePerFileDiscard {
+  $id = "CHK37-restore-per-file-discard"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c37-restore" $Phase
+  New-QaTextCommit $repo "a.txt" "a saved`n" "a"
+  New-QaTextCommit $repo "b.txt" "b saved`n" "b"
+  $aP = Join-Path $repo "a.txt"; $bP = Join-Path $repo "b.txt"; $nP = Join-Path $repo "n.txt"
+  [IO.File]::WriteAllText($aP, "a EDITED`n"); [IO.File]::WriteAllText($bP, "b EDITED`n")
+  # No --yes and stdin is not a terminal (piped empty stdin, never the launcher console): refused before any file is touched.
+  $ask = Invoke-MG $repo @("restore", "--", "a.txt") $Phase 120 @("")
+  $refused = ($ask.Exit -ne 0) -and ($ask.Out -match "--yes") -and ([IO.File]::ReadAllText($aP) -eq "a EDITED`n")
+  $yes = Invoke-MG $repo @("restore", "--yes", "--", "a.txt") $Phase
+  $aBack = [IO.File]::ReadAllText($aP) -eq "a saved`n"
+  $bKept = [IO.File]::ReadAllText($bP) -eq "b EDITED`n"
+  $said = $yes.Out -match "Restored a\.txt"
+  # A file that was never saved is not deleted unless --delete-new is also given.
+  [IO.File]::WriteAllText($nP, "never saved`n")
+  $nd = Invoke-MG $repo @("restore", "--yes", "--", "n.txt") $Phase
+  $nKept = (Test-Path $nP) -and ($nd.Out -match "--delete-new")
+  $pass = $refused -and ($yes.Exit -eq 0) -and $aBack -and $bKept -and $said -and ($nd.Exit -ne 0) -and $nKept
+  Rec $id "restore one file: confirm needed, --yes restores only that file" $pass "no-yes-refused-and-untouched=$refused (exit=$($ask.Exit)) yes-exit=$($yes.Exit) a-restored=$aBack b-still-edited=$bKept said-Restored=$said new-file-exit=$($nd.Exit) (must be nonzero) new-file-kept-and-names-flag=$nKept"
+}
+
+# CHK38 - show --output creates missing folders and never half-writes (3f49ba30).
+function Check-38-ShowOutputAtomicCreatesFolders {
+  $id = "CHK38-show-output-atomic-creates-folders"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c38-show-output" $Phase
+  $objs = Join-Path $repo ".mediagit\objects"
+  [IO.File]::WriteAllText((Join-Path $repo "a.txt"), "saved version`n")
+  $before = @(Get-ChildItem -Path $objs -Recurse -File -Force -EA SilentlyContinue | ForEach-Object { $_.FullName })
+  Invoke-MG $repo @("add", "a.txt") $Phase | Out-Null
+  $added = @(Get-ChildItem -Path $objs -Recurse -File -Force -EA SilentlyContinue | ForEach-Object { $_.FullName } | Where-Object { $before -notcontains $_ })
+  Invoke-MG $repo @("commit", "-m", "c") $Phase | Out-Null
+  $deep = Join-Path $repo "gone\deeper\a.txt"
+  $ok = Invoke-MG $repo @("show", "HEAD:a.txt", "--output", $deep) $Phase
+  $made = (Test-Path $deep) -and ([IO.File]::ReadAllText($deep) -eq "saved version`n")
+  # Lose the blob: the read fails, and the existing target must keep its bytes.
+  foreach ($f in $added) { Remove-Item -LiteralPath $f -Force }
+  $target = Join-Path $repo "out.txt"
+  [IO.File]::WriteAllText($target, "my unsaved work")
+  $bad = Invoke-MG $repo @("show", "HEAD:a.txt", "--output", $target) $Phase
+  $kept = [IO.File]::ReadAllText($target) -eq "my unsaved work"
+  $pass = ($added.Count -gt 0) -and ($ok.Exit -eq 0) -and $made -and ($bad.Exit -ne 0) -and $kept
+  Rec $id "show --output into a missing folder; failed read leaves target alone" $pass "blob-files-removed=$($added.Count) deep-exit=$($ok.Exit) folders-created-and-bytes-ok=$made failed-read-exit=$($bad.Exit) (must be nonzero) target-untouched=$kept"
+}
+
+# CHK40 - tag rm / tag ls are the verbs, not tag names (f796ed93). The lock ls half needs a
+# server and lives in 06_remote (lockshort-ls).
+function Check-40-ShorthandVerbsTag {
+  $id = "CHK40-shorthand-verbs-tag-rm-ls"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c40-tag-verbs" $Phase
+  New-QaTextCommit $repo "t.txt" "base`n" "base"
+  $c1 = Invoke-MG $repo @("tag", "create", "v1") $Phase
+  $c2 = Invoke-MG $repo @("tag", "v2") $Phase   # bare name is still the create shorthand
+  $ls = Invoke-MG $repo @("tag", "ls") $Phase
+  $lsBoth = ($ls.Exit -eq 0) -and ($ls.Out -match "v1") -and ($ls.Out -match "v2")
+  $rm = Invoke-MG $repo @("tag", "rm", "-f", "v1") $Phase
+  $list = Invoke-MG $repo @("tag", "list") $Phase
+  $gone = ($list.Out -notmatch "v1") -and ($list.Out -match "v2")
+  # The old bug turned `tag rm v1` into `tag create rm v1`: no tag may be named rm/ls.
+  $noJunk = $list.Out -notmatch '(?m)^\W*(rm|ls)\b'
+  $pass = ($c1.Exit -eq 0) -and ($c2.Exit -eq 0) -and $lsBoth -and ($rm.Exit -eq 0) -and $gone -and $noJunk
+  Rec $id "tag ls lists, tag rm deletes, bare name still creates" $pass "create-exit=$($c1.Exit) bare-create-exit=$($c2.Exit) ls-exit=$($ls.Exit) ls-shows-v1-v2=$lsBoth rm-exit=$($rm.Exit) v1-gone-v2-kept=$gone no-tag-named-rm-or-ls=$noJunk"
+}
+
+# CHK41 - stash show -p is refused with its own message (d9a8ce0e), not a stub that exits 0.
+function Check-41-StashShowPatchRefused {
+  $id = "CHK41-stash-show-patch-refused"
+  if (-not (ShouldRun $id)) { return }
+  $repo = New-SandboxRepo "c41-stash-patch" $Phase
+  New-QaTextCommit $repo "t.txt" "base`n" "base"
+  [IO.File]::WriteAllText((Join-Path $repo "t.txt"), "changed`n")
+  $st = Invoke-MG $repo @("stash", "push") $Phase
+  $plain = Invoke-MG $repo @("stash", "show") $Phase
+  $p = Invoke-MG $repo @("stash", "show", "-p") $Phase
+  $says = $p.Out -match "stash show --patch is not supported yet"
+  $stub = $p.Out -match "(?i)coming soon"
+  $pass = ($st.Exit -eq 0) -and ($plain.Exit -eq 0) -and ($p.Exit -ne 0) -and $says -and (-not $stub)
+  Rec $id "stash show -p" $pass "stash-exit=$($st.Exit) plain-show-exit=$($plain.Exit) patch-exit=$($p.Exit) (must be nonzero) says-not-supported-yet=$says coming-soon-stub=$stub"
+}
+
+# ============================================================================
 # Run everything
 # ============================================================================
 Write-QaLog $Phase "=== 05_branching start (Only='$Only') ==="
@@ -904,6 +1323,21 @@ Check-23-RebaseDropsEmpty
 Check-24-RebaseKeepEmptyKept
 Check-25-StatusAfterSoftReset
 Check-26-StatusStatCacheSeesEdits
+Check-27-ForceWithLeaseRefusesStaleLease
+Check-39-ForceWithLeaseAllOrNothing
+Check-28-CloneOfTwoBranchesPassesFsck
+Check-29-PullConflictStopsLikeMerge
+Check-30-CherryPickOntoCopiesWithoutSwitch
+Check-31-CherryPickOntoRefusals
+Check-32-RebaseUpstreamBranch
+Check-33-RebaseRefusesBeforeSwitch
+Check-34-LogRanges
+Check-35-DiffPatchTextHunks
+Check-36-DiffPatchBinaryNoHunks
+Check-37-RestorePerFileDiscard
+Check-38-ShowOutputAtomicCreatesFolders
+Check-40-ShorthandVerbsTag
+Check-41-StashShowPatchRefused
 
 Matrix-ResetSoftMixedHard
 Matrix-Revert

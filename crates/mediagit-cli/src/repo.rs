@@ -12,11 +12,95 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Drop a Windows verbatim prefix (`\\?\C:\x` to `C:\x`, `\\?\UNC\h\s` to
+/// `\\h\s`). `dunce` keeps the prefix for paths over 260 characters, reserved
+/// names (`aux.txt`) and trailing dots; the repository root never carries it,
+/// so a plain `strip_prefix` between the two fails (BUG-008).
+fn strip_verbatim(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+/// The one way to turn an absolute path into the repo-relative, `/`-separated
+/// path that goes into the index and trees.
+///
+/// Both sides are brought to the same form first. A path that is not under
+/// `repo_root`, or whose result is absolute or contains `..`, is an error:
+/// falling back to the absolute path stored the user's local folder in history
+/// and made every later checkout of that version fail (BUG-008).
+pub fn repo_relative(repo_root: &Path, abs: &Path) -> Result<PathBuf> {
+    let root = strip_verbatim(repo_root);
+    let abs_plain = strip_verbatim(abs);
+    let rel = abs_plain.strip_prefix(&root).map_err(|_| {
+        anyhow::anyhow!(
+            "'{}' is not inside the repository at '{}'",
+            abs.display(),
+            repo_root.display()
+        )
+    })?;
+    if rel.as_os_str().is_empty() {
+        anyhow::bail!(
+            "'{}' is the repository folder itself, not a file",
+            abs.display()
+        );
+    }
+    // A backslash is a separator only on Windows; elsewhere it is a legal
+    // name character.
+    let rel = rel.to_string_lossy();
+    let rel = if cfg!(windows) {
+        rel.replace('\\', "/")
+    } else {
+        rel.into_owned()
+    };
+    mediagit_versioning::check_tracked_path(&rel)
+        .map_err(|e| anyhow::anyhow!("'{}' cannot be tracked: {e}", abs.display()))?;
+    Ok(PathBuf::from(rel))
+}
+
+/// A pathspec as a repo-relative scope string: `""` for the repository folder
+/// itself (everything), else the `/`-separated relative path. `.` and `..` are
+/// resolved lexically first. `None` if it lies outside the repository.
+pub fn repo_scope(repo_root: &Path, path: &Path) -> Option<String> {
+    use std::path::Component;
+    let mut clean = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::ParentDir => {
+                clean.pop();
+            }
+            Component::CurDir => {}
+            other => clean.push(other.as_os_str()),
+        }
+    }
+    // An existing path is judged in its canonical spelling, so the repository
+    // folder written in another letter case (Windows) is still the root.
+    let clean = if clean.exists() {
+        dunce::canonicalize(&clean).unwrap_or(clean)
+    } else {
+        clean
+    };
+    if strip_verbatim(&clean) == strip_verbatim(repo_root) {
+        return Some(String::new());
+    }
+    repo_relative(repo_root, &clean)
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
 /// Normalize a file path to a repo-relative path with forward slashes.
 ///
 /// Handles `./`, `.\`, backslash separators, and non-canonical paths by:
-/// 1. Attempting `dunce::canonicalize()` + `strip_prefix(repo_root)`
+/// 1. Attempting `dunce::canonicalize()` + [`repo_relative`]
 /// 2. Falling back to manual normalization if canonicalization fails
+///
+/// A relative `path` is taken to already be repo-relative. An absolute path
+/// outside `repo_root` is an error, never returned as-is.
 ///
 /// # Arguments
 /// * `path` - The path to normalize (absolute or relative)
@@ -24,12 +108,12 @@ use std::sync::Arc;
 ///
 /// # Returns
 /// A repo-relative `PathBuf` with forward slashes (e.g. `dir/file.txt`)
-pub fn normalize_path(path: &Path, repo_root: &Path) -> PathBuf {
-    // Try canonicalize + strip_prefix first (handles symlinks, 8.3 names, etc.)
+pub fn normalize_path(path: &Path, repo_root: &Path) -> Result<PathBuf> {
+    // Try canonicalize + repo_relative first (handles symlinks, 8.3 names, etc.)
     if let Ok(abs) = dunce::canonicalize(path)
-        && let Ok(rel) = abs.strip_prefix(repo_root)
+        && let Ok(rel) = repo_relative(repo_root, &abs)
     {
-        return PathBuf::from(rel.to_string_lossy().replace('\\', "/"));
+        return Ok(rel);
     }
 
     // Fallback: manual normalization
@@ -45,15 +129,57 @@ pub fn normalize_path(path: &Path, repo_root: &Path) -> PathBuf {
     let normalized = stripped.replace('\\', "/");
     let clean: PathBuf = Path::new(&normalized).components().collect();
 
-    // If still absolute, try strip_prefix as last resort
-    if clean.is_absolute() {
-        clean
-            .strip_prefix(repo_root)
-            .map(|p| PathBuf::from(p.to_string_lossy().replace('\\', "/")))
-            .unwrap_or(clean)
+    if clean.is_absolute() || strip_verbatim(&clean) != clean {
+        repo_relative(repo_root, &clean)
     } else {
-        PathBuf::from(clean.to_string_lossy().replace('\\', "/"))
+        let rel = clean.to_string_lossy().replace('\\', "/");
+        mediagit_versioning::check_tracked_path(&rel)
+            .map_err(|e| anyhow::anyhow!("'{}' cannot be tracked: {e}", path.display()))?;
+        Ok(PathBuf::from(rel))
     }
+}
+
+/// Refuse, before anything is written, to build on an index or commits that
+/// hold an absolute or `..` path (left by releases before BUG-008 was fixed).
+/// Without this the same refusal fires at tree-write time, after refs or
+/// merge/rebase state may already have moved. The error names the path and the
+/// way out (`mediagit add --all`, or `mediagit reset -- PATH`).
+pub async fn ensure_no_unsafe_paths(
+    odb: &ObjectDatabase,
+    repo_root: &Path,
+    commits: &[mediagit_versioning::Oid],
+) -> Result<()> {
+    let index = mediagit_versioning::Index::load(repo_root)?;
+    for e in index.entries() {
+        mediagit_versioning::check_tracked_path(&e.path.to_string_lossy())
+            .map_err(|e| anyhow::anyhow!("The staging area holds an unsafe path: {e}"))?;
+    }
+    for oid in commits {
+        let commit = mediagit_versioning::Commit::deserialize(&odb.read(oid).await?)?;
+        let tree = mediagit_versioning::Tree::deserialize(&odb.read(&commit.tree).await?)?;
+        for entry in tree.iter() {
+            mediagit_versioning::check_tracked_path(&entry.name).map_err(|e| {
+                anyhow::anyhow!("Commit {} holds an unsafe path: {e}", oid.to_hex())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// True when `dir` holds a `.mediagit` folder. An empty one is a half-deleted
+/// repository, not a new one, so it is an error (IMP-021).
+fn has_repo_dir(dir: &Path) -> Result<bool> {
+    let m = dir.join(".mediagit");
+    if !m.exists() {
+        return Ok(false);
+    }
+    if m.read_dir().is_ok_and(|mut d| d.next().is_none()) {
+        anyhow::bail!(
+            "The .mediagit folder in {} is empty. This repository is damaged or incomplete.",
+            dir.display()
+        );
+    }
+    Ok(true)
 }
 
 /// Find the root of the MediaGit repository by walking up from current directory.
@@ -75,12 +201,12 @@ pub fn find_repo_root() -> Result<PathBuf> {
     if let Ok(repo_path) = std::env::var("MEDIAGIT_REPO") {
         let path = PathBuf::from(&repo_path);
         // Try as-is first
-        if path.join(".mediagit").exists() {
+        if has_repo_dir(&path)? {
             return Ok(path);
         }
         // Try canonicalized
         if let Ok(canonical) = dunce::canonicalize(&path)
-            && canonical.join(".mediagit").exists()
+            && has_repo_dir(&canonical)?
         {
             return Ok(canonical);
         }
@@ -91,7 +217,7 @@ pub fn find_repo_root() -> Result<PathBuf> {
     let mut current = std::env::current_dir()?;
 
     loop {
-        if current.join(".mediagit").exists() {
+        if has_repo_dir(&current)? {
             return Ok(current);
         }
 
@@ -113,7 +239,7 @@ pub fn find_repo_root_from(start: &std::path::Path) -> Result<PathBuf> {
     let mut current = start.to_path_buf();
 
     loop {
-        if current.join(".mediagit").exists() {
+        if has_repo_dir(&current)? {
             return Ok(current);
         }
 
@@ -167,6 +293,18 @@ pub fn resolve_credentials(
     resolve_credentials_tiered(repo_root, config, remote_name).0
 }
 
+/// The env tier: `MEDIAGIT_TOKEN`, then `MEDIAGIT_API_KEY` (blank = unset).
+fn env_credentials() -> Option<mediagit_protocol::Credentials> {
+    let var = |k| {
+        std::env::var(k)
+            .ok()
+            .filter(|v: &String| !v.trim().is_empty())
+    };
+    var("MEDIAGIT_TOKEN")
+        .map(mediagit_protocol::Credentials::Bearer)
+        .or_else(|| var("MEDIAGIT_API_KEY").map(mediagit_protocol::Credentials::ApiKey))
+}
+
 /// Like [`resolve_credentials`], but also returns which tier answered — the
 /// [`CredentialSource`] a caller needs to invalidate the keychain (and only
 /// the keychain) on a 401 via [`invalidate_on_unauthorized`].
@@ -175,23 +313,8 @@ pub fn resolve_credentials_tiered(
     config: &mediagit_config::Config,
     remote_name: &str,
 ) -> (mediagit_protocol::Credentials, CredentialSource) {
-    if let Some(token) = std::env::var("MEDIAGIT_TOKEN")
-        .ok()
-        .filter(|t| !t.trim().is_empty())
-    {
-        return (
-            mediagit_protocol::Credentials::Bearer(token),
-            CredentialSource::Env,
-        );
-    }
-    if let Some(key) = std::env::var("MEDIAGIT_API_KEY")
-        .ok()
-        .filter(|k| !k.trim().is_empty())
-    {
-        return (
-            mediagit_protocol::Credentials::ApiKey(key),
-            CredentialSource::Env,
-        );
+    if let Some(creds) = env_credentials() {
+        return (creds, CredentialSource::Env);
     }
     if let Some(remote) = config.remotes.get(remote_name) {
         if let Some(token) = remote.token.as_deref().filter(|t| !t.trim().is_empty()) {
@@ -339,7 +462,10 @@ pub fn remember_credentials(
     remote_name: &str,
     creds: &mediagit_protocol::Credentials,
 ) {
-    if keyring_disabled() {
+    // Env credentials are per-process (a CI job, a script). Env outranks every
+    // other tier, so if one is set it is what `creds` came from: caching it
+    // would overwrite the user's own sign-in for this server.
+    if keyring_disabled() || env_credentials().is_some() {
         return;
     }
     let Some(payload) = credential_payload(creds) else {
@@ -368,6 +494,33 @@ pub fn remember_credentials_for_origin(origin: &str, creds: &mediagit_protocol::
     }
 }
 
+/// Store an explicit remote bearer token in the OS keychain (never in
+/// config.toml). Unlike [`remember_credentials`] this is not best-effort: a
+/// missing keychain (`MEDIAGIT_NO_KEYRING`, headless box without a secret
+/// service) is an error, so the token is never silently written in plaintext.
+pub fn store_remote_token(
+    config: &mediagit_config::Config,
+    remote_name: &str,
+    token: &str,
+) -> anyhow::Result<()> {
+    let unavailable = |why: String| {
+        crate::output::CodedError::new(
+            "keychain_unavailable",
+            format!(
+                "cannot store the remote token: {why}. Tokens are kept in the OS keychain, \
+                 not config.toml; set MEDIAGIT_TOKEN instead, or run where a keychain is available"
+            ),
+        )
+    };
+    if keyring_disabled() {
+        return Err(unavailable("the keychain is disabled (MEDIAGIT_NO_KEYRING)".into()).into());
+    }
+    keyring::Entry::new(KEYRING_SERVICE, &keyring_account(config, remote_name))
+        .and_then(|e| e.set_password(&format!("bearer:{token}")))
+        .map_err(|e| unavailable(e.to_string()))?;
+    Ok(())
+}
+
 /// Resolve credentials for a bare server origin, with no repo/config
 /// context: env `MEDIAGIT_TOKEN`/`MEDIAGIT_API_KEY`, then the OS keychain
 /// keyed by `origin`, then `None`. Used by `mediagit auth *` when given an
@@ -380,23 +533,8 @@ pub fn remember_credentials_for_origin(origin: &str, creds: &mediagit_protocol::
 pub fn resolve_credentials_for_origin(
     origin: &str,
 ) -> (mediagit_protocol::Credentials, CredentialSource) {
-    if let Some(token) = std::env::var("MEDIAGIT_TOKEN")
-        .ok()
-        .filter(|t| !t.trim().is_empty())
-    {
-        return (
-            mediagit_protocol::Credentials::Bearer(token),
-            CredentialSource::Env,
-        );
-    }
-    if let Some(key) = std::env::var("MEDIAGIT_API_KEY")
-        .ok()
-        .filter(|k| !k.trim().is_empty())
-    {
-        return (
-            mediagit_protocol::Credentials::ApiKey(key),
-            CredentialSource::Env,
-        );
+    if let Some(creds) = env_credentials() {
+        return (creds, CredentialSource::Env);
     }
     if !keyring_disabled()
         && let Some(creds) = keyring_read(origin)
@@ -410,6 +548,9 @@ pub fn resolve_credentials_for_origin(
 /// logout` with no local repo/remote context, or an explicit `--server`).
 /// Returns `true` if an entry was actually removed.
 pub fn forget_credentials_for_origin(origin: &str) -> bool {
+    if keyring_disabled() {
+        return false;
+    }
     keyring::Entry::new(KEYRING_SERVICE, origin)
         .ok()
         .and_then(|e| e.delete_credential().ok())
@@ -420,6 +561,9 @@ pub fn forget_credentials_for_origin(origin: &str) -> bool {
 /// keychain entries for `remote_name` (`mediagit auth logout` run inside a
 /// repo). Returns `true` if either was removed.
 pub fn forget_credentials(config: &mediagit_config::Config, remote_name: &str) -> bool {
+    if keyring_disabled() {
+        return false;
+    }
     let origin_account = keyring_account(config, remote_name);
     let origin_removed = keyring::Entry::new(KEYRING_SERVICE, &origin_account)
         .ok()
@@ -437,21 +581,13 @@ pub fn forget_credentials(config: &mediagit_config::Config, remote_name: &str) -
     origin_removed || legacy_removed
 }
 
-/// True if `err`'s full display chain indicates the server responded 401
-/// Unauthorized. `mediagit_protocol`'s control-plane client methods
-/// (`get_refs`, `update_refs`, `create_lock`, ...) return bare
-/// `anyhow::Result` and stringify the HTTP status into the bail message
-/// (e.g. `"GET /info/refs failed with status: 401 Unauthorized"`) rather
-/// than preserving it as typed data, so this is a deliberate substring
-/// check on the rendered error chain rather than a typed status code.
-///
-/// ponytail: string-matching a status code is a real ceiling — it breaks if
-/// a future protocol-crate error message stops using the literal
-/// "status: 401" wording. Upgrade path: give `mediagit_protocol` a typed
-/// error (e.g. a `status: u16` field) and match on that instead, once more
-/// than one caller needs it.
+/// True if the server answered 401 Unauthorized (a typed `HttpError` anywhere
+/// in the chain).
 fn is_unauthorized(err: &anyhow::Error) -> bool {
-    format!("{err:#}").contains("status: 401")
+    err.chain().any(|c| {
+        c.downcast_ref::<mediagit_protocol::http_error::HttpError>()
+            .is_some_and(|h| h.status == 401)
+    })
 }
 
 /// True if a 401 observed on a call made with `source` credentials should
@@ -593,6 +729,12 @@ async fn resolve_repo_id(repo_root: &Path, config: &mediagit_config::Config) -> 
 /// # Returns
 /// An `Arc<dyn StorageBackend>` configured per the repository's config.toml
 pub async fn create_storage_backend(repo_root: &Path) -> Result<Arc<dyn StorageBackend>> {
+    // BUG-003: opening storage creates files (config, layout marker). Only
+    // `init` and `clone` build `.mediagit` first; every other caller must
+    // already be inside a repository, or a read command would invent one.
+    if !repo_root.join(".mediagit").is_dir() {
+        anyhow::bail!("Not a mediagit repository: {}", repo_root.display());
+    }
     // DC-7/D3: the at-rest key is installed once per process, from the root
     // `find_repo_root()` walks *upward* to. Every local ODB gets its storage
     // from here, so this is the one place that can tell whether the repository
@@ -663,6 +805,15 @@ async fn create_inner_storage_backend(
             Ok(Arc::new(storage))
         }
         mediagit_config::StorageConfig::S3(s3_config) => {
+            // The CLI reads credentials from the config file only. Without this,
+            // empty keys surface later as a signature error from the server.
+            let has = |v: &Option<String>| v.as_ref().is_some_and(|s| !s.is_empty());
+            if !has(&s3_config.access_key_id) || !has(&s3_config.secret_access_key) {
+                anyhow::bail!(
+                    "S3 credentials are missing. Set storage.access_key_id and \
+                     storage.secret_access_key in .mediagit/config.toml."
+                );
+            }
             if let Some(endpoint) = &s3_config.endpoint {
                 // S3-compatible (MinIO, DigitalOcean Spaces, etc.)
                 let storage = mediagit_storage::MinIOBackend::new_with_prefix(
@@ -830,6 +981,17 @@ pub async fn collect_local_have(refdb: &RefDatabase, odb: &ObjectDatabase) -> Ve
     out
 }
 
+/// End the "not downloaded yet" exemption for every branch whose commit is now
+/// local (BUG-006). Call it wherever objects may have arrived. A failure only
+/// warns: the download itself succeeded.
+pub async fn prune_lazy_refs(repo_root: &Path, odb: &ObjectDatabase) {
+    if let Err(e) = mediagit_versioning::lazy_refs::prune_present(repo_root, odb).await {
+        crate::output::warning(&format!(
+            "Could not update the list of branches that are not downloaded: {e}"
+        ));
+    }
+}
+
 /// Like [`collect_local_have`] but skips the object-presence filter.
 ///
 /// Useful for push paths where the client has just written the objects
@@ -869,6 +1031,8 @@ mod tests {
 
         // Create .mediagit directory
         std::fs::create_dir(repo_root.join(".mediagit")).unwrap();
+        // An empty one now counts as damaged (IMP-021), so give it a HEAD.
+        std::fs::write(repo_root.join(".mediagit").join("HEAD"), "").unwrap();
 
         // Create nested directory
         let nested = repo_root.join("src").join("commands");
@@ -877,6 +1041,38 @@ mod tests {
         // Should find root from nested path
         let found = find_repo_root_from(&nested).unwrap();
         assert_eq!(found, repo_root);
+    }
+
+    /// BUG-003: opening storage outside a repository must fail and write nothing.
+    #[tokio::test]
+    async fn create_storage_backend_refuses_a_folder_without_mediagit() {
+        let temp = TempDir::new().unwrap();
+        let result = create_storage_backend(temp.path()).await;
+        assert!(result.is_err(), "storage opened outside a repository");
+        assert_eq!(
+            std::fs::read_dir(temp.path()).unwrap().count(),
+            0,
+            "a failed open left files behind"
+        );
+    }
+
+    /// M6: an S3 config without keys says so, instead of a signature error later.
+    #[tokio::test]
+    async fn s3_without_credentials_names_the_missing_config() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path().join(".mediagit");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            "[storage]\nbackend = \"s3\"\nbucket = \"my-bucket\"\nregion = \"us-east-1\"\n",
+        )
+        .unwrap();
+        let err = create_storage_backend(temp.path()).await.err().unwrap();
+        assert!(
+            format!("{err:#}").contains("S3 credentials are missing"),
+            "{err:#}"
+        );
     }
 
     #[test]
@@ -905,6 +1101,54 @@ mod tests {
     }
 
     #[test]
+    fn strip_verbatim_drops_only_the_prefix() {
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\C:\a\b.txt")),
+            PathBuf::from(r"C:\a\b.txt")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"\\?\UNC\host\share\x")),
+            PathBuf::from(r"\\host\share\x")
+        );
+        assert_eq!(
+            strip_verbatim(Path::new(r"C:\a\b.txt")),
+            PathBuf::from(r"C:\a\b.txt")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn repo_relative_handles_verbatim_and_refuses_outside() {
+        let root = Path::new(r"C:\work\repo");
+        // The shape `dunce::canonicalize` returns for >260 chars, reserved names.
+        assert_eq!(
+            repo_relative(root, Path::new(r"\\?\C:\work\repo\r\aux.txt")).unwrap(),
+            PathBuf::from("r/aux.txt")
+        );
+        assert_eq!(
+            repo_relative(root, Path::new(r"C:\work\repo\a b\c.txt")).unwrap(),
+            PathBuf::from("a b/c.txt")
+        );
+        let err = repo_relative(root, Path::new(r"\\?\D:\elsewhere\x.txt")).unwrap_err();
+        assert!(format!("{err:#}").contains("elsewhere"), "{err:#}");
+        // Never falls back to returning an absolute path.
+        assert!(repo_relative(root, Path::new(r"C:\work\other\x.txt")).is_err());
+        assert!(normalize_path(Path::new(r"D:\elsewhere\x.txt"), root).is_err());
+    }
+
+    #[test]
+    fn repo_relative_refuses_the_repository_folder_itself() {
+        let root = std::env::temp_dir();
+        assert!(repo_relative(&root, &root).is_err());
+    }
+
+    #[test]
+    fn repo_relative_refuses_parent_dirs() {
+        let root = std::env::temp_dir();
+        assert!(repo_relative(&root, &root.join("a").join("..").join("..").join("x")).is_err());
+    }
+
+    #[test]
     fn test_normalize_path_strips_dot_slash() {
         let temp = TempDir::new().unwrap();
         let repo_root = dunce::canonicalize(temp.path()).unwrap();
@@ -915,7 +1159,7 @@ mod tests {
 
         // ./test.ai should normalize to test.ai
         let dot_slash = Path::new("./test.ai");
-        let result = normalize_path(dot_slash, &repo_root);
+        let result = normalize_path(dot_slash, &repo_root).unwrap();
         assert_eq!(result, PathBuf::from("test.ai"));
     }
 
@@ -928,7 +1172,7 @@ mod tests {
         std::fs::create_dir_all(file_path.parent().unwrap()).unwrap();
         std::fs::write(&file_path, "test").unwrap();
 
-        let result = normalize_path(&file_path, &repo_root);
+        let result = normalize_path(&file_path, &repo_root).unwrap();
         assert_eq!(result, PathBuf::from("subdir/file.psd"));
     }
 
@@ -938,7 +1182,7 @@ mod tests {
         let repo_root = dunce::canonicalize(temp.path()).unwrap();
 
         // Simulate Windows-style path
-        let result = normalize_path(Path::new(".\\test.ai"), &repo_root);
+        let result = normalize_path(Path::new(".\\test.ai"), &repo_root).unwrap();
         assert_eq!(result, PathBuf::from("test.ai"));
     }
 
@@ -1029,9 +1273,16 @@ mod tests {
 
     #[test]
     fn should_invalidate_keychain_only_for_keychain_source_and_401() {
-        let err_401 = anyhow::anyhow!("GET /info/refs failed with status: 401 Unauthorized");
-        let err_500 =
-            anyhow::anyhow!("GET /info/refs failed with status: 500 Internal Server Error");
+        let err_401: anyhow::Error =
+            mediagit_protocol::http_error::http_error("GET", "/info/refs", 401, "").into();
+        let err_500: anyhow::Error =
+            mediagit_protocol::http_error::http_error("GET", "/info/refs", 500, "").into();
+        // Text alone is not a 401: only the typed error counts.
+        let err_text = anyhow::anyhow!("GET /info/refs failed with status: 401 Unauthorized");
+        assert!(!should_invalidate_keychain(
+            CredentialSource::Keychain,
+            &err_text
+        ));
 
         assert!(should_invalidate_keychain(
             CredentialSource::Keychain,

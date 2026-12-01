@@ -16,14 +16,42 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
+// In machine mode stdout carries only the envelope: silence every human
+// `println!` in this module.
+macro_rules! println {
+    ($($t:tt)*) => {
+        if !crate::output::machine_mode() {
+            std::println!($($t)*)
+        }
+    };
+}
+
+/// `--machine` data for `verify <COMMIT>` / `--start` / `--end`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct VerifyRangeReport {
+    /// `None` when the range starts at the root.
+    pub start: Option<String>,
+    pub end: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub commits: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub verified: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub errors: u64,
+    /// One line per commit that failed; any entry also fails the command.
+    pub problems: Vec<String>,
+}
+
 /// Verify repository integrity with quick checks
 ///
 /// The verify command performs a fast integrity check focusing on:
 /// - Object checksum verification
 /// - Reference validation
+/// - Missing-object detection (connectivity walk from every ref)
 ///
-/// For comprehensive checks including connectivity and dangling objects,
-/// use `mediagit fsck --full` instead.
+/// For dangling-object detection, use `mediagit fsck --full` instead.
 #[derive(Parser, Debug)]
 #[command(after_help = "EXAMPLES:
     # Quick verification
@@ -36,9 +64,9 @@ use std::sync::Arc;
     mediagit verify --start abc123 --end def456
 
 VERIFY vs FSCK:
-    verify  - Fast integrity check (checksums + refs only)
+    verify  - Fast integrity check (checksums + refs + missing objects)
             - Use for quick health checks and CI pipelines
-            - Does NOT check connectivity or dangling objects
+            - Does NOT check dangling objects
 
     fsck    - Comprehensive integrity check (full graph analysis)
             - Use for thorough repository audits
@@ -52,10 +80,6 @@ pub struct VerifyCmd {
     /// When provided, verifies the specific commit and its reachable objects.
     #[arg(value_name = "COMMIT")]
     pub commit: Option<String>,
-
-    /// Verify file integrity (checksums)
-    #[arg(long)]
-    pub file_integrity: bool,
 
     /// Verify all checksums
     #[arg(long)]
@@ -85,19 +109,21 @@ pub struct VerifyCmd {
     #[arg(short, long)]
     pub verbose: bool,
 
-    /// Repository path (defaults to current directory)
-    #[arg(long, value_name = "PATH")]
+    /// Same as -C/--repository (kept for old scripts)
+    #[arg(long, value_name = "PATH", hide = true)]
     pub path: Option<String>,
 }
 
 impl VerifyCmd {
     pub async fn execute(&self) -> Result<()> {
         // Determine repository path
-        let repo_path_str = self.path.as_deref().unwrap_or(".");
-        let repo_path = std::path::PathBuf::from(repo_path_str);
+        let repo_path = match self.path.as_deref() {
+            Some(p) => crate::repo::find_repo_root_from(std::path::Path::new(p))?,
+            None => crate::repo::find_repo_root()?,
+        };
         let mediagit_dir = repo_path.join(".mediagit");
 
-        if !self.quiet {
+        if !self.quiet && !crate::output::machine_mode() {
             println!(
                 "{} Verifying repository integrity...",
                 style("✔").cyan().bold()
@@ -116,18 +142,17 @@ impl VerifyCmd {
                 .await;
         }
 
-        // Create FSCK checker (verify is a lightweight wrapper)
-        let checker = FsckChecker::new(storage);
+        // Same checker construction as `fsck`: refdb + repo root, so the
+        // connectivity walk can see every ref and report missing objects.
+        let checker = FsckChecker::new_with_refdb(storage, Some(RefDatabase::new(&mediagit_dir)))
+            .with_repo_root(&repo_path);
 
-        // Configure options - verify uses quick mode by default
+        // Dangling detection stays off (expensive). Both presets keep the
+        // connectivity walk on: it is the only thing that sees a deleted object.
         let mut options = if self.quick {
             FsckOptions::quick()
         } else {
-            FsckOptions {
-                check_connectivity: false,
-                check_dangling: false,
-                ..Default::default()
-            }
+            FsckOptions::default()
         };
 
         options.verbose = self.verbose || self.detailed;
@@ -137,6 +162,14 @@ impl VerifyCmd {
             .check(options)
             .await
             .context("Verification failed")?;
+
+        if crate::output::machine_mode() {
+            return super::fsck::emit_integrity(
+                &report,
+                None,
+                &mediagit_versioning::QuarantineStatus::default(),
+            );
+        }
 
         // Display results
         self.display_report(&report)?;
@@ -277,6 +310,7 @@ impl VerifyCmd {
         // Verify each commit
         let mut errors = 0;
         let mut verified = 0;
+        let mut problems: Vec<String> = Vec::new();
 
         for commit_oid in &commits_in_range {
             // Verify commit object exists and is valid
@@ -300,6 +334,8 @@ impl VerifyCmd {
                             // Verify tree exists
                             if odb.read(&commit.tree).await.is_err() {
                                 errors += 1;
+                                problems
+                                    .push(format!("{commit_oid}: missing tree {}", commit.tree));
                                 if !self.quiet {
                                     println!(
                                         "  {} {} missing tree {}",
@@ -312,6 +348,7 @@ impl VerifyCmd {
                         }
                         Err(e) => {
                             errors += 1;
+                            problems.push(format!("{commit_oid}: invalid commit: {e}"));
                             if !self.quiet {
                                 println!(
                                     "  {} {} invalid commit: {}",
@@ -325,6 +362,7 @@ impl VerifyCmd {
                 }
                 Err(e) => {
                     errors += 1;
+                    problems.push(format!("{commit_oid}: missing or corrupt: {e}"));
                     if !self.quiet {
                         println!(
                             "  {} {} missing or corrupt: {}",
@@ -335,6 +373,37 @@ impl VerifyCmd {
                     }
                 }
             }
+        }
+
+        // Tree contents: the loop above stops at `commit.tree`. Same
+        // existence walk fsck uses, restricted to the selected commits.
+        let checker = FsckChecker::new_with_refdb(storage, Some(RefDatabase::new(mediagit_dir)));
+        let contents = checker
+            .check_commits(&commits_in_range)
+            .await
+            .context("Verification failed")?;
+        for issue in contents.issues_by_severity(IssueSeverity::Error) {
+            errors += 1;
+            problems.push(issue.message.clone());
+            if !self.quiet {
+                println!("  {} {}", style("✗").red(), issue.message);
+            }
+        }
+
+        if crate::output::machine_mode() {
+            // Failures are data here, not just an exit code.
+            crate::output::emit_ok(&VerifyRangeReport {
+                start: start_oid.map(|o| o.to_hex()),
+                end: end_oid.to_hex(),
+                commits: commits_in_range.len() as u64,
+                verified,
+                errors,
+                problems,
+            })?;
+            if errors > 0 {
+                std::process::exit(1);
+            }
+            return Ok(());
         }
 
         // Summary

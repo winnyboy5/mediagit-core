@@ -45,10 +45,14 @@ argument.
 
 `--continue` resumes a rebase that stopped on conflict: it commits the
 resolution under the original commit's message and author, then keeps
-replaying the remaining commits.
+replaying the remaining commits. If your resolution leaves the files equal to the new base, `--continue` still commits it; `cherry-pick` and `revert` refuse an empty commit instead.
+
+While a rebase is stopped, your files show the new base with the clashing
+commit's changes on top, so what you see is what `--continue` will save.
+`--abort` puts every tracked file back to how it was before the rebase.
 
 `rebase` refuses with an error before writing anything if the working tree
-has uncommitted changes, and refuses to start a second rebase while one is
+has uncommitted changes (and also if any change is staged: commit it or run `mediagit reset <path>` first), and refuses to start a second rebase while one is
 already in progress.
 
 ## Examples

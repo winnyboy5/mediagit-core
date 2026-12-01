@@ -504,9 +504,12 @@ function Drill-S3-Conflicts {
           "cherry-pick" { $out = & $m -C $d cherry-pick $branch 2>&1 | Out-String }
         }
         $ec = $LASTEXITCODE
-        # abort any half-open op so the repo lands in a consistent state
+        # abort any half-open op so the repo lands in a consistent state. Each op owns its
+        # own --abort: since 8532a898 `merge --abort` refuses while a cherry-pick (or
+        # rebase/revert) is in progress, so a stopped cherry-pick needs `cherry-pick --abort`.
         $out += & $m -C $d merge --abort 2>&1 | Out-String
         $out += & $m -C $d rebase --abort 2>&1 | Out-String
+        $out += & $m -C $d cherry-pick --abort 2>&1 | Out-String
         "$ec`n---OUT---`n$out"
       } -ArgumentList $QA.MG, $dest, $verb, $op.Name
     }
@@ -525,11 +528,17 @@ function Drill-S3-Conflicts {
     # left in place, a blend of two contenders' text - is silent corruption that fsck
     # cannot see, because the file is structurally fine and simply says the wrong thing.
     $knownLines = @("line0", "main change") + @($ops | ForEach-Object { $_.Line })
-    $consistent = 0; $baselineIntact = 0; $sharedSane = 0; $sharedMissing = 0
+    $consistent = 0; $baselineIntact = 0; $sharedSane = 0; $sharedMissing = 0; $opClosed = 0
     for ($i = 0; $i -lt $ops.Count; $i++) {
       $dest = Join-Path $QA.Work "scale10-s3-clone-$i"
       if (-not (Test-Path $dest)) { continue }
       if (Test-QaFsckClean $dest) { $consistent++ }
+      # The abort must close the stopped op, not only restore files: a leftover state
+      # file makes the next commit in that repo refuse. shared.txt alone cannot show it.
+      $mgDir = Join-Path $dest ".mediagit"
+      $open = @("MERGE_HEAD", "rebase-apply", "CHERRY_PICK_STATE", "REVERT_STATE") |
+        Where-Object { Test-Path -LiteralPath (Join-Path $mgDir $_) }
+      if (-not $open) { $opClosed++ } else { Write-QaLog $Phase "S3 clone-$i op still open after abort: $($open -join ',')" }
       $bl = Join-Path $dest "baseline.txt"
       if ((Test-Path $bl) -and ((Get-QaHash $bl) -eq $baselineHash)) { $baselineIntact++ }
 
@@ -546,9 +555,10 @@ function Drill-S3-Conflicts {
       Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
     }
     $pass = ($consistent -eq $ops.Count) -and ($baselineIntact -eq $ops.Count) -and
-            ($sharedSane -eq $ops.Count) -and ($panics -eq 0) -and ($timedOut -eq 0)
+            ($sharedSane -eq $ops.Count) -and ($opClosed -eq $ops.Count) -and
+            ($panics -eq 0) -and ($timedOut -eq 0)
     Rec $drill "local" "no-data-loss" $consistent $pass `
-      ("ops=$($ops.Count) fsckClean=$consistent baselineIntact=$baselineIntact sharedSane=$sharedSane " +
+      ("ops=$($ops.Count) fsckClean=$consistent baselineIntact=$baselineIntact sharedSane=$sharedSane opClosed=$opClosed " +
        "sharedMissing=$sharedMissing panics=$panics timedOut=$timedOut exits=$($opExits -join ',')")
   } catch {
     $fault = Write-QaFault $drill $_

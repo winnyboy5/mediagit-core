@@ -166,6 +166,18 @@ pub struct B2SpacesDriverConfig {
     pub prefix: Option<String>,
 }
 
+/// HEAD the bucket. Missing is `StorageError::BucketNotFound`; any other
+/// error passes through. Never creates anything.
+async fn check_bucket(client: &Client, bucket: &str) -> Result<()> {
+    let Err(e) = client.head_bucket().bucket(bucket).send().await else {
+        return Ok(());
+    };
+    if e.as_service_error().is_some_and(|se| se.is_not_found()) {
+        return Err(crate::StorageError::BucketNotFound(bucket.to_string()).into());
+    }
+    Err(e).context(format!("Failed to access S3 bucket: {bucket}"))
+}
+
 impl Default for B2SpacesDriverConfig {
     fn default() -> Self {
         B2SpacesDriverConfig {
@@ -399,26 +411,8 @@ impl B2SpacesDriver {
             Client::new(&sdk_config)
         };
 
-        // Ensure bucket exists; use create_bucket and treat "already exists" as success.
-        match client.create_bucket().bucket(&config.bucket).send().await {
-            Ok(_) => {
-                debug!("S3 bucket '{}' created successfully", config.bucket);
-            }
-            Err(e) => {
-                let already_exists = e
-                    .as_service_error()
-                    .map(|se| se.is_bucket_already_owned_by_you() || se.is_bucket_already_exists())
-                    .unwrap_or(false);
-                if already_exists {
-                    debug!("S3 bucket '{}' already exists, continuing", config.bucket);
-                } else {
-                    return Err(e).context(format!(
-                        "Failed to access or create S3 bucket: {}",
-                        config.bucket
-                    ));
-                }
-            }
-        }
+        // Never create the bucket (BUG-043): HEAD only; missing is a typed error.
+        check_bucket(&client, &config.bucket).await?;
 
         debug!(
             "Successfully connected to S3 bucket: {} with endpoint: {:?}",
@@ -518,33 +512,8 @@ impl B2SpacesDriver {
 
         let client = Client::from_conf(s3_config_builder.build());
 
-        // Ensure bucket exists; use create_bucket and ignore "already exists" errors.
-        match client.create_bucket().bucket(&config.bucket).send().await {
-            Ok(_) => {
-                debug!(
-                    "S3-compatible bucket '{}' created successfully",
-                    config.bucket
-                );
-            }
-            Err(e) => {
-                let err_str = e.to_string().to_lowercase();
-                if err_str.contains("bucketalreadyownedbyou")
-                    || err_str.contains("bucketalreadyexists")
-                    || err_str.contains("already owned")
-                    || err_str.contains("already exists")
-                {
-                    debug!(
-                        "S3-compatible bucket '{}' already exists, continuing",
-                        config.bucket
-                    );
-                } else {
-                    return Err(e).context(format!(
-                        "Failed to access or create S3-compatible bucket: {}. Check credentials and endpoint.",
-                        config.bucket
-                    ));
-                }
-            }
-        }
+        // Never create the bucket (BUG-043): HEAD only; missing is a typed error.
+        check_bucket(&client, &config.bucket).await?;
 
         debug!(
             "Successfully connected to S3-compatible bucket: {} at {:?}",
@@ -590,6 +559,15 @@ impl B2SpacesDriver {
             match operation().await {
                 Ok(result) => return Ok(result),
                 Err(e) => {
+                    // A missing key or a refused request will not change on a
+                    // retry: report it at once (as minio.rs does).
+                    let msg = e.to_string().to_lowercase();
+                    if msg.contains("object not found")
+                        || msg.contains("accessdenied")
+                        || msg.contains("access denied")
+                    {
+                        return Err(e);
+                    }
                     retry_count += 1;
                     if retry_count >= self.config.max_retries {
                         return Err(e)
@@ -657,7 +635,20 @@ impl StorageBackend for B2SpacesDriver {
                     .key(&key)
                     .send()
                     .await
-                    .map_err(|e| anyhow!("Failed to get object: {}", e))?;
+                    .map_err(|e| {
+                        // Same decision as minio.rs: absent only on a 404 /
+                        // NoSuchKey / NotFound response; anything else keeps its
+                        // own text plus status and code.
+                        if crate::s3_error::is_not_found(&e) {
+                            anyhow!("object not found: {}", key)
+                        } else {
+                            anyhow!(
+                                "Failed to get object: {} ({})",
+                                e,
+                                crate::s3_error::describe(&e)
+                            )
+                        }
+                    })?;
 
                 let body = response
                     .body
@@ -980,21 +971,17 @@ impl StorageBackend for B2SpacesDriver {
                         Ok(true)
                     }
                     Err(e) => {
-                        let error_message = e.to_string().to_lowercase();
-                        // Check for various "not found" patterns from real and emulated S3 services
-                        if error_message.contains("404")
-                            || error_message.contains("not found")
-                            || error_message.contains("notfound")
-                            || error_message.contains("nosuchkey")
-                            || error_message.contains("does not exist")
-                            || error_message.contains("no such key")
-                            // LocalStack emulator sometimes returns generic "service error" for non-existent objects
-                            || (error_message.contains("service error") && error_message.len() < 50)
-                        {
+                        // Absent only on the response's own word (404 / NoSuchKey /
+                        // NotFound). A 403, 500 or 503 is an error, not "absent".
+                        if crate::s3_error::is_not_found(&e) {
                             debug!("Object does not exist: {}", key);
                             Ok(false)
                         } else {
-                            Err(anyhow!("Failed to check object existence: {}", e))
+                            Err(anyhow!(
+                                "Failed to check object existence: {} ({})",
+                                e,
+                                crate::s3_error::describe(&e)
+                            ))
                         }
                     }
                 }
@@ -1020,18 +1007,14 @@ impl StorageBackend for B2SpacesDriver {
                 match client.head_object().bucket(&bucket).key(&key).send().await {
                     Ok(resp) => Ok(Some(resp.content_length().unwrap_or(0) as u64)),
                     Err(e) => {
-                        let emsg = e.to_string().to_lowercase();
-                        if emsg.contains("404")
-                            || emsg.contains("not found")
-                            || emsg.contains("notfound")
-                            || emsg.contains("nosuchkey")
-                            || emsg.contains("does not exist")
-                            || emsg.contains("no such key")
-                            || (emsg.contains("service error") && emsg.len() < 50)
-                        {
+                        if crate::s3_error::is_not_found(&e) {
                             Ok(None)
                         } else {
-                            Err(anyhow!("Failed to head object: {}", e))
+                            Err(anyhow!(
+                                "Failed to head object: {} ({})",
+                                e,
+                                crate::s3_error::describe(&e)
+                            ))
                         }
                     }
                 }

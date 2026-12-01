@@ -6,13 +6,14 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use console::style;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
 use super::super::repo::create_storage_backend;
 use mediagit_versioning::{
     CheckoutManager, Commit, Index, IndexEntry, ObjectDatabase, Oid, RefDatabase, Reflog,
-    ReflogEntry, Tree,
+    ReflogEntry, Tree, resolve_revision,
 };
 
 use super::super::output;
@@ -62,7 +63,35 @@ enum ResetMode {
     Hard,
 }
 
+impl ResetMode {
+    fn name(self) -> &'static str {
+        match self {
+            ResetMode::Soft => "soft",
+            ResetMode::Mixed => "mixed",
+            ResetMode::Hard => "hard",
+        }
+    }
+}
+
+/// `--machine` data for `reset`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct ResetReport {
+    /// `soft`, `mixed`, `hard`, or `paths` (unstage only; HEAD unchanged).
+    pub mode: String,
+    /// New HEAD; `None` for `paths` and for a reset on an unborn HEAD.
+    pub oid: Option<String>,
+    /// `paths`: how many index entries were removed.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub unstaged: Option<u64>,
+}
+
 impl ResetCmd {
+    fn quiet(&self) -> bool {
+        self.quiet || output::machine_mode()
+    }
+
     pub async fn execute(&self) -> Result<()> {
         let repo_root = find_repo_root()?;
         let storage_path = repo_root.join(".mediagit");
@@ -97,7 +126,7 @@ impl ResetCmd {
             let refs = RefDatabase::new(&storage_path);
 
             // Try resolving as a commit
-            if self.resolve_target(&odb, &refs, spec).await.is_err() {
+            if resolve_revision(spec, &refs, &odb).await.is_err() {
                 // Resolution failed — check if this looks like a file path
                 let candidate = repo_root.join(spec);
                 let index = Index::load(&repo_root)?;
@@ -152,14 +181,14 @@ impl ResetCmd {
 
         // Resolve target commit
         let target_spec = self.commit.as_deref().unwrap_or("HEAD");
-        let target_oid = self.resolve_target(&odb, &refs, target_spec).await?;
+        let target_oid = resolve_revision(target_spec, &refs, &odb).await?;
 
         // Verify commit exists
         let target_commit = Commit::read(&odb, &target_oid)
             .await
             .with_context(|| "Invalid commit reference")?;
 
-        if !self.quiet {
+        if !self.quiet() {
             let mode_str = match mode {
                 ResetMode::Soft => "soft",
                 ResetMode::Mixed => "mixed",
@@ -187,6 +216,7 @@ impl ResetCmd {
             )
             .await?;
             at_risk.modified.clear();
+            at_risk.staged_collisions.clear();
             at_risk.ensure_clean("reset --hard")?;
         }
 
@@ -223,12 +253,13 @@ impl ResetCmd {
             let old_commit = Commit::read(&odb, &old_oid)
                 .await
                 .with_context(|| "Failed to read old HEAD commit for soft reset")?;
-            self.reset_index(repo_root, &odb, &old_commit).await?;
+            self.reset_index(repo_root, &odb, &old_commit, true).await?;
         }
 
         // Step 2: Reset index (mixed populates it from the target tree)
         if mode == ResetMode::Mixed {
-            self.reset_index(repo_root, &odb, &target_commit).await?;
+            self.reset_index(repo_root, &odb, &target_commit, false)
+                .await?;
         }
 
         // Step 3: Reset working tree (hard only), then leave an EMPTY index.
@@ -242,7 +273,7 @@ impl ResetCmd {
             Index::new().save(repo_root)?;
         }
 
-        if !self.quiet {
+        if !self.quiet() {
             let short_oid = &target_oid.to_hex()[..7];
             match mode {
                 ResetMode::Soft => {
@@ -271,6 +302,14 @@ impl ResetCmd {
             println!("  {} {}", style("→").dim(), summary);
         }
 
+        if output::machine_mode() {
+            return output::emit_ok(&ResetReport {
+                mode: mode.name().into(),
+                oid: Some(target_oid.to_hex()),
+                unstaged: None,
+            });
+        }
+
         Ok(())
     }
 
@@ -282,7 +321,7 @@ impl ResetCmd {
     fn reset_unborn(&self, repo_root: &Path, mode: ResetMode) -> Result<()> {
         Index::new().save(repo_root)?;
 
-        if !self.quiet {
+        if !self.quiet() {
             match mode {
                 ResetMode::Hard => println!(
                     "{} unborn HEAD: index cleared, working tree untouched",
@@ -292,6 +331,14 @@ impl ResetCmd {
                     println!("{} No commits yet; index cleared", style("✓").green())
                 }
             }
+        }
+
+        if output::machine_mode() {
+            return output::emit_ok(&ResetReport {
+                mode: mode.name().into(),
+                oid: None,
+                unstaged: None,
+            });
         }
 
         Ok(())
@@ -305,17 +352,17 @@ impl ResetCmd {
             if path == "." {
                 index.clear();
                 unstaged_count = 1;
-                if !self.quiet {
+                if !self.quiet() {
                     println!("{} Unstaged all files", style("✓").green());
                 }
             } else {
                 let path_buf = PathBuf::from(path.replace('\\', "/"));
                 if index.remove_entry(&path_buf).is_some() {
                     unstaged_count += 1;
-                    if !self.quiet {
+                    if !self.quiet() {
                         println!("{} Unstaged: {}", style("✓").green(), path);
                     }
-                } else if !self.quiet {
+                } else if !self.quiet() {
                     println!("{} Not staged: {}", style("ℹ").cyan(), path);
                 }
             }
@@ -323,12 +370,20 @@ impl ResetCmd {
 
         index.save(repo_root)?;
 
-        if !self.quiet && unstaged_count > 0 {
+        if !self.quiet() && unstaged_count > 0 {
             println!(
                 "\n{} Unstaged {} file(s)",
                 style("✓").green().bold(),
                 unstaged_count
             );
+        }
+
+        if output::machine_mode() {
+            return output::emit_ok(&ResetReport {
+                mode: "paths".into(),
+                oid: None,
+                unstaged: Some(unstaged_count),
+            });
         }
 
         Ok(())
@@ -339,12 +394,19 @@ impl ResetCmd {
         repo_root: &Path,
         odb: &ObjectDatabase,
         commit: &Commit,
+        keep_existing: bool,
     ) -> Result<()> {
         let tree = Tree::read(odb, &commit.tree)
             .await
             .with_context(|| "Failed to read commit tree")?;
 
-        let mut index = Index::new();
+        // --soft keeps what is already staged (entries and deletions); the
+        // tree only fills the paths the index does not mention.
+        let mut index = if keep_existing {
+            Index::load(repo_root)?
+        } else {
+            Index::new()
+        };
         self.add_tree_to_index(odb, &tree, PathBuf::new(), &mut index)
             .await?;
 
@@ -371,7 +433,7 @@ impl ResetCmd {
                 if entry.is_tree() {
                     let subtree = Tree::read(odb, &entry.oid).await?;
                     self.add_tree_to_index(odb, &subtree, path, index).await?;
-                } else {
+                } else if !index.contains(&path) && !index.is_deleted(&path) {
                     let idx_entry = IndexEntry::new(path, entry.oid, entry.mode.as_u32(), 0, None);
                     index.add_entry(idx_entry);
                 }
@@ -388,7 +450,8 @@ impl ResetCmd {
         commit_oid: &Oid,
     ) -> Result<()> {
         // WT-1: only files tracked at the pre-reset HEAD may be deleted.
-        let tracked = crate::worktree_guard::tracked_paths(repo_root, odb, Some(old_oid)).await?;
+        let tracked =
+            crate::worktree_guard::tracked_paths_with_staged(repo_root, odb, Some(old_oid)).await?;
         let checkout_manager = CheckoutManager::new(odb, repo_root).with_tracked_paths(tracked);
         checkout_manager
             .checkout_commit(commit_oid)
@@ -414,77 +477,5 @@ impl ResetCmd {
         }
 
         Ok(None)
-    }
-
-    async fn resolve_target(
-        &self,
-        odb: &ObjectDatabase,
-        refs: &RefDatabase,
-        spec: &str,
-    ) -> Result<Oid> {
-        // Handle HEAD~N
-        if spec.contains('~') {
-            let parts: Vec<&str> = spec.splitn(2, '~').collect();
-            let base_ref = parts[0];
-            let count: usize = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(1);
-
-            let base_oid = if base_ref == "HEAD" {
-                refs.resolve("HEAD").await?
-            } else {
-                refs.resolve(base_ref).await?
-            };
-
-            let mut current = base_oid;
-            for _ in 0..count {
-                let commit = Commit::read(odb, &current).await?;
-                current = commit
-                    .parents
-                    .first()
-                    .cloned()
-                    .context("No parent commit")?;
-            }
-            return Ok(current);
-        }
-
-        // Handle HEAD^
-        if spec.contains('^') {
-            let parts: Vec<&str> = spec.splitn(2, '^').collect();
-            let base_ref = parts[0];
-
-            let base_oid = if base_ref == "HEAD" {
-                refs.resolve("HEAD").await?
-            } else {
-                refs.resolve(base_ref).await?
-            };
-
-            let commit = Commit::read(odb, &base_oid).await?;
-            return commit.parents.first().cloned().context("No parent commit");
-        }
-
-        // Try as ref
-        if let Ok(oid) = refs.resolve(spec).await {
-            return Ok(oid);
-        }
-
-        // Try as branch
-        if let Ok(oid) = refs.resolve(&format!("refs/heads/{}", spec)).await {
-            return Ok(oid);
-        }
-
-        // Try full OID
-        if let Ok(oid) = Oid::from_hex(spec) {
-            return Ok(oid);
-        }
-
-        // Try abbreviated OID (prefix scan through ODB)
-        if spec.len() >= 4
-            && spec.len() < 64
-            && spec.chars().all(|c| c.is_ascii_hexdigit())
-            && let Ok(oid) = odb.resolve_abbreviated_oid(spec).await
-        {
-            return Ok(oid);
-        }
-
-        anyhow::bail!("Unknown revision: {}", spec)
     }
 }

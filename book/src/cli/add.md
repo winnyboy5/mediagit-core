@@ -36,7 +36,12 @@ Add only modified files that are already tracked (ignore new files).
 ### `--ignore-removal`
 Stage additions and modifications but skip deleted files (do not stage deletions).
 
-### `-n, --dry-run`
+A deletion is decided by the exact name stored in the folder, so renaming a file
+by letter case only (`Hero.txt` to `hero.txt`) stages the old name as deleted on
+Windows and macOS too. A version holding two names that differ only by letter case
+cannot be saved; keep one name and run `mediagit add --all`.
+
+### `--dry-run`
 Show what would be added without actually adding files.
 
 ### `-v, --verbose`
@@ -173,6 +178,35 @@ Changes to be committed:
 - **0**: All files added successfully
 - **1**: One or more files could not be added
 - **2**: Invalid options or arguments
+
+### Files that cannot be tracked
+
+Every file is stored under its path relative to the repository folder, never an
+absolute path. If a file cannot be stored that way, `add` prints a warning that
+names the file, stages everything else, and exits with status 1. On Windows this
+happens to names that the normal file API cannot address: a name ending in a
+dot or a space (`shot.v1.`), because Windows drops the last character and
+checkout would recreate the file under a different name. The warning says so.
+Rename the file and add it again. Such a file still appears in `status` as
+untracked, so it is not silently left out. A symbolic link that points outside
+the repository is refused the same way, and the warning names the link; add a
+rule for it to `.mediagitignore` to stop the warning.
+
+### Repositories that already hold an unsafe path
+
+Versions made by older releases may hold an absolute path (for example
+`//?/D:/work/file.txt`) or one containing `..`. `commit`, `merge`, `rebase`,
+`cherry-pick`, `revert` and `stash` refuse to build on such a version before they
+change anything, and the message names the path. Run `mediagit add --all`: it
+drops the bad entry and, if the file still exists, adds it again under its
+repo-relative path; then `commit`. If the bad path is only in the staging area,
+`mediagit reset -- PATH` also removes it. `add` names every path it replaced or
+removed, even with `--quiet`, and says when the file is no longer in the working
+folder (the path is then just removed from the next version). With `--machine`
+the list is in `repaired_unsafe_paths`. The exit status stays 0 when the repair
+worked. `cherry-pick` and `revert` check every listed commit before applying the
+first. The old version stays in history, so `fsck` keeps reporting that one
+version.
 
 ## Notes
 

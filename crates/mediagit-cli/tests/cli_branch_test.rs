@@ -349,20 +349,21 @@ fn test_branch_delete_force() {
 }
 
 #[test]
-#[ignore] // MediaGit may handle current branch deletion differently
 fn test_branch_delete_current_fails() {
     let temp_dir = TempDir::new().unwrap();
     init_repo(temp_dir.path());
 
     add_and_commit(temp_dir.path(), "file.txt", "Content", "Initial commit");
 
-    // Try to delete current branch - behavior may vary
-    let _ = mediagit()
+    // Refused, and the refusal exits non-zero.
+    mediagit()
         .arg("branch")
         .arg("delete")
         .arg("main")
         .current_dir(temp_dir.path())
-        .assert();
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("current branch"));
 }
 
 // ============================================================================
@@ -603,4 +604,136 @@ fn test_branch_switch_ignored_collision_proceeds() {
 
     let content = fs::read_to_string(temp_dir.path().join("topic.txt")).unwrap();
     assert_eq!(content, "topic content");
+}
+
+/// BUG-022: a Windows device name is not a usable branch or tag name.
+#[test]
+fn bug022_branch_and_tag_refuse_windows_device_names() {
+    let temp_dir = TempDir::new().unwrap();
+    let d = temp_dir.path();
+    init_repo(d);
+    add_and_commit(d, "f.txt", "x", "one");
+    for args in [
+        ["branch", "create", "CON"],
+        ["branch", "create", "nul"],
+        ["tag", "create", "AUX"],
+    ] {
+        mediagit()
+            .args(args)
+            .current_dir(d)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("reserved Windows device name"));
+    }
+    mediagit()
+        .args(["branch", "create", "console"])
+        .current_dir(d)
+        .assert()
+        .success();
+    mediagit()
+        .args(["branch", "rename", "console", "COM1"])
+        .current_dir(d)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("reserved Windows device name"));
+}
+
+#[test]
+fn qa_b01_force_delete_does_not_override_protection() {
+    let temp_dir = TempDir::new().unwrap();
+    let d = temp_dir.path();
+    init_repo(d);
+    add_and_commit(d, "f.txt", "x", "one");
+    mediagit()
+        .args(["branch", "create", "keep"])
+        .current_dir(d)
+        .assert()
+        .success();
+    mediagit()
+        .args(["branch", "protect", "keep"])
+        .current_dir(d)
+        .assert()
+        .success();
+    let out = mediagit()
+        .args(["branch", "delete", "keep", "-D"])
+        .current_dir(d)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("protected"), "{text}");
+    assert!(!out.status.success(), "refusal must exit non-zero");
+    let out = mediagit()
+        .args(["branch", "list"])
+        .current_dir(d)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("keep"));
+    mediagit()
+        .args(["log", "keep"])
+        .current_dir(d)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("one"));
+    // unprotect then -D works
+    mediagit()
+        .args(["branch", "protect", "keep", "--unprotect"])
+        .current_dir(d)
+        .assert()
+        .success();
+    mediagit()
+        .args(["branch", "delete", "keep", "-D"])
+        .current_dir(d)
+        .assert()
+        .success();
+}
+
+#[test]
+fn qa_b01_rename_refuses_protected_source_and_overwrite_target() {
+    let temp_dir = TempDir::new().unwrap();
+    let d = temp_dir.path();
+    init_repo(d);
+    add_and_commit(d, "f.txt", "x", "one");
+    for b in ["keep", "other"] {
+        mediagit()
+            .args(["branch", "create", b])
+            .current_dir(d)
+            .assert()
+            .success();
+    }
+    mediagit()
+        .args(["branch", "protect", "keep"])
+        .current_dir(d)
+        .assert()
+        .success();
+    for args in [
+        vec!["branch", "rename", "--force", "other", "keep"],
+        vec!["branch", "rename", "keep", "moved"],
+    ] {
+        mediagit()
+            .args(&args)
+            .current_dir(d)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("protected"));
+        mediagit()
+            .arg("--machine")
+            .args(&args)
+            .current_dir(d)
+            .assert()
+            .failure();
+    }
+    let out = mediagit()
+        .args(["branch", "list"])
+        .current_dir(d)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("keep") && text.contains("other") && !text.contains("moved"),
+        "{text}"
+    );
 }

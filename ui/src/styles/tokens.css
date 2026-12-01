@@ -1,0 +1,195 @@
+/* Grey Card + Marigold. Chrome is zero-chroma grey; the only hues are status
+   chips, lanes and your media. Brand (marigold) marks the logo dot, the
+   selected-hub bar, the focus halo, progress fill and link underlines only.
+   Text pairs are >=4.5:1 and UI pairs >=3:1 (WCAG 2.2 AA). */
+:root {
+  color-scheme: light dark;
+
+  --bg: #F3F3F3;
+  --surface: #FFFFFF;
+  --surface-2: #EBEBEB;
+  --surface-3: #DFDFDF;
+  --border: #E0E0E0;
+  --border-strong: #767676;
+  --text: #161616;
+  --text-muted: #575757;
+  --accent: #161616;
+  --accent-hover: #3A3A3A;
+  --accent-soft: #E4E4E4;
+  --on-accent: #FFFFFF;
+  --brand: #F5B82E;
+  --focus-ring: 2px solid var(--text);
+  --focus-halo: 0 0 0 5px var(--brand);
+  --focus-offset: 0px;
+  --added: #13703F;    --added-soft: #E0F2E7;
+  --modified: #A65300; --modified-soft: #FCEBD9;
+  --deleted: #8E1C16;  --deleted-soft: #FBE2DF;
+  --conflict: #9C2C86; --conflict-soft: #F7E2F2;
+  --locked: #1D5FB0;   --locked-soft: #E1ECF8;
+  --untracked: #575757; --untracked-soft: #EBEBEB;
+  --danger: #8E1C16;   --danger-soft: #FBE2DF;
+  --success: #13703F;  --success-soft: #E0F2E7;
+  --lane-0: #161616;
+  --lane-1: #DE4544;
+  --lane-2: #1785AF;
+  --lane-3: #BE6517;
+  --lane-4: #4473EC;
+  --lane-5: #9E7604;
+  --lane-6: #0D8D82;
+  --lane-7: #9E5DDC;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.08), 0 1px 1px rgb(0 0 0 / 0.04);
+  --shadow-2: 0 4px 12px rgb(0 0 0 / 0.10), 0 1px 3px rgb(0 0 0 / 0.06);
+  --shadow-3: 0 16px 40px rgb(0 0 0 / 0.16), 0 4px 10px rgb(0 0 0 / 0.08);
+  --scrim: rgb(22 22 22 / 0.45);
+  --stripe: rgb(255 255 255 / 0.35);
+
+  /* File-kind tints are neutral now: thumbnails carry the colour. */
+  --media-image: var(--text-muted);
+  --media-image-soft: var(--surface-3);
+  --media-video: var(--text-muted);
+  --media-video-soft: var(--surface-3);
+  --media-audio: var(--text-muted);
+  --media-audio-soft: var(--surface-3);
+  --media-model3d: var(--text-muted);
+  --media-model3d-soft: var(--surface-3);
+  --media-document: var(--text-muted);
+  --media-document-soft: var(--surface-3);
+  --media-vfx: var(--text-muted);
+  --media-vfx-soft: var(--surface-3);
+  --media-other: var(--text-muted);
+  --media-other-soft: var(--surface-3);
+
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 24px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  --radius-control: 6px;
+  --radius-panel: 10px;
+  --radius-pill: 999px;
+  --row-h: 40px;
+  --row-h-hub: 44px;
+  --row-h-compact: 28px;
+  --control-h: 36px;
+  --control-h-sm: 28px;
+  --sidebar-w: 232px;
+  --inspector-w: 360px;
+
+  --dur: 150ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Dark: OS preference unless the user forced light, or forced dark. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1F1F1F;
+    --surface: #262626;
+    --surface-2: #2E2E2E;
+    --surface-3: #3A3A3A;
+    --border: #363636;
+    --border-strong: #858585;
+    --text: #EDEDED;
+    --text-muted: #A8A8A8;
+    --accent: #EDEDED;
+    --accent-hover: #FFFFFF;
+    --accent-soft: #3A3A3A;
+    --on-accent: #161616;
+    --brand: #FFD24D;
+    --focus-ring: 2px solid var(--text);
+    --focus-halo: 0 0 0 5px var(--brand);
+    --focus-offset: 0px;
+    --added: #6DD196;    --added-soft: #183323;
+    --modified: #F7A35C; --modified-soft: #3A2614;
+    --deleted: #FF8A80;  --deleted-soft: #3D1B19;
+    --conflict: #F7A8E4; --conflict-soft: #3A1C35;
+    --locked: #6AA6F2;   --locked-soft: #182A40;
+    --untracked: #A8A8A8; --untracked-soft: #2E2E2E;
+    --danger: #FF8A80;   --danger-soft: #3D1B19;
+    --success: #6DD196;  --success-soft: #183323;
+    --lane-0: #EDEDED;
+    --lane-1: #CB6D67;
+    --lane-2: #2A92BB;
+    --lane-3: #CF6F19;
+    --lane-4: #6286D8;
+    --lane-5: #AA821E;
+    --lane-6: #26998E;
+    --lane-7: #9F76CB;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.40);
+    --shadow-2: 0 4px 12px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.30);
+    --shadow-3: 0 16px 40px rgb(0 0 0 / 0.55), 0 4px 10px rgb(0 0 0 / 0.35);
+    --scrim: rgb(0 0 0 / 0.60);
+    --stripe: rgb(0 0 0 / 0.25);
+    }
+}
+
+:root[data-theme="dark"] {
+  --bg: #1F1F1F;
+  --surface: #262626;
+  --surface-2: #2E2E2E;
+  --surface-3: #3A3A3A;
+  --border: #363636;
+  --border-strong: #858585;
+  --text: #EDEDED;
+  --text-muted: #A8A8A8;
+  --accent: #EDEDED;
+  --accent-hover: #FFFFFF;
+  --accent-soft: #3A3A3A;
+  --on-accent: #161616;
+  --brand: #FFD24D;
+  --focus-ring: 2px solid var(--text);
+  --focus-halo: 0 0 0 5px var(--brand);
+  --focus-offset: 0px;
+  --added: #6DD196;    --added-soft: #183323;
+  --modified: #F7A35C; --modified-soft: #3A2614;
+  --deleted: #FF8A80;  --deleted-soft: #3D1B19;
+  --conflict: #F7A8E4; --conflict-soft: #3A1C35;
+  --locked: #6AA6F2;   --locked-soft: #182A40;
+  --untracked: #A8A8A8; --untracked-soft: #2E2E2E;
+  --danger: #FF8A80;   --danger-soft: #3D1B19;
+  --success: #6DD196;  --success-soft: #183323;
+  --lane-0: #EDEDED;
+  --lane-1: #CB6D67;
+  --lane-2: #2A92BB;
+  --lane-3: #CF6F19;
+  --lane-4: #6286D8;
+  --lane-5: #AA821E;
+  --lane-6: #26998E;
+  --lane-7: #9F76CB;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.40);
+  --shadow-2: 0 4px 12px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.30);
+  --shadow-3: 0 16px 40px rgb(0 0 0 / 0.55), 0 4px 10px rgb(0 0 0 / 0.35);
+  --scrim: rgb(0 0 0 / 0.60);
+  --stripe: rgb(0 0 0 / 0.25);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Compact density (Settings option). */
+:root[data-density="compact"] {
+  --row-h: var(--row-h-compact);
+  --row-h-hub: 36px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}

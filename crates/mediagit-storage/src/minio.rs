@@ -141,6 +141,44 @@ impl Default for MinIOConfig {
     }
 }
 
+/// A failed bucket HEAD, in plain words. `bucket_region` is the
+/// `x-amz-bucket-region` header (AWS sends it on 301, 400 and 403; it is not a
+/// secret). `None` when the status says nothing useful.
+fn head_bucket_refusal(
+    status: u16,
+    bucket_region: Option<&str>,
+    config_region: &str,
+    bucket: &str,
+) -> Option<crate::StorageError> {
+    let say = |t: String| Some(crate::StorageError::UserFacing(t));
+    // The header comes off the wire: only a plain region name is ever shown.
+    let valid = |r: &&str| {
+        (1..=32).contains(&r.len())
+            && r.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    };
+    if let Some(r) = bucket_region.filter(valid).filter(|r| *r != config_region)
+        && matches!(status, 301 | 400 | 403)
+    {
+        return say(format!(
+            "The bucket '{bucket}' is in region {r}; set the region to {r}."
+        ));
+    }
+    match status {
+        301 => say(format!(
+            "The bucket '{bucket}' is in a different region. Set the region to where the bucket was created."
+        )),
+        400 => say(format!("The bucket name '{bucket}' is not valid.")),
+        307 => say(format!(
+            "The bucket '{bucket}' is not ready yet. Wait a minute and test again."
+        )),
+        401 | 403 => say(format!(
+            "The storage server refused access to bucket '{bucket}': the keys are wrong, or the bucket belongs to another account."
+        )),
+        _ => None,
+    }
+}
+
 /// Normalize a prefix so it ends with `/` (or is empty). Idempotent. Mirrors
 /// the helper in azure.rs to keep the multi-tenant key shape consistent
 /// across backends.
@@ -446,67 +484,38 @@ impl MinIOBackend {
 
         let client = Client::from_conf(s3_config);
 
-        // Idempotent bucket init: HEAD first; only CREATE on NotFound.
-        // Avoids the slow "create-then-ignore-AlreadyExists" path on every
-        // backend construction for buckets that already exist.
-        match client.head_bucket().bucket(&config.bucket).send().await {
-            Ok(_) => {
-                debug!("MinIO bucket '{}' already exists", config.bucket);
+        // Never create the bucket: a typo would silently make a new one in the
+        // user's account. HEAD only; a missing bucket is a typed error.
+        if let Err(head_err) = client.head_bucket().bucket(&config.bucket).send().await {
+            let not_found = head_err
+                .as_service_error()
+                .map(|se| se.is_not_found())
+                .unwrap_or(false);
+            tracing::error!(
+                "head_bucket '{}' (region={}, endpoint={}): not_found={} | {}",
+                config.bucket,
+                config.region,
+                config.endpoint,
+                not_found,
+                head_err
+            );
+            if not_found {
+                return Err(crate::StorageError::BucketNotFound(config.bucket.clone()).into());
             }
-            Err(head_err) => {
-                let not_found = head_err
-                    .as_service_error()
-                    .map(|se| se.is_not_found())
-                    .unwrap_or(false);
-                // Log the real AWS error so the operator can diagnose auth/region/existence issues.
-                tracing::error!(
-                    "head_bucket '{}' (region={}, endpoint={}): not_found={} | {}",
-                    config.bucket,
-                    config.region,
-                    config.endpoint,
-                    not_found,
-                    head_err
-                );
-                let mut create_req = client.create_bucket().bucket(&config.bucket);
-                if config.region != "us-east-1" {
-                    use aws_sdk_s3::types::{BucketLocationConstraint, CreateBucketConfiguration};
-                    let constraint = BucketLocationConstraint::from(config.region.as_str());
-                    let cfg = CreateBucketConfiguration::builder()
-                        .location_constraint(constraint)
-                        .build();
-                    create_req = create_req.create_bucket_configuration(cfg);
-                }
-                match create_req.send().await {
-                    Ok(_) => {
-                        debug!("MinIO bucket '{}' created successfully", config.bucket);
-                    }
-                    Err(e) => {
-                        let already_exists = e
-                            .as_service_error()
-                            .map(|se| {
-                                se.is_bucket_already_owned_by_you() || se.is_bucket_already_exists()
-                            })
-                            .unwrap_or(false);
-                        if already_exists {
-                            debug!(
-                                "MinIO bucket '{}' already exists (race-resolved)",
-                                config.bucket
-                            );
-                        } else {
-                            tracing::error!(
-                                "create_bucket '{}' (region={}) failed: {}",
-                                config.bucket,
-                                config.region,
-                                e
-                            );
-                            return Err(e).context(format!(
-                                "Failed to access or create MinIO bucket: {}",
-                                config.bucket
-                            ));
-                        }
-                    }
-                }
+            // HEAD has no body, so the SDK reports a refusal only as
+            // "unhandled error". The status and the region header are the signal.
+            if let Some(r) = head_err.raw_response()
+                && let Some(refusal) = head_bucket_refusal(
+                    r.status().as_u16(),
+                    r.headers().get("x-amz-bucket-region"),
+                    &config.region,
+                    &config.bucket,
+                )
+            {
+                return Err(refusal.into());
             }
+            return Err(head_err)
+                .context(format!("Failed to access MinIO bucket: {}", config.bucket));
         }
 
         debug!("Successfully connected to MinIO bucket: {}", config.bucket);
@@ -987,18 +996,18 @@ impl StorageBackend for MinIOBackend {
                     .send()
                     .await
                     .map_err(|e| {
-                        let emsg = e.to_string().to_lowercase();
-                        // MinIO returns a generic "service error" for GET on non-existent
-                        // objects (unlike HEAD which returns a typed 404). Translate to a
-                        // nosuchkey message so with_retry treats it as permanent and stops
-                        // retrying a clearly missing object.
-                        if emsg.contains("service error")
-                            && !emsg.contains("timeout")
-                            && !emsg.contains("connect")
-                        {
+                        // Translate to a nosuchkey message (so with_retry treats it
+                        // as permanent) ONLY when the response says the key is
+                        // absent. Every other service error (403, 500, 503, ...)
+                        // keeps its own text plus status and code.
+                        if crate::s3_error::is_not_found(&e) {
                             anyhow!("NoSuchKey: object not found: {}", key)
                         } else {
-                            anyhow!("Failed to get object: {}", e)
+                            anyhow!(
+                                "Failed to get object: {} ({})",
+                                e,
+                                crate::s3_error::describe(&e)
+                            )
                         }
                     })?;
 
@@ -1186,21 +1195,17 @@ impl StorageBackend for MinIOBackend {
                         Ok(true)
                     }
                     Err(e) => {
-                        let error_message = e.to_string().to_lowercase();
-                        // Check for various "not found" patterns from real and emulated S3 services
-                        if error_message.contains("404")
-                            || error_message.contains("not found")
-                            || error_message.contains("notfound")
-                            || error_message.contains("nosuchkey")
-                            || error_message.contains("does not exist")
-                            || error_message.contains("no such key")
-                            // MinIO emulator sometimes returns generic "service error" for non-existent objects
-                            || (error_message.contains("service error") && error_message.len() < 50)
-                        {
+                        // Absent only on the response's own word (404 / NoSuchKey /
+                        // NotFound). A 403, 500 or 503 is an error, not "absent".
+                        if crate::s3_error::is_not_found(&e) {
                             debug!("Object does not exist: {}", key);
                             Ok(false)
                         } else {
-                            Err(anyhow!("Failed to check object existence: {}", e))
+                            Err(anyhow!(
+                                "Failed to check object existence: {} ({})",
+                                e,
+                                crate::s3_error::describe(&e)
+                            ))
                         }
                     }
                 }
@@ -1225,18 +1230,14 @@ impl StorageBackend for MinIOBackend {
                 match client.head_object().bucket(&bucket).key(&key).send().await {
                     Ok(resp) => Ok(Some(resp.content_length().unwrap_or(0) as u64)),
                     Err(e) => {
-                        let emsg = e.to_string().to_lowercase();
-                        if emsg.contains("404")
-                            || emsg.contains("not found")
-                            || emsg.contains("notfound")
-                            || emsg.contains("nosuchkey")
-                            || emsg.contains("does not exist")
-                            || emsg.contains("no such key")
-                            || (emsg.contains("service error") && emsg.len() < 50)
-                        {
+                        if crate::s3_error::is_not_found(&e) {
                             Ok(None)
                         } else {
-                            Err(anyhow!("Failed to head object: {}", e))
+                            Err(anyhow!(
+                                "Failed to head object: {} ({})",
+                                e,
+                                crate::s3_error::describe(&e)
+                            ))
                         }
                     }
                 }
@@ -1675,6 +1676,59 @@ fn combine_part_crc64(parts: &[crate::MpuCompletedPart]) -> Option<String> {
 mod tests {
     use super::*;
 
+    // ponytail: pooled HTTP connections die with their runtime (http_pool::shared); production runs one runtime
+    static RT: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("Failed to build shared runtime")
+    });
+
+    fn refusal(status: u16, region: Option<&str>) -> String {
+        head_bucket_refusal(status, region, "us-east-1", "media")
+            .map(|e| e.to_string())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn head_bucket_301_with_region_header_names_the_region() {
+        let m = refusal(301, Some("eu-west-1"));
+        assert!(
+            m.contains("is in region eu-west-1; set the region to eu-west-1"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn a_hostile_region_header_is_ignored() {
+        let m = refusal(301, Some("eu\nInjected: <script> and a very long value"));
+        assert!(
+            !m.contains("Injected") && m.contains("different region"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn head_bucket_400_without_header_is_a_bad_name() {
+        assert!(refusal(400, None).contains("bucket name 'media' is not valid"));
+    }
+
+    #[test]
+    fn head_bucket_403_says_keys_or_other_account() {
+        let m = refusal(403, Some("us-east-1"));
+        assert!(
+            m.contains("refused access to bucket 'media'") && m.contains("another account"),
+            "{m}"
+        );
+    }
+
+    #[test]
+    fn head_bucket_307_is_transient_and_other_statuses_pass_through() {
+        assert!(refusal(307, None).contains("not ready yet"));
+        assert!(head_bucket_refusal(409, None, "us-east-1", "media").is_none());
+        assert!(head_bucket_refusal(500, None, "us-east-1", "media").is_none());
+    }
+
     #[test]
     fn test_normalize_prefix_empty_passthrough() {
         assert_eq!(normalize_prefix(""), "");
@@ -1942,55 +1996,61 @@ mod tests {
         assert_eq!(b.strip_prefix(&wire), logical);
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_new_valid_config() {
-        let backend = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
+    fn test_new_valid_config() {
+        RT.block_on(async {
+            let backend = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
 
-        assert!(backend.is_ok());
-        let backend = backend.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
-        assert_eq!(backend.bucket(), "mediagit-test");
+            assert!(backend.is_ok());
+            let backend = backend.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert_eq!(backend.bucket(), "mediagit-test");
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_new_https_endpoint() {
-        // Verify that https:// endpoints are accepted (validation only)
-        // This test validates URL parsing, not actual connection
-        let backend = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
+    fn test_new_https_endpoint() {
+        RT.block_on(async {
+            // Verify that https:// endpoints are accepted (validation only)
+            // This test validates URL parsing, not actual connection
+            let backend = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
 
-        assert!(backend.is_ok());
-        let backend = backend.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert!(backend.is_ok());
+            let backend = backend.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_new_removes_trailing_slash() {
-        let backend = MinIOBackend::new(
-            "http://localhost:9000/",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
+    fn test_new_removes_trailing_slash() {
+        RT.block_on(async {
+            let backend = MinIOBackend::new(
+                "http://localhost:9000/",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
 
-        assert!(backend.is_ok());
-        let backend = backend.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert!(backend.is_ok());
+            let backend = backend.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+        });
     }
 
     #[tokio::test]
@@ -2097,68 +2157,74 @@ mod tests {
         assert!(result.unwrap_err().to_string().contains("secret key"));
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_debug_impl() {
-        let backend = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await
-        .unwrap();
+    fn test_debug_impl() {
+        RT.block_on(async {
+            let backend = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await
+            .unwrap();
 
-        let debug_str = format!("{:?}", backend);
-        assert!(debug_str.contains("MinIOBackend"));
-        assert!(debug_str.contains("localhost:9000"));
-        assert!(debug_str.contains("***")); // Credentials should be masked
+            let debug_str = format!("{:?}", backend);
+            assert!(debug_str.contains("MinIOBackend"));
+            assert!(debug_str.contains("localhost:9000"));
+            assert!(debug_str.contains("***")); // Credentials should be masked
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_clone() {
-        let backend1 = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await
-        .unwrap();
+    fn test_clone() {
+        RT.block_on(async {
+            let backend1 = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await
+            .unwrap();
 
-        let backend2 = backend1.clone();
-        assert_eq!(backend2.endpoint(), backend1.endpoint());
-        assert_eq!(backend2.bucket(), backend1.bucket());
+            let backend2 = backend1.clone();
+            assert_eq!(backend2.endpoint(), backend1.endpoint());
+            assert_eq!(backend2.bucket(), backend1.bucket());
+        });
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_valid_bucket_names() {
-        // Validate that the CI-provisioned bucket works
-        let result = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-test",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
-        assert!(
-            result.is_ok(),
-            "Bucket name 'mediagit-test' should be valid"
-        );
+    fn test_valid_bucket_names() {
+        RT.block_on(async {
+            // Validate that the CI-provisioned bucket works
+            let result = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-test",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
+            assert!(
+                result.is_ok(),
+                "Bucket name 'mediagit-test' should be valid"
+            );
 
-        let result2 = MinIOBackend::new(
-            "http://localhost:9000",
-            "mediagit-repos",
-            "minioadmin",
-            "minioadmin",
-        )
-        .await;
-        assert!(
-            result2.is_ok(),
-            "Bucket name 'mediagit-repos' should be valid"
-        );
+            let result2 = MinIOBackend::new(
+                "http://localhost:9000",
+                "mediagit-repos",
+                "minioadmin",
+                "minioadmin",
+            )
+            .await;
+            assert!(
+                result2.is_ok(),
+                "Bucket name 'mediagit-repos' should be valid"
+            );
+        });
     }
 
     #[tokio::test]
@@ -2201,63 +2267,65 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[test]
     #[ignore = "requires MinIO server"]
-    async fn test_from_env_all_variables() {
-        // Save current env vars
-        let endpoint = std::env::var("MINIO_ENDPOINT").ok();
-        let bucket = std::env::var("MINIO_BUCKET").ok();
-        let access_key = std::env::var("MINIO_ACCESS_KEY").ok();
-        let secret_key = std::env::var("MINIO_SECRET_KEY").ok();
+    fn test_from_env_all_variables() {
+        RT.block_on(async {
+            // Save current env vars
+            let endpoint = std::env::var("MINIO_ENDPOINT").ok();
+            let bucket = std::env::var("MINIO_BUCKET").ok();
+            let access_key = std::env::var("MINIO_ACCESS_KEY").ok();
+            let secret_key = std::env::var("MINIO_SECRET_KEY").ok();
 
-        // Set test values matching docker-compose.test.yml
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_ENDPOINT", "http://localhost:9000") };
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_BUCKET", "mediagit-test") };
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_ACCESS_KEY", "minioadmin") };
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { std::env::set_var("MINIO_SECRET_KEY", "minioadmin") };
+            // Set test values matching docker-compose.test.yml
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_ENDPOINT", "http://localhost:9000") };
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_BUCKET", "mediagit-test") };
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_ACCESS_KEY", "minioadmin") };
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { std::env::set_var("MINIO_SECRET_KEY", "minioadmin") };
 
-        let result = MinIOBackend::from_env().await;
-        if let Err(ref e) = result {
-            eprintln!("from_env error: {}", e);
-        }
-        assert!(result.is_ok());
+            let result = MinIOBackend::from_env().await;
+            if let Err(ref e) = result {
+                eprintln!("from_env error: {}", e);
+            }
+            assert!(result.is_ok());
 
-        let backend = result.unwrap();
-        assert_eq!(backend.endpoint(), "http://localhost:9000");
-        assert_eq!(backend.bucket(), "mediagit-test");
+            let backend = result.unwrap();
+            assert_eq!(backend.endpoint(), "http://localhost:9000");
+            assert_eq!(backend.bucket(), "mediagit-test");
 
-        // Restore env vars
-        if let Some(v) = endpoint {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_ENDPOINT", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_ENDPOINT") };
-        }
-        if let Some(v) = bucket {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_BUCKET", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_BUCKET") };
-        }
-        if let Some(v) = access_key {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_ACCESS_KEY", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_ACCESS_KEY") };
-        }
-        if let Some(v) = secret_key {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::set_var("MINIO_SECRET_KEY", v) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { std::env::remove_var("MINIO_SECRET_KEY") };
-        }
+            // Restore env vars
+            if let Some(v) = endpoint {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_ENDPOINT", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_ENDPOINT") };
+            }
+            if let Some(v) = bucket {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_BUCKET", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_BUCKET") };
+            }
+            if let Some(v) = access_key {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_ACCESS_KEY", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_ACCESS_KEY") };
+            }
+            if let Some(v) = secret_key {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::set_var("MINIO_SECRET_KEY", v) };
+            } else {
+                // FIXME: Audit that the environment access only happens in single-threaded code.
+                unsafe { std::env::remove_var("MINIO_SECRET_KEY") };
+            }
+        });
     }
 }

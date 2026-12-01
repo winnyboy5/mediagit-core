@@ -22,10 +22,11 @@ debugging client-server flows, and where to look when something breaks in dev.
 7. [File Locking](#file-locking)
 8. [Auth State](#auth-state)
 9. [Testing](#testing)
-10. [Troubleshooting](#troubleshooting)
-11. [Performance Tuning](#performance-tuning)
-12. [Quick Reference](#quick-reference)
-13. [Project Maintenance](#project-maintenance)
+10. [Desktop App Development](#desktop-app-development)
+11. [Troubleshooting](#troubleshooting)
+12. [Performance Tuning](#performance-tuning)
+13. [Quick Reference](#quick-reference)
+14. [Project Maintenance](#project-maintenance)
 
 ---
 
@@ -42,7 +43,7 @@ MediaGit can be used in **two different modes** depending on your needs:
 flowchart TD
     CLI["mediagit CLI"]
     META[".mediagit/<br/>refs, HEAD, index, config"]
-    OBJ["mediagit-data/<br/>chunks, manifests, packs"]
+    OBJ[".mediagit/objects/(namespace)/<br/>chunks, manifests, packs"]
     CLI --> META
     CLI --> OBJ
 ```
@@ -293,7 +294,7 @@ If hooks fail to execute at all (`cannot exec '.husky/pre-commit'`), see
 
 ```
 mediagit-core/
-├── crates/                    # 12 workspace members (see below)
+├── crates/                    # 13 workspace members (see below)
 ├── dev-tests/                 # Manual/integration test harnesses (qa-suite, dev-server, deep-tests, compat-fixture)
 ├── docs/                      # gitignored, local-only working notes (not in a fresh clone)
 ├── book/                      # mdBook documentation source
@@ -323,6 +324,7 @@ and manual test harnesses live under `dev-tests/`, and each crate has its own
 | `mediagit-observability` | Structured logging and observability for MediaGit |
 | `mediagit-metrics` | Prometheus metrics and performance monitoring for MediaGit |
 | `mediagit-test-utils` | Shared test utilities for MediaGit crates |
+| `mediagit-desktop` | Tauri 2 desktop app shell that runs the `mediagit` CLI with `--machine` (frontend in `ui/`) |
 
 ---
 
@@ -350,7 +352,7 @@ cd mediagit-core
 # Terminal 2
 cd /path/to/your/project
 ../mediagit-core/target/debug/mediagit init
-../mediagit-core/target/debug/mediagit remote add origin http://localhost:3000/repos/my-project
+../mediagit-core/target/debug/mediagit remote add origin http://localhost:3000/my-project
 ../mediagit-core/target/debug/mediagit add your-file.psd
 ../mediagit-core/target/debug/mediagit commit -m "First commit"
 ../mediagit-core/target/debug/mediagit push origin main
@@ -359,7 +361,7 @@ cd /path/to/your/project
 ../mediagit-core/target/debug/mediagit pull origin main
 
 # Clone
-../mediagit-core/target/debug/mediagit clone http://localhost:3000/repos/my-project
+../mediagit-core/target/debug/mediagit clone http://localhost:3000/my-project
 ```
 
 ### Debugging Transfers
@@ -447,7 +449,7 @@ For debugging auth issues on a dev server, know where the state lives:
 
 Client-side credential lookup for talking to a remote (used by `fetch`,
 `pull`, `push`, `clone`, `download`, `lock`) follows this precedence, in
-`crates/mediagit-cli/src/repo.rs::resolve_credentials_tiered` (repo.rs:162-218):
+`crates/mediagit-cli/src/repo.rs::resolve_credentials_tiered` (repo.rs:311):
 
 1. Env var `MEDIAGIT_TOKEN` (bearer token)
 2. Env var `MEDIAGIT_API_KEY`
@@ -495,7 +497,7 @@ powershell -ExecutionPolicy Bypass -File dev-tests\qa-suite\scripts\run_all.ps1
 
 It's organized as numbered phases (`01_preflight`, `02_matrix`,
 `03_persona_*`, `04_economics`, `05_branching`, `06_remote`, `07_abuse`,
-`08_perf`, `09_report`) with env knobs in `campaign_env.ps1`.
+`08_perf`, `09_report`, plus the opt-in phases `10_scale` through `17_desktop_killsafety`; see the QA suite README and `run_all.ps1`) with env knobs in `campaign_env.ps1`.
 
 ### Benchmarks
 
@@ -504,6 +506,98 @@ cargo bench
 cargo bench --bench cache_bench
 cargo bench --bench odb_bench
 ```
+
+---
+
+## Desktop app development
+
+The desktop app is `crates/mediagit-desktop` (Tauri 2 shell) plus `ui/` (Vue 3,
+Vite, Pinia, Reka UI). Design and process model: [ARCHITECTURE.md](ARCHITECTURE.md#desktop-app).
+
+### Prerequisites
+
+- Node 22+ and pnpm (`ui/package.json` `engines.node` is `>=22`).
+- WebView2 runtime (Windows; preinstalled on Windows 11).
+- Rust as above. The bundle target is NSIS (`tauri.conf.json`).
+
+```powershell
+pnpm --dir ui install
+```
+
+### Run
+
+The app finds the CLI as `mediagit(.exe)` next to its own executable, or at
+`MEDIAGIT_DESKTOP_CLI` if set. A debug run needs a debug CLI built first:
+
+```powershell
+cargo build -p mediagit-cli
+pnpm --dir ui dev                      # frontend alone at http://localhost:5173
+pnpm --dir ui tauri dev                # full app; tauri.conf.json starts `pnpm dev` itself
+```
+
+`tauri dev` runs from `crates/mediagit-desktop`, where `tauri.conf.json` lives;
+if the `tauri` script cannot find it, run `cargo tauri dev` there instead.
+
+### Build a local installer
+
+The NSIS installer bundles the CLI as a sidecar named for the target triple.
+Build the debug CLI, stage it, then run Tauri from `crates/mediagit-desktop`:
+
+```powershell
+cargo build -p mediagit-cli
+New-Item -ItemType Directory -Force crates/mediagit-desktop/binaries | Out-Null
+Copy-Item target/debug/mediagit.exe crates/mediagit-desktop/binaries/mediagit-x86_64-pc-windows-msvc.exe
+cd crates/mediagit-desktop
+../../ui/node_modules/.bin/tauri build --debug --bundles nsis --config tauri.bundle.conf.json
+```
+
+`tauri.bundle.conf.json` is merged only here, which is why plain `cargo`
+builds and tests need no staged binary. `binaries/` is gitignored. CI does the
+same with a release CLI in `.github/workflows/desktop-release.yml`.
+
+### Regenerate TypeScript types
+
+The `--machine` report structs derive `ts-rs`; `ui/src/api/generated/` is
+written by the CLI's tests. Commit the result with the Rust change:
+
+```powershell
+cargo test -p mediagit-cli
+```
+
+### Tests
+
+```powershell
+cargo test -p mediagit-desktop         # engine, argv validation, throttle, cancel registry
+pnpm --dir ui test                     # vitest unit tests
+pnpm --dir ui typecheck                # vue-tsc
+pnpm --dir ui e2e                      # Playwright against the dev server with a mocked backend
+pnpm --dir ui e2e:real                 # Playwright against the real app over WebView2 CDP
+```
+
+- `e2e` runs with 2 workers and 1 retry: more than two Chromium start-ups at
+  once stall on Windows.
+- `e2e:real` (1 worker, no retries) starts its own repo, server and app; build
+  `mediagit-cli`, `mediagit-server` and `mediagit-desktop` in debug first.
+
+### QA phases
+
+Opt-in phases under `dev-tests/qa-suite/scripts/`:
+
+| Phase | Covers |
+|-------|--------|
+| `17_desktop.ps1` | `--machine` contract, engine, UI gates, `desktop_spawn_overhead`, `desktop_status_latency` |
+| `17_desktop_killsafety.ps1` | kills push, fetch, pull and clone mid-run, then checks the repository |
+
+| Knob | Effect |
+|------|--------|
+| `MG_QA_DESKTOP_E2E_REAL=1` | also run the `desktop_ui_e2e_real` gate (otherwise SKIP) |
+| `MG_QA_DESKTOP_LATENCY_ONLY=1` | only `desktop_exe_machine` and the two timing gates; no cargo, no UI builds |
+| `MG_QA_DESKTOP_SPAWN_P95_MS` / `MG_QA_DESKTOP_STATUS_P95_MS` | timing ceilings (defaults 50 / 300) |
+| `MG_QA_DESKTOP_RUNS` | timed runs (default 20) |
+| `MG_QA_DESKTOP_KILL_OPS` | comma list of ops to kill-test (default `push,fetch,pull,clone`) |
+| `MG_QA_DESKTOP_KILLS`, `_KILL_BACKEND`, `_KILL_MB`, `_KILL_SEED` | kills per op (20), backend (`local`), payload MB (24), RNG seed |
+
+A missing pnpm or `node_modules` makes the UI gates SKIP with the reason.
 
 ---
 
@@ -564,7 +658,7 @@ can't resolve.
 
 ```bash
 file .husky/pre-commit   # "with CRLF line terminators" if affected
-sed -i 's/\r//' .husky/pre-commit .husky/pre-push .husky/commit-msg
+sed -i 's/\r//' .husky/pre-commit .husky/commit-msg
 ```
 
 **Cause 2 — Missing execute bit.** NTFS/FAT32/some SMB shares/CI artifact
@@ -572,15 +666,15 @@ extracts don't preserve the `+x` bit.
 
 ```bash
 ls -la .husky/   # should show -rwxr-xr-x
-chmod +x .husky/pre-commit .husky/pre-push .husky/commit-msg
-git update-index --chmod=+x .husky/pre-commit .husky/pre-push .husky/commit-msg
+chmod +x .husky/pre-commit .husky/commit-msg
+git update-index --chmod=+x .husky/pre-commit .husky/commit-msg
 ```
 
 **Combined one-shot fix**:
 ```bash
-sed -i 's/\r//' .husky/pre-commit .husky/pre-push .husky/commit-msg
-chmod +x        .husky/pre-commit .husky/pre-push .husky/commit-msg
-git update-index --chmod=+x .husky/pre-commit .husky/pre-push .husky/commit-msg
+sed -i 's/\r//' .husky/pre-commit .husky/commit-msg
+chmod +x        .husky/pre-commit .husky/commit-msg
+git update-index --chmod=+x .husky/pre-commit .husky/commit-msg
 ```
 
 `.gitattributes` enforces `eol=lf` for `.husky/*` to prevent recurrence.
@@ -593,7 +687,7 @@ git update-index --chmod=+x .husky/pre-commit .husky/pre-push .husky/commit-msg
 server; `init`/`add`/`commit`/`status` don't.
 
 ```bash
-curl http://localhost:3000/health   # should return {"status":"healthy"}
+curl http://localhost:3000/health   # should return {"status":"ok", ...}
 ```
 
 ### Client credentials rejected / auth confusion
@@ -649,7 +743,7 @@ MEDIAGIT_BENCH=1 mediagit push origin main   # emits [bench] throughput summary
 | Variable | Default | Tunes |
 |----------|---------|-------|
 | `MEDIAGIT_UPLOAD_CONCURRENCY` | `32` | Total upload semaphore slots per push |
-| `MEDIAGIT_DOWNLOAD_CONCURRENCY` | `32` | Total chunk downloads during pull/clone |
+| `MEDIAGIT_DOWNLOAD_CONCURRENCY` | `32` (24 for pack range reads) | Total chunk downloads during pull/clone |
 | `MEDIAGIT_BENCH` | `0` | Set `1` to emit throughput summary after push/pull |
 | `MEDIAGIT_HASH_PARALLEL` | `1` (ON) | BLAKE3 tree-parallel mmap hashing for files ≥ 5 MiB (~2.6× faster). Set `0` to force sequential. |
 | `RUST_LOG` | — | Module-scoped log levels, see Debug Logging above |
@@ -666,7 +760,7 @@ download concurrency, MPU, range-parallel GET, GCS-specific tuning, etc.).
 | File Type | Expected Compression |
 |-----------|---------------------|
 | PNG | 0-5% (already compressed) |
-| PSD | 30-40% |
+| PSD | 35–65% (README, deep tests) |
 | Text/CSV | 85-95% |
 | Video (MP4) | 0% (already compressed) |
 
@@ -685,18 +779,9 @@ download concurrency, MPU, range-parallel GET, GCS-specific tuning, etc.).
 
 ## Project Maintenance
 
-### Test Archives
-
-Test artifacts from validation sessions are archived in `test-archives/` with
-dated folders (e.g. `2025-12-27-option-b-validation/`, 7.3GB). Each includes
-a README.md with results and metadata. Retention: 30 days from creation.
-
 ### Cleanup Commands
 
 ```bash
-# Remove old archives after retention period
-rm -rf test-archives/YYYY-MM-DD-*/
-
 # Clean build artifacts
 cargo clean
 

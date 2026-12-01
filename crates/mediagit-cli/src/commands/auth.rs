@@ -35,9 +35,138 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use dialoguer::{Input, Password};
 use mediagit_protocol::Credentials;
+use mediagit_security::Zeroizing;
 use mediagit_security::auth::{AuthResponse, GrantLevel, user::Role};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// `--machine` data for `auth login|status|whoami|logout`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthReport {
+    /// `login`, `status`, `whoami` or `logout`.
+    pub action: String,
+    /// Server origin; `None` for `logout --all` without a target.
+    pub server: Option<String>,
+    /// `false` when the server has authentication disabled.
+    pub auth_enabled: bool,
+    /// A valid credential is in effect (identity is then set).
+    pub logged_in: bool,
+    /// `status`: where the credential came from.
+    pub credential_tier: Option<String>,
+    /// Who the credential belongs to; compare `username` with lock owners.
+    pub identity: Option<AuthIdentity>,
+    /// `logout`: stored credentials removed.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub removed: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthIdentity {
+    pub username: String,
+    pub email: String,
+    /// `read`, `write` or `admin`.
+    pub role: String,
+    pub grants: Vec<AuthGrant>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthGrant {
+    pub repo: String,
+    pub level: String,
+}
+
+/// `--machine` data for `auth register|passwd|key *|admin *`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthOpReport {
+    /// `passwd`, `key-create`, `key-list`, `key-revoke`, `list-users`,
+    /// `set-role`, `create-user`, `reset-password`, `disable-user`,
+    /// `enable-user`, `list-grants`, `repo-access`, `grant` or `revoke-grant`.
+    pub action: String,
+    pub server: String,
+    /// Key id or user id the action concerned.
+    pub id: Option<String>,
+    /// Key name or username.
+    pub name: Option<String>,
+    pub role: Option<String>,
+    /// `disable-user`/`enable-user`: the account state after the call.
+    pub disabled: Option<bool>,
+    /// `grant`/`revoke-grant`: the repo.
+    pub repo: Option<String>,
+    /// `grant`: `read`, `write` or `admin`.
+    pub level: Option<String>,
+    /// `key-create`: the new API key. Shown exactly once.
+    pub key: Option<String>,
+    pub permissions: Vec<String>,
+    pub keys: Vec<AuthKeyInfo>,
+    pub users: Vec<AuthUserInfo>,
+    /// `list-grants`: the user's grants.
+    pub grants: Vec<AuthGrant>,
+    /// `repo-access`: who can reach `repo`.
+    pub access: Vec<AuthRepoAccess>,
+    /// Server caveat worth showing the user.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthKeyInfo {
+    pub id: String,
+    pub name: String,
+    /// Unix seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthUserInfo {
+    pub id: String,
+    pub username: String,
+    pub role: String,
+    pub disabled: bool,
+}
+
+/// One account's access to a repo (`auth admin repo-access`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AuthRepoAccess {
+    pub user_id: String,
+    /// Empty when the account no longer exists.
+    pub username: String,
+    /// `read`, `write` or `admin`.
+    pub level: String,
+}
+
+fn op_report(action: &str, target: &ServerTarget) -> AuthOpReport {
+    AuthOpReport {
+        action: action.into(),
+        server: target.origin().to_string(),
+        ..Default::default()
+    }
+}
+
+fn auth_report(action: &str, server: Option<&str>) -> AuthReport {
+    AuthReport {
+        action: action.into(),
+        server: server.map(str::to_string),
+        auth_enabled: true,
+        logged_in: false,
+        credential_tier: None,
+        identity: None,
+        removed: None,
+    }
+}
 
 /// Manage authentication with a MediaGit server
 #[derive(Parser, Debug)]
@@ -54,7 +183,7 @@ pub enum AuthSubcommand {
     /// Register a new account on a MediaGit server
     ///
     /// Reads username/email/password line-by-line from stdin when piped.
-    Register(ServerOpts),
+    Register(RegisterOpts),
 
     /// Show which credential tier is active and the server's auth mode
     Status(ServerOpts),
@@ -84,6 +213,21 @@ pub struct ServerOpts {
     /// `origin` remote when omitted.
     #[arg(long, value_name = "URL")]
     pub server: Option<String>,
+}
+
+/// `mediagit auth register`
+#[derive(Parser, Debug)]
+pub struct RegisterOpts {
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+
+    /// Username for the new account; prompted for if omitted
+    #[arg(long)]
+    pub username: Option<String>,
+
+    /// Email for the new account; prompted for if omitted
+    #[arg(long)]
+    pub email: Option<String>,
 }
 
 /// `mediagit auth login`
@@ -157,6 +301,10 @@ pub struct KeyRevokeOpts {
 
     /// Key id, as shown by `auth key list`
     pub id: String,
+
+    /// Confirm the revocation (required with --machine)
+    #[arg(long)]
+    pub yes: bool,
 }
 
 /// `mediagit auth admin <subcommand>`
@@ -187,6 +335,22 @@ pub enum AdminSubcommand {
     /// Reads the new password line-by-line from stdin when piped.
     #[command(name = "reset-password")]
     ResetPassword(UserOpts),
+
+    /// Suspend a user's account (sessions stop working on their next request)
+    #[command(name = "disable-user")]
+    DisableUser(DisableUserOpts),
+
+    /// Restore a suspended account
+    #[command(name = "enable-user")]
+    EnableUser(UserOpts),
+
+    /// List the repos a user has grants on
+    #[command(name = "list-grants")]
+    ListGrants(UserOpts),
+
+    /// List who has access to a repo
+    #[command(name = "repo-access")]
+    RepoAccess(RepoAccessOpts),
 
     /// Grant a user access to a repo
     Grant(GrantOpts),
@@ -219,6 +383,10 @@ pub struct CreateUserOpts {
     /// Role: read|write|admin
     #[arg(long)]
     pub role: String,
+
+    /// Email for the new account; prompted for if omitted
+    #[arg(long)]
+    pub email: Option<String>,
 }
 
 #[derive(Parser, Debug)]
@@ -228,6 +396,28 @@ pub struct UserOpts {
 
     /// Username or user id
     pub user: String,
+}
+
+#[derive(Parser, Debug)]
+pub struct RepoAccessOpts {
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+
+    /// Repo name
+    pub repo: String,
+}
+
+#[derive(Parser, Debug)]
+pub struct DisableUserOpts {
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+
+    /// Username or user id
+    pub user: String,
+
+    /// Confirm the suspension (required with --machine)
+    #[arg(long)]
+    pub yes: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -255,6 +445,10 @@ pub struct RevokeGrantOpts {
 
     /// Repo name
     pub repo: String,
+
+    /// Confirm the revocation (required with --machine)
+    #[arg(long)]
+    pub yes: bool,
 }
 
 /// Message printed (never as a raw HTTP error) whenever a 404 on `/auth/*`
@@ -294,6 +488,17 @@ impl AdminCmd {
             AdminSubcommand::SetRole(opts) => admin_set_role(opts).await,
             AdminSubcommand::CreateUser(opts) => admin_create_user(opts).await,
             AdminSubcommand::ResetPassword(opts) => admin_reset_password(opts).await,
+            AdminSubcommand::DisableUser(opts) => {
+                if !opts.yes {
+                    output::ensure_interactive("disable-user confirmation (pass --yes)")?;
+                }
+                admin_set_disabled(&opts.server, &opts.user, true).await
+            }
+            AdminSubcommand::EnableUser(opts) => {
+                admin_set_disabled(&opts.server, &opts.user, false).await
+            }
+            AdminSubcommand::ListGrants(opts) => admin_list_grants(opts).await,
+            AdminSubcommand::RepoAccess(opts) => admin_repo_access(opts).await,
             AdminSubcommand::Grant(opts) => admin_grant(opts).await,
             AdminSubcommand::RevokeGrant(opts) => admin_revoke_grant(opts).await,
         }
@@ -446,19 +651,10 @@ fn attach_credentials(
     }
 }
 
-#[derive(Deserialize)]
-struct ErrorBody {
-    error: String,
-}
-
-/// Extract a clean error message from a non-2xx JSON error body, falling
-/// back to the bare status code if the body isn't the expected shape.
-async fn error_message(resp: reqwest::Response) -> String {
-    let status = resp.status();
-    match resp.json::<ErrorBody>().await {
-        Ok(body) => body.error,
-        Err(_) => format!("request failed with status {status}"),
-    }
+/// A non-2xx answer as a typed error (see `friendly`).
+async fn http_fail(resp: reqwest::Response) -> anyhow::Error {
+    let path = resp.url().path().to_owned();
+    mediagit_protocol::http_error::fail("request", &path, resp).await
 }
 
 fn format_duration_secs(secs: i64) -> String {
@@ -504,6 +700,22 @@ struct GrantInfoResp {
     level: GrantLevel,
 }
 
+fn identity_of(who: &WhoAmI) -> AuthIdentity {
+    AuthIdentity {
+        username: who.username.clone(),
+        email: who.email.clone(),
+        role: format!("{:?}", who.role).to_lowercase(),
+        grants: who
+            .grants
+            .iter()
+            .map(|g| AuthGrant {
+                repo: g.repo.clone(),
+                level: format!("{:?}", g.level).to_lowercase(),
+            })
+            .collect(),
+    }
+}
+
 fn print_whoami_body(who: &WhoAmI) {
     output::detail("Username", &who.username);
     output::detail("Role", &format!("{:?}", who.role));
@@ -538,7 +750,7 @@ async fn fetch_and_print_whoami(
         anyhow::bail!("credential was rejected (401 Unauthorized)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("{}", error_message(resp).await);
+        return Err(http_fail(resp).await);
     }
     let who: WhoAmI = resp
         .json()
@@ -583,9 +795,19 @@ async fn set_login_author(name: &str, email: &str) {
 /// `confirm`, if set, adds an interactive re-type check (`(prompt, mismatch
 /// error)`); it's skipped on the stdin-pipe path since re-typing a value
 /// that's already coming from a pipe isn't a meaningful check.
-fn read_value(prompt: &str, secret: bool, confirm: Option<(&str, &str)>) -> Result<String> {
+fn read_value(
+    prompt: &str,
+    secret: bool,
+    confirm: Option<(&str, &str)>,
+) -> Result<Zeroizing<String>> {
+    // Machine mode: secrets only, from stdin (`--secret-stdin`); anything else
+    // (usernames, emails) must come from flags, so it stays `needs_input`.
+    if secret && let Some(line) = output::read_secret_line(prompt)? {
+        return Ok(line);
+    }
+    output::ensure_interactive(prompt)?;
     if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        Ok(if secret {
+        Ok(Zeroizing::new(if secret {
             let mut pw = Password::new().with_prompt(prompt);
             if let Some((confirm_prompt, mismatch_err)) = confirm {
                 pw = pw.with_confirmation(confirm_prompt, mismatch_err);
@@ -593,13 +815,15 @@ fn read_value(prompt: &str, secret: bool, confirm: Option<(&str, &str)>) -> Resu
             pw.interact()?
         } else {
             Input::new().with_prompt(prompt).interact_text()?
-        })
+        }))
     } else {
-        let mut line = String::new();
+        let mut line = Zeroizing::new(String::new());
         std::io::stdin()
             .read_line(&mut line)
             .context("failed to read from stdin")?;
-        Ok(line.trim_end_matches(['\n', '\r']).to_string())
+        Ok(Zeroizing::new(
+            line.trim_end_matches(['\n', '\r']).to_string(),
+        ))
     }
 }
 
@@ -653,6 +877,15 @@ fn auth_http_client() -> reqwest::Client {
 }
 
 async fn login(opts: &LoginOpts) -> Result<()> {
+    // A token or key in argv shows up in process listings; in machine mode
+    // secrets arrive on stdin only (`--secret-stdin`, password login).
+    if output::machine_mode() && (opts.token.is_some() || opts.api_key.is_some()) {
+        return Err(output::CodedError::new(
+            "invalid_args",
+            "--token/--api-key put a secret in argv; use --secret-stdin with a password login",
+        )
+        .into());
+    }
     let target = resolve_server_target(&opts.server).await?;
     let client = auth_http_client();
 
@@ -668,7 +901,7 @@ async fn login(opts: &LoginOpts) -> Result<()> {
     }
 
     let username = match &opts.username {
-        Some(u) => u.clone(),
+        Some(u) => Zeroizing::new(u.clone()),
         None => read_value("Username or email", false, None)?,
     };
     let password = read_value("Password", true, None)?;
@@ -692,10 +925,16 @@ async fn login(opts: &LoginOpts) -> Result<()> {
 
     if resp.status().as_u16() == 404 {
         output::info(AUTH_DISABLED_MSG);
+        if output::machine_mode() {
+            return output::emit_ok(&AuthReport {
+                auth_enabled: false,
+                ..auth_report("login", Some(target.origin()))
+            });
+        }
         return Ok(());
     }
     if !resp.status().is_success() {
-        anyhow::bail!("login failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("login failed"));
     }
     let auth: AuthResponse = resp
         .json()
@@ -703,6 +942,20 @@ async fn login(opts: &LoginOpts) -> Result<()> {
         .context("failed to parse login response")?;
     let creds = Credentials::Bearer(auth.tokens.access_token.clone());
     target.remember(&creds);
+
+    if output::machine_mode() {
+        set_login_author(&auth.user.username, &auth.user.email).await;
+        return output::emit_ok(&AuthReport {
+            logged_in: true,
+            identity: Some(AuthIdentity {
+                username: auth.user.username.clone(),
+                email: auth.user.email.clone(),
+                role: format!("{:?}", auth.user.role).to_lowercase(),
+                grants: Vec::new(),
+            }),
+            ..auth_report("login", Some(target.origin()))
+        });
+    }
 
     output::success(&format!("Logged in as {}", auth.user.username));
     output::detail("Server", target.origin());
@@ -725,12 +978,18 @@ fn direct_credentials(token: Option<&str>, api_key: Option<&str>) -> Option<Cred
     None
 }
 
-async fn register(opts: &ServerOpts) -> Result<()> {
+async fn register(opts: &RegisterOpts) -> Result<()> {
     let target = resolve_server_target(&opts.server).await?;
     let client = auth_http_client();
 
-    let username = read_value("Username", false, None)?;
-    let email = read_value("Email", false, None)?;
+    let username = match &opts.username {
+        Some(u) => Zeroizing::new(u.clone()),
+        None => read_value("Username", false, None)?,
+    };
+    let email = match &opts.email {
+        Some(e) => Zeroizing::new(e.clone()),
+        None => read_value("Email", false, None)?,
+    };
     let password = read_value(
         "Password",
         true,
@@ -758,10 +1017,16 @@ async fn register(opts: &ServerOpts) -> Result<()> {
 
     if resp.status().as_u16() == 404 {
         output::info(AUTH_DISABLED_MSG);
+        if output::machine_mode() {
+            return output::emit_ok(&AuthReport {
+                auth_enabled: false,
+                ..auth_report("register", Some(target.origin()))
+            });
+        }
         return Ok(());
     }
     if !resp.status().is_success() {
-        anyhow::bail!("registration failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("registration failed"));
     }
     let auth: AuthResponse = resp
         .json()
@@ -770,6 +1035,19 @@ async fn register(opts: &ServerOpts) -> Result<()> {
     let creds = Credentials::Bearer(auth.tokens.access_token.clone());
     target.remember(&creds);
 
+    if output::machine_mode() {
+        set_login_author(&auth.user.username, &auth.user.email).await;
+        return output::emit_ok(&AuthReport {
+            logged_in: true,
+            identity: Some(AuthIdentity {
+                username: auth.user.username.clone(),
+                email: auth.user.email.clone(),
+                role: format!("{:?}", auth.user.role).to_lowercase(),
+                grants: Vec::new(),
+            }),
+            ..auth_report("register", Some(target.origin()))
+        });
+    }
     output::success(&format!(
         "Registered and logged in as {}",
         auth.user.username
@@ -802,6 +1080,12 @@ async fn status(opts: &ServerOpts) -> Result<()> {
     // Server auth mode is reported first, before any local tier info.
     if resp.status().as_u16() == 404 {
         output::info("Server auth mode: disabled - no login is required");
+        if output::machine_mode() {
+            return output::emit_ok(&AuthReport {
+                auth_enabled: false,
+                ..auth_report("status", Some(target.origin()))
+            });
+        }
         return Ok(());
     }
     output::info("Server auth mode: enabled");
@@ -817,16 +1101,30 @@ async fn status(opts: &ServerOpts) -> Result<()> {
 
     if resp.status().as_u16() == 401 {
         output::warning("Not logged in (no valid credential for this server)");
+        if output::machine_mode() {
+            return output::emit_ok(&AuthReport {
+                credential_tier: Some(tier.into()),
+                ..auth_report("status", Some(target.origin()))
+            });
+        }
         return Ok(());
     }
     if !resp.status().is_success() {
-        anyhow::bail!("{}", error_message(resp).await);
+        return Err(http_fail(resp).await);
     }
     let who: WhoAmI = resp
         .json()
         .await
         .context("failed to parse /auth/whoami response")?;
     print_whoami_body(&who);
+    if output::machine_mode() {
+        return output::emit_ok(&AuthReport {
+            logged_in: true,
+            credential_tier: Some(tier.into()),
+            identity: Some(identity_of(&who)),
+            ..auth_report("status", Some(target.origin()))
+        });
+    }
     Ok(())
 }
 
@@ -834,7 +1132,15 @@ async fn whoami(opts: &ServerOpts) -> Result<()> {
     let target = resolve_server_target(&opts.server).await?;
     let (creds, _source) = target.resolve_credentials();
     let client = auth_http_client();
-    fetch_and_print_whoami(&client, target.origin(), &creds).await?;
+    let who = fetch_and_print_whoami(&client, target.origin(), &creds).await?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthReport {
+            auth_enabled: who.is_some(),
+            logged_in: who.is_some(),
+            identity: who.as_ref().map(identity_of),
+            ..auth_report("whoami", Some(target.origin()))
+        });
+    }
     Ok(())
 }
 
@@ -875,6 +1181,12 @@ async fn logout(opts: &LogoutOpts) -> Result<()> {
         }
     }
 
+    if output::machine_mode() {
+        return output::emit_ok(&AuthReport {
+            removed: Some(removed as u64),
+            ..auth_report("logout", None)
+        });
+    }
     if removed == 0 {
         output::info("No stored credential found");
     } else {
@@ -925,12 +1237,18 @@ async fn passwd(opts: &ServerOpts) -> Result<()> {
         anyhow::bail!("current password was rejected");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("password change failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("password change failed"));
     }
     let body: Resp = resp
         .json()
         .await
         .context("failed to parse password-change response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            note: Some(body.note),
+            ..op_report("passwd", &target)
+        });
+    }
     output::success("Password changed");
     output::info(&body.note);
     Ok(())
@@ -978,13 +1296,22 @@ async fn key_create(opts: &KeyCreateOpts) -> Result<()> {
         anyhow::bail!(AUTH_DISABLED_MSG);
     }
     if !resp.status().is_success() {
-        anyhow::bail!("key creation failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("key creation failed"));
     }
     let body: Resp = resp
         .json()
         .await
         .context("failed to parse key-creation response")?;
 
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(body.id),
+            name: Some(body.name),
+            key: Some(body.key),
+            permissions: body.permissions,
+            ..op_report("key-create", &target)
+        });
+    }
     output::success(&format!("Created key '{}' (id {})", body.name, body.id));
     output::warning("Store this key now - it will not be shown again:");
     println!("{}", body.key);
@@ -1014,12 +1341,25 @@ async fn key_list(opts: &ServerOpts) -> Result<()> {
         anyhow::bail!(AUTH_DISABLED_MSG);
     }
     if !resp.status().is_success() {
-        anyhow::bail!("{}", error_message(resp).await);
+        return Err(http_fail(resp).await);
     }
     let keys: Vec<KeyInfo> = resp
         .json()
         .await
         .context("failed to parse key list response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            keys: keys
+                .into_iter()
+                .map(|k| AuthKeyInfo {
+                    id: k.id,
+                    name: k.name,
+                    created_at: k.created_at,
+                })
+                .collect(),
+            ..op_report("key-list", &target)
+        });
+    }
     if keys.is_empty() {
         output::info("No API keys");
         return Ok(());
@@ -1031,6 +1371,9 @@ async fn key_list(opts: &ServerOpts) -> Result<()> {
 }
 
 async fn key_revoke(opts: &KeyRevokeOpts) -> Result<()> {
+    if !opts.yes {
+        output::ensure_interactive("key revoke confirmation (pass --yes)")?;
+    }
     let target = resolve_server_target(&opts.server).await?;
     let (creds, _source) = target.resolve_credentials();
     let client = auth_http_client();
@@ -1052,7 +1395,13 @@ async fn key_revoke(opts: &KeyRevokeOpts) -> Result<()> {
         anyhow::bail!("you can only revoke your own API keys (or be an admin)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("key revocation failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("key revocation failed"));
+    }
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(opts.id.clone()),
+            ..op_report("key-revoke", &target)
+        });
     }
     output::success(&format!("Revoked key {}", opts.id));
     Ok(())
@@ -1067,6 +1416,8 @@ struct AdminUserInfo {
     id: String,
     username: String,
     role: Role,
+    #[serde(default)]
+    disabled: bool,
 }
 
 /// Resolve a CLI-supplied `<user>` argument (username or literal user id) to
@@ -1108,7 +1459,7 @@ async fn fetch_users(
         anyhow::bail!("administrator access required (user:manage permission)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("{}", error_message(resp).await);
+        return Err(http_fail(resp).await);
     }
     resp.json()
         .await
@@ -1121,6 +1472,20 @@ async fn admin_list_users(opts: &ServerOpts) -> Result<()> {
     let client = auth_http_client();
 
     let users = fetch_users(&client, target.origin(), &creds).await?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            users: users
+                .iter()
+                .map(|u| AuthUserInfo {
+                    id: u.id.clone(),
+                    username: u.username.clone(),
+                    role: format!("{:?}", u.role).to_lowercase(),
+                    disabled: u.disabled,
+                })
+                .collect(),
+            ..op_report("list-users", &target)
+        });
+    }
     for u in &users {
         println!("{}\t{}\t{:?}", u.id, u.username, u.role);
     }
@@ -1162,12 +1527,21 @@ async fn admin_set_role(opts: &SetRoleOpts) -> Result<()> {
         anyhow::bail!("administrator access required (user:manage permission)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("role change failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("role change failed"));
     }
     let body: Resp = resp
         .json()
         .await
         .context("failed to parse role-change response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(id),
+            name: Some(opts.user.clone()),
+            role: Some(format!("{:?}", body.role).to_lowercase()),
+            note: Some(body.note),
+            ..op_report("set-role", &target)
+        });
+    }
     output::success(&format!("Set {}'s role to {:?}", opts.user, body.role));
     output::info(&body.note);
     Ok(())
@@ -1179,7 +1553,10 @@ async fn admin_create_user(opts: &CreateUserOpts) -> Result<()> {
     let role = parse_role(&opts.role)?;
     let client = auth_http_client();
 
-    let email = read_value("Email", false, None)?;
+    let email = match &opts.email {
+        Some(e) => Zeroizing::new(e.clone()),
+        None => read_value("Email", false, None)?,
+    };
     let password = read_value(
         "Password",
         true,
@@ -1219,12 +1596,20 @@ async fn admin_create_user(opts: &CreateUserOpts) -> Result<()> {
         anyhow::bail!("administrator access required (user:manage permission)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("user creation failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("user creation failed"));
     }
     let body: Resp = resp
         .json()
         .await
         .context("failed to parse user-creation response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(body.id),
+            name: Some(body.username),
+            role: Some(format!("{:?}", body.role).to_lowercase()),
+            ..op_report("create-user", &target)
+        });
+    }
     output::success(&format!(
         "Created user {} (id {}, role {:?})",
         body.username, body.id, body.role
@@ -1266,16 +1651,189 @@ async fn admin_reset_password(opts: &UserOpts) -> Result<()> {
         anyhow::bail!("administrator access required (user:manage permission)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("password reset failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("password reset failed"));
+    }
+    const RESET_NOTE: &str = "This does not invalidate the user's existing sessions - any active \
+         token remains valid until it expires (up to 24h).";
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(id),
+            name: Some(opts.user.clone()),
+            note: Some(RESET_NOTE.into()),
+            ..op_report("reset-password", &target)
+        });
     }
     output::success(&format!("Password reset for {}", opts.user));
     // reset_password returns a bare 204 with no body, unlike the
     // self-service change (`ChangePasswordResponse.note`) -- state the same
     // no-revocation caveat client-side so the operator isn't misled either way.
-    output::info(
-        "This does not invalidate the user's existing sessions - any active token \
-         remains valid until it expires (up to 24h).",
-    );
+    output::info(RESET_NOTE);
+    Ok(())
+}
+
+async fn admin_list_grants(opts: &UserOpts) -> Result<()> {
+    let target = resolve_server_target(&opts.server).await?;
+    let (creds, _source) = target.resolve_credentials();
+    let client = auth_http_client();
+
+    let id = resolve_user_id(&client, target.origin(), &creds, &opts.user).await?;
+
+    #[derive(Deserialize)]
+    struct Grant {
+        repo: String,
+        level: String,
+    }
+
+    let url = format!("{}/auth/users/{}/grants", target.origin(), id);
+    let resp = attach_credentials(client.get(&url), &creds)
+        .send()
+        .await
+        .with_context(|| format!("failed to reach {url}"))?;
+    if resp.status().as_u16() == 404 {
+        anyhow::bail!("user not found (may have been removed)");
+    }
+    if resp.status().as_u16() == 403 {
+        anyhow::bail!("administrator access required (user:manage permission)");
+    }
+    if !resp.status().is_success() {
+        return Err(http_fail(resp).await.context("listing grants failed"));
+    }
+    let grants: Vec<Grant> = resp
+        .json()
+        .await
+        .context("failed to parse grants response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(id),
+            name: Some(opts.user.clone()),
+            grants: grants
+                .into_iter()
+                .map(|g| AuthGrant {
+                    repo: g.repo,
+                    level: g.level.to_lowercase(),
+                })
+                .collect(),
+            ..op_report("list-grants", &target)
+        });
+    }
+    for g in &grants {
+        println!("{}\t{}", g.repo, g.level);
+    }
+    Ok(())
+}
+
+async fn admin_repo_access(opts: &RepoAccessOpts) -> Result<()> {
+    let target = resolve_server_target(&opts.server).await?;
+    let (creds, _source) = target.resolve_credentials();
+    let client = auth_http_client();
+
+    #[derive(Deserialize)]
+    struct Access {
+        user_id: String,
+        username: String,
+        level: String,
+    }
+
+    let url = format!("{}/admin/repos/{}/grants", target.origin(), opts.repo);
+    let resp = attach_credentials(client.get(&url), &creds)
+        .send()
+        .await
+        .with_context(|| format!("failed to reach {url}"))?;
+    if resp.status().as_u16() == 404 {
+        anyhow::bail!("repository '{}' not found", opts.repo);
+    }
+    if resp.status().as_u16() == 403 {
+        anyhow::bail!("administrator access required (user:manage permission)");
+    }
+    if !resp.status().is_success() {
+        return Err(http_fail(resp).await.context("listing repo access failed"));
+    }
+    let access: Vec<Access> = resp
+        .json()
+        .await
+        .context("failed to parse repo access response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            repo: Some(opts.repo.clone()),
+            access: access
+                .into_iter()
+                .map(|a| AuthRepoAccess {
+                    user_id: a.user_id,
+                    username: a.username,
+                    level: a.level.to_lowercase(),
+                })
+                .collect(),
+            ..op_report("repo-access", &target)
+        });
+    }
+    for a in &access {
+        println!("{}\t{}\t{}", a.user_id, a.username, a.level);
+    }
+    Ok(())
+}
+
+async fn admin_set_disabled(server: &Option<String>, user: &str, disabled: bool) -> Result<()> {
+    let target = resolve_server_target(server).await?;
+    let (creds, _source) = target.resolve_credentials();
+    let client = auth_http_client();
+
+    let id = resolve_user_id(&client, target.origin(), &creds, user).await?;
+
+    #[derive(Serialize)]
+    struct Body {
+        disabled: bool,
+    }
+    #[derive(Deserialize)]
+    struct Resp {
+        disabled: bool,
+        note: String,
+    }
+
+    let url = format!("{}/auth/users/{}/disabled", target.origin(), id);
+    let resp = attach_credentials(client.patch(&url), &creds)
+        .json(&Body { disabled })
+        .send()
+        .await
+        .with_context(|| format!("failed to reach {url}"))?;
+
+    if resp.status().as_u16() == 404 {
+        anyhow::bail!("user not found (may have been removed)");
+    }
+    if resp.status().as_u16() == 409 {
+        anyhow::bail!("cannot disable the last remaining admin");
+    }
+    if resp.status().as_u16() == 403 {
+        anyhow::bail!("administrator access required (user:manage permission)");
+    }
+    if !resp.status().is_success() {
+        return Err(http_fail(resp).await.context("account change failed"));
+    }
+    let body: Resp = resp
+        .json()
+        .await
+        .context("failed to parse disable-user response")?;
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(id),
+            name: Some(user.to_string()),
+            disabled: Some(body.disabled),
+            note: Some(body.note),
+            ..op_report(
+                if disabled {
+                    "disable-user"
+                } else {
+                    "enable-user"
+                },
+                &target,
+            )
+        });
+    }
+    output::success(&format!(
+        "{} {}",
+        if body.disabled { "Disabled" } else { "Enabled" },
+        user
+    ));
+    output::info(&body.note);
     Ok(())
 }
 
@@ -1310,7 +1868,16 @@ async fn admin_grant(opts: &GrantOpts) -> Result<()> {
         anyhow::bail!("administrator access required (user:manage permission)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("grant failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("grant failed"));
+    }
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(id),
+            name: Some(opts.user.clone()),
+            repo: Some(opts.repo.clone()),
+            level: Some(format!("{:?}", level).to_lowercase()),
+            ..op_report("grant", &target)
+        });
     }
     output::success(&format!(
         "Granted {} {:?} on '{}'",
@@ -1320,6 +1887,9 @@ async fn admin_grant(opts: &GrantOpts) -> Result<()> {
 }
 
 async fn admin_revoke_grant(opts: &RevokeGrantOpts) -> Result<()> {
+    if !opts.yes {
+        output::ensure_interactive("revoke-grant confirmation (pass --yes)")?;
+    }
     let target = resolve_server_target(&opts.server).await?;
     let (creds, _source) = target.resolve_credentials();
     let client = auth_http_client();
@@ -1345,7 +1915,15 @@ async fn admin_revoke_grant(opts: &RevokeGrantOpts) -> Result<()> {
         anyhow::bail!("administrator access required (user:manage permission)");
     }
     if !resp.status().is_success() {
-        anyhow::bail!("grant revocation failed: {}", error_message(resp).await);
+        return Err(http_fail(resp).await.context("grant revocation failed"));
+    }
+    if output::machine_mode() {
+        return output::emit_ok(&AuthOpReport {
+            id: Some(id),
+            name: Some(opts.user.clone()),
+            repo: Some(opts.repo.clone()),
+            ..op_report("revoke-grant", &target)
+        });
     }
     output::success(&format!("Revoked {}'s grant on '{}'", opts.user, opts.repo));
     Ok(())

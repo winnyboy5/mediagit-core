@@ -6,12 +6,13 @@ use clap::Parser;
 use console::style;
 use mediagit_versioning::{
     CheckoutManager, Commit, Index, LcaFinder, MergeEngine, MergeStrategy, ObjectDatabase,
-    ObjectType, Oid, Ref, RefDatabase, Signature, Tree, TreeEntry, apply_merge_to_workdir,
-    resolve_revision,
+    ObjectType, Oid, Ref, RefDatabase, Signature, Tree, apply_merge_to_workdir, resolve_revision,
 };
+use serde::Serialize;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::super::output::{self, ConflictStop};
 use super::super::repo::{create_storage_backend, find_repo_root};
 use super::rebase_state::RebaseState;
 
@@ -31,17 +32,9 @@ pub struct RebaseCmd {
     #[arg(value_name = "BRANCH")]
     pub branch: Option<String>,
 
-    /// Rebase merge commits (not yet implemented)
-    #[arg(short = 'm', long, hide = true)]
-    pub rebase_merges: bool,
-
     /// Keep empty commits
     #[arg(long)]
     pub keep_empty: bool,
-
-    /// Autosquash - automatically apply fixup/squash (not yet implemented)
-    #[arg(long, hide = true)]
-    pub autosquash: bool,
 
     /// Abort rebase
     #[arg(long)]
@@ -64,8 +57,106 @@ pub struct RebaseCmd {
     pub verbose: bool,
 }
 
+/// `--machine` data for `rebase` (start, `--continue`, `--skip`, `--abort`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct RebaseReport {
+    /// `start`, `continue`, `skip` or `abort`.
+    pub action: String,
+    /// `rebased`, `up_to_date`, `nothing_to_rebase`, `aborted` or `conflict`
+    /// (the command then also exits 1; resolve, `add`, then `--continue`).
+    pub status: String,
+    /// New HEAD after a finished rebase, or the restored HEAD after `abort`.
+    pub head: Option<String>,
+    /// `start`: commits replayed.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub commits_rebased: Option<u64>,
+    /// `conflict`: the commit being replayed and the unresolved paths.
+    pub conflict_commit: Option<String>,
+    pub conflicts: Vec<String>,
+}
+
+/// What a finished rebase step reports to `--machine`.
+struct Outcome {
+    status: &'static str,
+    head: Option<Oid>,
+    rebased: Option<u64>,
+}
+
+impl Outcome {
+    fn new(status: &'static str, head: Option<Oid>, rebased: Option<u64>) -> Self {
+        Self {
+            status,
+            head,
+            rebased,
+        }
+    }
+}
+
+/// `e` stopped the rebase; `restored` is the attempt to put the state back.
+/// `e` comes first and is returned untouched when the restore worked.
+fn with_restore_error(e: anyhow::Error, restored: Result<()>) -> anyhow::Error {
+    match restored {
+        Ok(()) => e,
+        Err(re) => anyhow::anyhow!("{e:#}\nThe rebase state could not be put back either: {re:#}"),
+    }
+}
+
 impl RebaseCmd {
+    fn quiet(&self) -> bool {
+        self.quiet || output::machine_mode()
+    }
+
+    fn verbose(&self) -> bool {
+        self.verbose && !output::machine_mode()
+    }
+
     pub async fn execute(&self) -> Result<()> {
+        let action = if self.abort {
+            "abort"
+        } else if self.continue_rebase {
+            "continue"
+        } else if self.skip {
+            "skip"
+        } else {
+            "start"
+        };
+        match self.run().await {
+            Ok(o) if output::machine_mode() => output::emit_ok(&RebaseReport {
+                action: action.into(),
+                status: o.status.into(),
+                head: o.head.map(|h| h.to_hex()),
+                commits_rebased: o.rebased,
+                conflict_commit: None,
+                conflicts: Vec::new(),
+            }),
+            Ok(_) => Ok(()),
+            Err(e) if output::machine_mode() => match e.downcast_ref::<ConflictStop>() {
+                Some(c) => {
+                    output::emit_ok(&RebaseReport {
+                        action: action.into(),
+                        status: "conflict".into(),
+                        head: None,
+                        commits_rebased: None,
+                        conflict_commit: c.commit.clone(),
+                        conflicts: c.paths.clone(),
+                    })?;
+                    std::process::exit(1);
+                }
+                None => Err(e),
+            },
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Do the rebase without emitting a `--machine` envelope: for callers
+    /// (`pull --rebase`) that emit their own single envelope.
+    pub(super) async fn apply(&self) -> Result<()> {
+        self.run().await.map(|_| ())
+    }
+
+    async fn run(&self) -> Result<Outcome> {
         let repo_root = find_repo_root()?;
 
         // Handle special operations
@@ -73,7 +164,7 @@ impl RebaseCmd {
             return self.abort_rebase(&repo_root).await;
         }
         if self.continue_rebase {
-            return self.continue_rebase_process(&repo_root).await;
+            return self.continue_rebase_process(&repo_root, true).await;
         }
         if self.skip {
             return self.skip_commit(&repo_root).await;
@@ -92,18 +183,82 @@ impl RebaseCmd {
             anyhow::bail!("A rebase is already in progress. Use --continue, --skip, or --abort.");
         }
 
-        // Merge rebases not yet supported
-        if self.rebase_merges {
-            anyhow::bail!("Rebase with merge commits not yet implemented.");
-        }
-
         let storage_path = repo_root.join(".mediagit");
         let storage = create_storage_backend(&repo_root).await?;
         let refdb = RefDatabase::new(&storage_path);
         let odb = Arc::new(ObjectDatabase::with_smart_compression(storage, 1000));
 
-        // Resolve upstream branch
+        // Resolve UPSTREAM once, before BRANCH is switched to: a HEAD-relative
+        // upstream (HEAD~1) names a commit of the branch the user is on, as in git.
         let upstream_oid = resolve_revision(upstream, &refdb, &odb).await?;
+
+        // `rebase <upstream> <branch>` rebases that branch: switch to it first
+        // (as git does). The switch's own guard refuses unsaved work it would
+        // overwrite, before anything moves. BRANCH used to be ignored.
+        if let Some(branch) = &self.branch {
+            let head = RefDatabase::new(repo_root.join(".mediagit"))
+                .read("HEAD")
+                .await
+                .ok()
+                .and_then(|h| h.target);
+            let wanted = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+            if head.as_deref() != Some(&format!("refs/heads/{wanted}")) {
+                // Every refusal rebase itself can make must happen before the
+                // switch, or a failed rebase leaves the user on BRANCH.
+                let branch_oid = resolve_revision(wanted, &refdb, &odb)
+                    .await
+                    .with_context(|| format!("Cannot rebase '{wanted}': no such branch"))?;
+                let current = refdb.resolve("HEAD").await.ok();
+                // Same order as the checks below: an unsafe path first (BUG-008).
+                crate::repo::ensure_no_unsafe_paths(&odb, &repo_root, &[branch_oid, upstream_oid])
+                    .await?;
+                // Untracked files UPSTREAM would overwrite: the switch only
+                // checks against BRANCH's files.
+                crate::worktree_guard::AtRisk::check(
+                    &repo_root,
+                    &odb,
+                    current.as_ref(),
+                    Some(&upstream_oid),
+                )
+                .await?
+                .ensure_clean("rebase")?;
+                crate::worktree_guard::ensure_index_clean(
+                    &repo_root,
+                    &odb,
+                    current.as_ref(),
+                    "rebase",
+                )
+                .await?;
+                let bases = LcaFinder::new(odb.clone())
+                    .find_merge_base(&branch_oid, &upstream_oid)
+                    .await?;
+                let Some(base) = bases.first() else {
+                    anyhow::bail!("No common ancestor found");
+                };
+                let replayed: Vec<Oid> = self
+                    .collect_commits(&odb, base, &branch_oid)
+                    .await?
+                    .iter()
+                    .map(|(oid, _)| *oid)
+                    .collect();
+                crate::repo::ensure_no_unsafe_paths(&odb, &repo_root, &replayed).await?;
+                super::branch::BranchCmd {
+                    subcommand: super::branch::BranchSubcommand::Switch(
+                        super::branch::SwitchOpts {
+                            branch: wanted.to_owned(),
+                            create: false,
+                            track: false,
+                            force: false,
+                            quiet: self.quiet(),
+                            embedded: true,
+                        },
+                    ),
+                }
+                .execute()
+                .await
+                .with_context(|| format!("Cannot switch to '{wanted}' to rebase it"))?;
+            }
+        }
 
         // Get current HEAD
         let head = refdb.read("HEAD").await?;
@@ -122,6 +277,8 @@ impl RebaseCmd {
 
         // WT-3: rebase had no pre-flight dirty check at all. Refuse before
         // any ref or working-tree write.
+        // BUG-008: an unsafe path is the more useful thing to report first.
+        crate::repo::ensure_no_unsafe_paths(&odb, &repo_root, &[current_oid, upstream_oid]).await?;
         crate::worktree_guard::AtRisk::check(
             &repo_root,
             &odb,
@@ -130,12 +287,14 @@ impl RebaseCmd {
         )
         .await?
         .ensure_clean("rebase")?;
+        crate::worktree_guard::ensure_index_clean(&repo_root, &odb, Some(&current_oid), "rebase")
+            .await?;
 
         // WT-1: bound what the checkouts below may delete.
         let tracked =
             crate::worktree_guard::tracked_paths(&repo_root, &odb, Some(&current_oid)).await?;
 
-        if !self.quiet {
+        if !self.quiet() {
             println!(
                 "{} Rebasing onto {}...",
                 style("🔄").cyan().bold(),
@@ -155,29 +314,32 @@ impl RebaseCmd {
 
         let base_oid = merge_bases[0];
 
-        if self.verbose {
+        if self.verbose() {
             println!("  Merge base: {}", &base_oid.to_string()[..7]);
         }
 
         // Check if already up to date
         if lca_finder.is_ancestor(&upstream_oid, &current_oid).await? {
-            if !self.quiet {
+            if !self.quiet() {
                 println!("{} Already up to date", style("✓").green());
             }
-            return Ok(());
+            return Ok(Outcome::new("up_to_date", Some(current_oid), None));
         }
 
         // Collect commits to rebase (from base to current)
         let commits_to_rebase = self.collect_commits(&odb, &base_oid, &current_oid).await?;
 
         if commits_to_rebase.is_empty() {
-            if !self.quiet {
+            if !self.quiet() {
                 println!("{} No commits to rebase", style("ℹ").blue());
             }
-            return Ok(());
+            return Ok(Outcome::new("nothing_to_rebase", Some(current_oid), None));
         }
 
-        if !self.quiet {
+        let replayed: Vec<Oid> = commits_to_rebase.iter().map(|(oid, _)| *oid).collect();
+        crate::repo::ensure_no_unsafe_paths(&odb, &repo_root, &replayed).await?;
+
+        if !self.quiet() {
             println!("  Rebasing {} commit(s)...", commits_to_rebase.len());
         }
 
@@ -218,7 +380,14 @@ impl RebaseCmd {
 
         // Rebase commits one by one
         let result = self
-            .apply_commits(&repo_root, &odb, &refdb, &mut state, &commits_to_rebase)
+            .apply_commits(
+                &repo_root,
+                &odb,
+                &refdb,
+                &mut state,
+                &commits_to_rebase,
+                current_oid,
+            )
             .await;
 
         match result {
@@ -243,14 +412,18 @@ impl RebaseCmd {
                 // Clear rebase state on success
                 RebaseState::clear(&repo_root)?;
 
-                if !self.quiet {
+                if !self.quiet() {
                     println!(
                         "{} Successfully rebased {} commit(s)",
                         style("✓").green().bold(),
                         commits_to_rebase.len()
                     );
                 }
-                Ok(())
+                Ok(Outcome::new(
+                    "rebased",
+                    Some(new_head),
+                    Some(commits_to_rebase.len() as u64),
+                ))
             }
             Err(e) => {
                 // State is preserved for continue/abort
@@ -259,14 +432,53 @@ impl RebaseCmd {
         }
     }
 
-    /// Apply commits during rebase, updating state as we go.
+    /// Apply commits during rebase, updating state as we go. `on_disk` is the
+    /// commit the working tree holds now (the replay itself runs in memory).
+    ///
+    /// Any error other than a conflict stop, raised before the working tree is
+    /// touched, puts the state back as it was on entry so it matches the disk.
     async fn apply_commits(
+        &self,
+        repo_root: &std::path::Path,
+        odb: &Arc<ObjectDatabase>,
+        refdb: &RefDatabase,
+        state: &mut RebaseState,
+        commits: &[(Oid, Commit)],
+        on_disk: Oid,
+    ) -> Result<Oid> {
+        let entry = state.clone();
+        let mut written = false;
+        let res = self
+            .apply_commits_inner(repo_root, odb, refdb, state, commits, on_disk, &mut written)
+            .await;
+        if let Err(e) = &res
+            && !written
+            && e.downcast_ref::<ConflictStop>().is_none()
+        {
+            let restored = if on_disk == state.original_head {
+                // First stop: nothing moved, so drop the state.
+                RebaseState::clear(repo_root)
+            } else {
+                *state = entry;
+                state.save(repo_root)
+            };
+            // The error that stopped the rebase is the one to show; a failed
+            // restore comes second, it must not replace it.
+            return Err(with_restore_error(res.unwrap_err(), restored));
+        }
+        res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn apply_commits_inner(
         &self,
         repo_root: &std::path::Path,
         odb: &Arc<ObjectDatabase>,
         _refdb: &RefDatabase,
         state: &mut RebaseState,
         commits: &[(Oid, Commit)],
+        on_disk: Oid,
+        written: &mut bool,
     ) -> Result<Oid> {
         let mut new_parent = state.new_parent;
         let merge_engine = MergeEngine::new(odb.clone());
@@ -279,7 +491,7 @@ impl RebaseCmd {
             state.set_new_parent(new_parent);
             state.save(repo_root)?;
 
-            if self.verbose {
+            if self.verbose() {
                 let (current, total) = state.progress();
                 println!(
                     "  [{}/{}] {}",
@@ -331,18 +543,44 @@ impl RebaseCmd {
                 // down as a conflict, and `continue_rebase_process` only ever
                 // read `commits_remaining`.
                 let ours_tree_obj = Tree::read(odb, &ours_tree).await?;
-                let theirs_tree_obj = Tree::read(odb, &original_commit.tree).await?;
                 let mut index = Index::load(repo_root)?;
+
+                // Y4: the checkout below writes paths an earlier replayed commit
+                // added. An untracked file there is the user's: refuse.
+                let risk = crate::worktree_guard::AtRisk::check(
+                    repo_root,
+                    odb,
+                    Some(&on_disk),
+                    Some(&new_parent),
+                )
+                .await?;
+                let risk = crate::worktree_guard::AtRisk {
+                    modified: Vec::new(),
+                    ..risk
+                };
+                if !risk.is_empty() {
+                    return Err(risk.bail("rebase"));
+                }
+
+                // X2: the writer writes only what differs from ours, so the
+                // working tree must hold ours (the new base) first, not the
+                // old branch tip. Only paths that differ move; untracked
+                // files are never touched.
+                *written = true;
+                CheckoutManager::new(odb, repo_root)
+                    .checkout_diff(&on_disk, &new_parent)
+                    .await
+                    .context("Failed to check out the new base at the rebase stop")?;
 
                 apply_merge_to_workdir(
                     &merge_result,
                     &ours_tree_obj,
-                    &theirs_tree_obj,
                     odb,
                     repo_root,
                     &mut index,
                     *original_oid,
                     state.original_head,
+                    original_commit.message.trim_end(),
                 )
                 .await
                 .context("Failed to write rebase conflict to the working directory")?;
@@ -358,30 +596,41 @@ impl RebaseCmd {
                 state.set_new_parent(new_parent);
                 state.save(repo_root)?;
 
-                println!(
-                    "{} Rebase stopped: conflict replaying {} '{}'",
-                    style("⚠").yellow().bold(),
-                    &original_oid.to_hex()[..7],
-                    original_commit.message.lines().next().unwrap_or("")
-                );
-                for conflict in &merge_result.conflicts {
-                    println!("  {} {}", style("conflict:").red(), conflict.path);
+                if !crate::output::machine_mode() {
+                    println!(
+                        "{} Rebase stopped: conflict replaying {} '{}'",
+                        style("⚠").yellow().bold(),
+                        &original_oid.to_hex()[..7],
+                        original_commit.message.lines().next().unwrap_or("")
+                    );
+                    for conflict in &merge_result.conflicts {
+                        println!("  {} {}", style("conflict:").red(), conflict.path);
+                    }
+                    println!(
+                        "  Resolve the file(s), {}, then run {}",
+                        style("mediagit add <file>").cyan(),
+                        style("mediagit rebase --continue").cyan()
+                    );
+                    println!(
+                        "  Or abandon the rebase with {}",
+                        style("mediagit rebase --abort").cyan()
+                    );
                 }
-                println!(
-                    "  Resolve the file(s), {}, then run {}",
-                    style("mediagit add <file>").cyan(),
-                    style("mediagit rebase --continue").cyan()
-                );
-                println!(
-                    "  Or abandon the rebase with {}",
-                    style("mediagit rebase --abort").cyan()
-                );
 
-                anyhow::bail!(
-                    "rebase stopped: conflict replaying commit {} '{}'",
-                    &original_oid.to_hex()[..7],
-                    original_commit.message.lines().next().unwrap_or("")
-                );
+                return Err(ConflictStop {
+                    message: format!(
+                        "rebase stopped: conflict replaying commit {} '{}'",
+                        &original_oid.to_hex()[..7],
+                        original_commit.message.lines().next().unwrap_or("")
+                    ),
+                    paths: merge_result
+                        .conflicts
+                        .iter()
+                        .map(|c| c.path.clone())
+                        .collect(),
+                    commit: Some(original_oid.to_hex()),
+                }
+                .into());
             }
 
             let merged_tree = merge_result
@@ -408,6 +657,7 @@ impl RebaseCmd {
                 message: original_commit.message.clone(),
             };
 
+            new_commit.check_case_collisions(odb).await?;
             let commit_data = new_commit.serialize()?;
             let commit_oid = odb.write(ObjectType::Commit, &commit_data).await?;
 
@@ -457,7 +707,7 @@ impl RebaseCmd {
         Ok(commits)
     }
 
-    async fn abort_rebase(&self, repo_root: &std::path::Path) -> Result<()> {
+    async fn abort_rebase(&self, repo_root: &std::path::Path) -> Result<Outcome> {
         // Check if rebase is in progress
         if !RebaseState::in_progress(repo_root) {
             anyhow::bail!("No rebase in progress");
@@ -465,12 +715,30 @@ impl RebaseCmd {
 
         let state = RebaseState::load(repo_root)?;
 
-        if !self.quiet {
+        if !self.quiet() {
             println!("{} Aborting rebase...", style("✗").red());
         }
 
         let storage_path = repo_root.join(".mediagit");
         let refdb = RefDatabase::new(&storage_path);
+
+        // Validate first: the original head must be readable, or nothing changes.
+        let storage = create_storage_backend(repo_root).await?;
+        let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+        Commit::read(&odb, &state.original_head)
+            .await
+            .context("Cannot read the commit this rebase started from; nothing was changed")?;
+
+        // Put tracked files back to the original head, clear the index and the
+        // merge files (BUG-026). Untracked files are kept. X2: the stop
+        // checked out the new base, whose files go too.
+        crate::worktree_guard::drop_conflict(
+            repo_root,
+            &odb,
+            &state.original_head,
+            &state.new_parent,
+        )
+        .await?;
 
         // Restore HEAD to original position
         if let Some(ref branch) = state.original_branch {
@@ -485,8 +753,9 @@ impl RebaseCmd {
 
         // Clear rebase state
         RebaseState::clear(repo_root)?;
+        mediagit_versioning::clear_merge_state(&storage_path)?;
 
-        if !self.quiet {
+        if !self.quiet() {
             println!(
                 "{} Rebase aborted. HEAD restored to {}",
                 style("✓").green(),
@@ -494,10 +763,16 @@ impl RebaseCmd {
             );
         }
 
-        Ok(())
+        Ok(Outcome::new("aborted", Some(state.original_head), None))
     }
 
-    async fn continue_rebase_process(&self, repo_root: &std::path::Path) -> Result<()> {
+    /// `check_edits` is false for `--skip`: it discards the stopped commit's
+    /// conflict files, which are not the user's edits.
+    async fn continue_rebase_process(
+        &self,
+        repo_root: &std::path::Path,
+        check_edits: bool,
+    ) -> Result<Outcome> {
         // Check if rebase is in progress
         if !RebaseState::in_progress(repo_root) {
             anyhow::bail!("No rebase in progress");
@@ -530,8 +805,14 @@ impl RebaseCmd {
             );
         }
 
-        if !self.quiet {
-            println!("{} Continuing rebase...", style("→").cyan());
+        // A real stop always records its conflicts. None recorded means the
+        // stop failed after its first write; committing now would lose the
+        // stopped commit's change.
+        if state.current_commit.is_some() && state.conflict_files.is_empty() {
+            anyhow::bail!(
+                "The last rebase stop did not finish writing. \
+                 Run `mediagit rebase --abort` and start again."
+            );
         }
 
         let storage_path = repo_root.join(".mediagit");
@@ -539,12 +820,51 @@ impl RebaseCmd {
         let refdb = RefDatabase::new(&storage_path);
         let odb = Arc::new(ObjectDatabase::with_smart_compression(storage, 1000));
 
+        // Y3: the stop left the new base on disk with the conflict resolution
+        // staged on top. An edit to any other tracked file is the user's, and
+        // the checkouts below would write over it: refuse, naming it.
+        if check_edits {
+            let index = Index::load(repo_root)?;
+            let staged: HashSet<std::path::PathBuf> = index
+                .entries()
+                .map(|e| e.path.clone())
+                .chain(index.deleted_paths().cloned())
+                .collect();
+            let mut edited = crate::worktree_guard::AtRisk::check(
+                repo_root,
+                &odb,
+                Some(&state.new_parent),
+                None,
+            )
+            .await?;
+            edited.modified.retain(|p| !staged.contains(p));
+            // F1: a staged path is the user's again once its file differs
+            // from what was staged.
+            edited
+                .modified
+                .extend(crate::worktree_guard::edited_since_staged(
+                    repo_root, &index,
+                ));
+            edited.modified.sort();
+            edited.modified.dedup();
+            if !edited.is_empty() {
+                return Err(edited.bail("rebase --continue"));
+            }
+        }
+
+        if !self.quiet() {
+            println!("{} Continuing rebase...", style("→").cyan());
+        }
+
         // WT-1: bound what the checkouts below may delete to files tracked at
         // the pre-rebase HEAD (plus anything staged during conflict
         // resolution) — untracked work is not the rebase's to remove.
-        let tracked =
-            crate::worktree_guard::tracked_paths(repo_root, &odb, Some(&state.original_head))
-                .await?;
+        let tracked = crate::worktree_guard::tracked_paths_with_staged(
+            repo_root,
+            &odb,
+            Some(&state.original_head),
+        )
+        .await?;
 
         // WT-4: finish the commit that conflicted before moving on.
         //
@@ -556,21 +876,11 @@ impl RebaseCmd {
         if let Some(conflicted_oid) = state.current_commit {
             let original = Commit::read(&odb, &conflicted_oid).await?;
 
+            // The new parent's tree with the resolution staged on top (the
+            // conflict writer stages only changes against it).
             let index = Index::load(repo_root)?;
-            let mut tree = Tree::new();
-            for entry in index.entries() {
-                let path_str = entry.path.to_string_lossy();
-                if mediagit_versioning::is_stage_debris_key(&path_str) {
-                    continue;
-                }
-                tree.add_entry(TreeEntry::new(
-                    path_str.to_string(),
-                    mediagit_versioning::FileMode::from_u32(entry.mode)
-                        .unwrap_or(mediagit_versioning::FileMode::Regular),
-                    entry.oid,
-                ));
-            }
-            let tree_oid = tree.write(&odb).await?;
+            let parent_tree = Commit::read(&odb, &state.new_parent).await?.tree;
+            let tree_oid = mediagit_versioning::tree_with_index(&odb, &parent_tree, &index).await?;
 
             let resolved = Commit {
                 tree: tree_oid,
@@ -582,6 +892,7 @@ impl RebaseCmd {
                 ),
                 message: original.message.clone(),
             };
+            resolved.check_case_collisions(&odb).await?;
             let resolved_oid = odb
                 .write(ObjectType::Commit, &resolved.serialize()?)
                 .await?;
@@ -590,8 +901,14 @@ impl RebaseCmd {
             state.current_commit = None;
             state.set_conflicts(Vec::new());
             state.save(repo_root)?;
+            mediagit_versioning::clear_merge_state(&storage_path)?;
+            // The resolution is committed; stale entries must not reach the
+            // next stop's tree.
+            let mut index = index;
+            index.clear();
+            index.save(repo_root)?;
 
-            if !self.quiet {
+            if !self.quiet() {
                 println!(
                     "  {} resolved {} '{}'",
                     style("✓").green(),
@@ -622,15 +939,24 @@ impl RebaseCmd {
 
             RebaseState::clear(repo_root)?;
 
-            if !self.quiet {
+            if !self.quiet() {
                 println!("{} Rebase complete", style("✓").green().bold());
             }
-            return Ok(());
+            return Ok(Outcome::new("rebased", Some(state.new_parent), None));
         }
 
-        // Continue applying remaining commits
+        // Continue applying remaining commits. The working tree holds the
+        // last stop's new base with the resolution on top.
+        let on_disk = state.new_parent;
         let result = self
-            .apply_commits(repo_root, &odb, &refdb, &mut state, &remaining_commits)
+            .apply_commits(
+                repo_root,
+                &odb,
+                &refdb,
+                &mut state,
+                &remaining_commits,
+                on_disk,
+            )
             .await;
 
         match result {
@@ -653,19 +979,19 @@ impl RebaseCmd {
 
                 RebaseState::clear(repo_root)?;
 
-                if !self.quiet {
+                if !self.quiet() {
                     println!(
                         "{} Successfully rebased remaining commit(s)",
                         style("✓").green().bold()
                     );
                 }
-                Ok(())
+                Ok(Outcome::new("rebased", Some(new_head), None))
             }
             Err(e) => Err(e),
         }
     }
 
-    async fn skip_commit(&self, repo_root: &std::path::Path) -> Result<()> {
+    async fn skip_commit(&self, repo_root: &std::path::Path) -> Result<Outcome> {
         // Check if rebase is in progress
         if !RebaseState::in_progress(repo_root) {
             anyhow::bail!("No rebase in progress");
@@ -673,11 +999,14 @@ impl RebaseCmd {
 
         let mut state = RebaseState::load(repo_root)?;
 
-        if state.current_commit.is_none() && state.commits_remaining.is_empty() {
-            anyhow::bail!("No commit to skip");
+        // Nothing stopped (a refused rebase): skipping would drop a clean commit.
+        if state.current_commit.is_none() {
+            anyhow::bail!(
+                "No stopped commit to skip. Run 'mediagit rebase --continue' or '--abort'."
+            );
         }
 
-        if !self.quiet {
+        if !self.quiet() {
             if let Some(current) = state.current_commit {
                 println!(
                     "{} Skipping commit {}...",
@@ -689,12 +1018,17 @@ impl RebaseCmd {
             }
         }
 
-        // Skip current commit
+        // DL-7: the stop left the new base with the skipped commit's conflict
+        // on top. Put those paths back to the new base (other edits stay),
+        // clear the index and merge files; then drop the commit.
+        let storage = create_storage_backend(repo_root).await?;
+        let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+        crate::worktree_guard::drop_skipped_step(repo_root, &odb, &state.new_parent).await?;
         state.skip_current();
         state.save(repo_root)?;
 
         // Continue with remaining
-        self.continue_rebase_process(repo_root).await
+        self.continue_rebase_process(repo_root, false).await
     }
 
     /// Load remaining commits from state
@@ -722,6 +1056,22 @@ mod tests {
     use crate::commands::utils::test_support::{REPO_ENV_LOCK, init_repo_with_commit};
     use clap::Parser;
     use tempfile::TempDir;
+
+    #[test]
+    fn a_failed_restore_comes_after_the_original_error() {
+        let original = || anyhow::anyhow!("worktree check failed");
+        let shown = with_restore_error(original(), Err(anyhow::anyhow!("disk full")));
+        let text = format!("{shown:#}");
+        let (first, second) = (text.find("worktree check failed"), text.find("disk full"));
+        assert!(
+            first.is_some() && second.is_some() && first < second,
+            "{text}"
+        );
+        assert_eq!(
+            with_restore_error(original(), Ok(())).to_string(),
+            "worktree check failed"
+        );
+    }
 
     fn parse(args: &[&str]) -> Result<RebaseCmd, clap::Error> {
         let mut full = vec!["rebase"];
@@ -853,17 +1203,15 @@ mod tests {
         assert!(parse(&["main", "--interactive"]).is_err());
     }
 
-    #[tokio::test]
-    async fn execute_rebase_merges_is_not_implemented_error() {
-        let temp = TempDir::new().unwrap();
-        init_repo_with_commit(temp.path()).await;
-
-        let cmd = parse(&["main", "--rebase-merges"]).unwrap();
-        let err = execute_in(temp.path(), &cmd).await.unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("Rebase with merge commits not yet implemented")
-        );
+    #[test]
+    fn unbuilt_flags_are_rejected_at_parse_time() {
+        for flag in ["--rebase-merges", "-m", "--autosquash"] {
+            let err = parse(&["main", flag]).unwrap_err();
+            assert!(
+                err.to_string().contains("unexpected argument"),
+                "{flag}: {err}"
+            );
+        }
     }
 
     #[tokio::test]

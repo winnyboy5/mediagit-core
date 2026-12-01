@@ -11,7 +11,68 @@
 
 use super::*;
 
+/// Response of `GET /{repo}/tree[/{path}]?ref=`.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TreeListing {
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    pub commit: String,
+    pub path: String,
+    pub entries: Vec<TreeListEntry>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct TreeListEntry {
+    pub name: String,
+    pub oid: String,
+    /// `blob` or `tree`.
+    #[serde(rename = "type")]
+    pub entry_type: String,
+    /// Absent from servers that predate sizes.
+    #[serde(default)]
+    pub size: Option<u64>,
+}
+
 impl ProtocolClient {
+    /// List one directory of committed state (`dir_path` empty = repo root).
+    pub async fn list_tree(&self, dir_path: &str, ref_name: &str) -> Result<TreeListing> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("Invalid remote URL")?;
+        {
+            let mut segments = url
+                .path_segments_mut()
+                .map_err(|_| anyhow::anyhow!("Remote URL cannot be a tree listing base"))?;
+            segments.push("tree");
+            for part in dir_path.split('/').filter(|s| !s.is_empty()) {
+                segments.push(part);
+            }
+        }
+        url.query_pairs_mut().append_pair("ref", ref_name);
+
+        crate::client::with_pull_deadline("tree listing", async move {
+            let response =
+                crate::client::send_with_rate_limit_retry(|| self.client.get(url.clone()).send())
+                    .await
+                    .context("Failed to GET tree")?;
+            let status = response.status();
+            if status == reqwest::StatusCode::NOT_FOUND {
+                anyhow::bail!("Path '{}' not found at ref '{}'", dir_path, ref_name);
+            }
+            if !status.is_success() {
+                return Err(crate::http_error::fail(
+                    "GET",
+                    &format!("tree '{}'", dir_path),
+                    response,
+                )
+                .await);
+            }
+            response
+                .json::<TreeListing>()
+                .await
+                .context("Invalid tree listing response")
+        })
+        .await
+    }
+
     /// Download a single file from committed state by its repo-relative
     /// path, streaming the response body into `out`. No local repo or ODB
     /// is required — this hits the server directly by path, which is the
@@ -22,6 +83,20 @@ impl ProtocolClient {
         file_path: &str,
         ref_name: &str,
         out: &mut (impl tokio::io::AsyncWrite + Unpin),
+    ) -> Result<u64> {
+        self.download_file_by_path_with_progress(file_path, ref_name, out, &|_, _| {})
+            .await
+    }
+
+    /// [`Self::download_file_by_path`], calling `progress(bytes_so_far, total)`
+    /// after every chunk written. `total` is the response's Content-Length
+    /// (the server always sends it), `None` when the peer gives none.
+    pub async fn download_file_by_path_with_progress(
+        &self,
+        file_path: &str,
+        ref_name: &str,
+        out: &mut (impl tokio::io::AsyncWrite + Unpin),
+        progress: &(dyn Fn(u64, Option<u64>) + Sync),
     ) -> Result<u64> {
         use futures::StreamExt;
         use tokio::io::AsyncWriteExt;
@@ -73,14 +148,17 @@ impl ProtocolClient {
                 anyhow::bail!("File '{}' not found at ref '{}'", file_path, ref_name);
             }
             if !response.status().is_success() {
-                anyhow::bail!(
-                    "GET file '{}' failed with status: {}",
-                    file_path,
-                    response.status()
-                );
+                return Err(crate::http_error::fail(
+                    "GET",
+                    &format!("file '{}'", file_path),
+                    response,
+                )
+                .await);
             }
 
+            let expected = response.content_length();
             let mut total: u64 = 0;
+            progress(0, expected);
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.context("Error while streaming file download")?;
@@ -88,6 +166,7 @@ impl ProtocolClient {
                     .await
                     .context("Failed to write downloaded file to disk")?;
                 total += chunk.len() as u64;
+                progress(total, expected);
             }
             out.flush().await.ok();
             Ok(total)

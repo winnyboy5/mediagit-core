@@ -634,12 +634,101 @@ pub async fn request_objects(
     Ok(Json(WantResponse { request_id }))
 }
 
+/// Per-repo mutex serialising `update_refs` (compare-and-swap atomicity).
+fn ref_update_lock(repo_path: &std::path::Path) -> Arc<tokio::sync::Mutex<()>> {
+    type LockMap = std::sync::Mutex<
+        std::collections::HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>,
+    >;
+    static LOCKS: std::sync::OnceLock<LockMap> = std::sync::OnceLock::new();
+    // Canonical key: two spellings of one repo path (case, separators on
+    // Windows) must share one lock.
+    let key = std::fs::canonicalize(repo_path).unwrap_or_else(|_| repo_path.to_path_buf());
+    let mut map = LOCKS.get_or_init(Default::default).lock().unwrap();
+    Arc::clone(map.entry(key).or_default())
+}
+
+/// True when the client's expected old value forbids this update.
+/// Lease: the ref must be exactly where the client last saw it (including
+/// absent). Force: no check. Otherwise: only when both sides exist and differ.
+fn old_oid_mismatch(req: &RefUpdateRequest, expected: Option<&str>, current: Option<&str>) -> bool {
+    if req.force_with_lease {
+        expected != current
+    } else if req.force {
+        false
+    } else {
+        matches!((expected, current), (Some(e), Some(c)) if e != c)
+    }
+}
+
+/// Every per-ref condition that can be checked before any write. `Ok(Some)`
+/// is a rejection reason; `Err` aborts the whole request.
+#[allow(clippy::too_many_arguments)]
+async fn validate_ref_update(
+    state: &AppState,
+    repo: &str,
+    repo_path: &std::path::Path,
+    refdb: &RefDatabase,
+    odb: &Arc<ObjectDatabase>,
+    req: &RefUpdateRequest,
+    update: &mediagit_protocol::RefUpdate,
+    pusher: Option<&str>,
+) -> Result<Option<String>, StatusCode> {
+    let current = refdb.read(&update.name).await.ok().and_then(|r| r.oid);
+    let current_hex = current.map(|o| o.to_hex());
+
+    if update.delete {
+        // HEAD protection: prevent deleting the currently active branch
+        if let Ok(head) = refdb.read("HEAD").await
+            && head.target.as_deref() == Some(&update.name)
+        {
+            return Ok(Some(format!(
+                "refusing to delete the current branch: '{}'",
+                update.name
+            )));
+        }
+        if old_oid_mismatch(req, update.old_oid.as_deref(), current_hex.as_deref()) {
+            return Ok(Some("ref changed since last fetch".to_string()));
+        }
+        if refdb.read(&update.name).await.is_err() {
+            return Ok(Some(format!("ref '{}' does not exist", update.name)));
+        }
+        return Ok(None);
+    }
+
+    if old_oid_mismatch(req, update.old_oid.as_deref(), current_hex.as_deref()) {
+        return Ok(Some(if req.force_with_lease {
+            "ref changed since last fetch".to_string()
+        } else {
+            "non-fast-forward".to_string()
+        }));
+    }
+    let new_oid = Oid::from_hex(&update.new_oid).map_err(|_| StatusCode::BAD_REQUEST)?;
+
+    // Ancestry check: when neither force mode is set and the ref already
+    // exists, require a fast-forward. `force_with_lease` waives exactly this
+    // and nothing else - the CAS above still applies.
+    if !req.force
+        && !req.force_with_lease
+        && let Some(current_oid) = &current
+    {
+        let lca = LcaFinder::new(Arc::clone(odb));
+        match lca.is_ancestor(current_oid, &new_oid).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(Some("non-fast-forward".to_string())),
+            Err(e) => return Ok(Some(format!("ancestry check failed: {}", e))),
+        }
+    }
+
+    // B3: server-enforced file locking.
+    crate::locks::check_push_locks(state, repo, repo_path, odb, current, new_oid, pusher).await
+}
+
 /// POST /:repo/refs/update - Update repository refs
 pub async fn update_refs(
     Path(repo): Path<String>,
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
-    Json(req): Json<RefUpdateRequest>,
+    Json(mut req): Json<RefUpdateRequest>,
 ) -> Result<Json<RefUpdateResponse>, StatusCode> {
     tracing::info!("POST /{}/refs/update ({} updates)", repo, req.updates.len());
 
@@ -662,74 +751,53 @@ pub async fn update_refs(
     let odb = Arc::new(get_or_init_odb(&state, &repo_path).await?);
     let reflog = Reflog::new(repo_path.join(".mediagit"));
 
+    // BUG-032: refs live on the server's local disk for every storage
+    // backend, so one per-repo lock over the whole compare-and-write loop
+    // makes the lease check atomic with the ref write.
+    let ref_lock = ref_update_lock(&repo_path);
+    let _ref_guard = ref_lock.lock().await;
+
     let mut results = Vec::new();
     let mut all_success = true;
 
-    for update in req.updates {
+    let updates = std::mem::take(&mut req.updates);
+
+    // BUG-032: all-or-nothing. Check every condition that can be checked
+    // before the first write (under the lock); if any ref is rejected, write
+    // nothing so the client's tracking refs stay truthful. Only a storage
+    // error during the write phase can leave a push partly applied; the
+    // response then says per ref whether it was applied.
+    let pusher = auth_user.as_ref().map(|u| u.user_id.as_str());
+    let mut rejections = Vec::with_capacity(updates.len());
+    for update in &updates {
+        rejections.push(
+            validate_ref_update(
+                &state, &repo, &repo_path, &refdb, &odb, &req, update, pusher,
+            )
+            .await?,
+        );
+    }
+    if rejections.iter().any(Option::is_some) {
+        let results = updates
+            .iter()
+            .zip(rejections)
+            .map(|(u, why)| RefUpdateResult {
+                ref_name: u.name.clone(),
+                success: false,
+                error: Some(why.unwrap_or_else(|| {
+                    "not applied: another ref in this push was rejected".into()
+                })),
+            })
+            .collect();
+        return Ok(Json(RefUpdateResponse {
+            success: false,
+            results,
+        }));
+    }
+
+    for update in updates {
         // Handle ref deletion
         if update.delete {
-            // HEAD protection: prevent deleting the currently active branch
-            if let Ok(head) = refdb.read("HEAD").await
-                && head.target.as_deref() == Some(&update.name)
-            {
-                tracing::warn!(
-                    "Refusing to delete '{}': it is the current HEAD",
-                    update.name
-                );
-                results.push(RefUpdateResult {
-                    ref_name: update.name.clone(),
-                    success: false,
-                    error: Some(format!(
-                        "refusing to delete the current branch: '{}'",
-                        update.name
-                    )),
-                });
-                all_success = false;
-                continue;
-            }
-
-            // Safety check: verify old_oid matches (if provided)
-            if let Some(expected_old) = &update.old_oid
-                && let Ok(current_ref) = refdb.read(&update.name).await
-                && let Some(current_oid) = &current_ref.oid
-            {
-                let current_oid_str = current_oid.to_hex();
-                // The lease survives `force_with_lease` — that mode exists to keep
-                // this check while dropping the ancestry one. Plain `force` still
-                // bypasses it. Applies to deletes too: "delete it, but only if
-                // nobody else moved it" is the same guarantee.
-                if &current_oid_str != expected_old && (!req.force || req.force_with_lease) {
-                    tracing::warn!(
-                        "Ref delete rejected for '{}': expected {}, got {}",
-                        update.name,
-                        expected_old,
-                        current_oid_str
-                    );
-                    results.push(RefUpdateResult {
-                        ref_name: update.name.clone(),
-                        success: false,
-                        error: Some("ref changed since last fetch".to_string()),
-                    });
-                    all_success = false;
-                    continue;
-                }
-            }
-
-            // Verify ref exists before deleting
-            match refdb.read(&update.name).await {
-                Ok(_) => {}
-                Err(_) => {
-                    tracing::warn!("Ref '{}' does not exist, cannot delete", update.name);
-                    results.push(RefUpdateResult {
-                        ref_name: update.name.clone(),
-                        success: false,
-                        error: Some(format!("ref '{}' does not exist", update.name)),
-                    });
-                    all_success = false;
-                    continue;
-                }
-            }
-
             // Delete the ref
             match refdb.delete(&update.name).await {
                 Ok(_) => {
@@ -753,75 +821,6 @@ pub async fn update_refs(
             continue;
         }
 
-        // Check if old_oid matches (if provided)
-        if let Some(expected_old) = &update.old_oid
-            && let Ok(current_ref) = refdb.read(&update.name).await
-            && let Some(current_oid) = &current_ref.oid
-        {
-            let current_oid_str = current_oid.to_hex();
-            // The lease survives `force_with_lease` — that mode exists to keep
-            // this check while dropping the ancestry one. Plain `force` still
-            // bypasses it. Applies to deletes too: "delete it, but only if
-            // nobody else moved it" is the same guarantee.
-            if &current_oid_str != expected_old && (!req.force || req.force_with_lease) {
-                tracing::warn!(
-                    "Ref update rejected: expected {}, got {}",
-                    expected_old,
-                    current_oid_str
-                );
-                results.push(RefUpdateResult {
-                    ref_name: update.name.clone(),
-                    success: false,
-                    error: Some("non-fast-forward".to_string()),
-                });
-                all_success = false;
-                continue;
-            }
-        }
-
-        // Ancestry check: when neither force mode is set and the ref already
-        // exists, require that the new commit is a descendant of the current
-        // tip (fast-forward only). `force_with_lease` waives exactly this and
-        // nothing else — the CAS above still applies.
-        if !req.force
-            && !req.force_with_lease
-            && !update.delete
-            && let Ok(current_ref) = refdb.read(&update.name).await
-            && let Some(current_oid) = &current_ref.oid
-        {
-            let new_oid_parsed =
-                Oid::from_hex(&update.new_oid).map_err(|_| StatusCode::BAD_REQUEST)?;
-            let lca = LcaFinder::new(Arc::clone(&odb));
-            match lca.is_ancestor(current_oid, &new_oid_parsed).await {
-                Ok(true) => {} // fast-forward: current is ancestor of new — allowed
-                Ok(false) => {
-                    tracing::warn!(
-                        "Non-fast-forward push rejected for '{}': {} is not ancestor of {}",
-                        update.name,
-                        current_oid.to_hex(),
-                        update.new_oid
-                    );
-                    results.push(RefUpdateResult {
-                        ref_name: update.name.clone(),
-                        success: false,
-                        error: Some("non-fast-forward".to_string()),
-                    });
-                    all_success = false;
-                    continue;
-                }
-                Err(e) => {
-                    tracing::error!("Ancestry check failed for '{}': {}", update.name, e);
-                    results.push(RefUpdateResult {
-                        ref_name: update.name.clone(),
-                        success: false,
-                        error: Some(format!("ancestry check failed: {}", e)),
-                    });
-                    all_success = false;
-                    continue;
-                }
-            }
-        }
-
         // Capture the pre-write OID for reflog
         let pre_write_oid = match refdb.read(&update.name).await {
             Ok(current_ref) => current_ref.oid,
@@ -829,36 +828,6 @@ pub async fn update_refs(
         };
 
         let new_oid = Oid::from_hex(&update.new_oid).map_err(|_| StatusCode::BAD_REQUEST)?;
-
-        // B3: server-enforced file locking. Reject the push if any commit
-        // between the current tip (pre_write_oid) and new_oid touches a path
-        // locked by someone other than the pusher. check_push_locks
-        // short-circuits before any tree walk when the repo has zero locks.
-        let pusher = auth_user.as_ref().map(|u| u.user_id.as_str());
-        match crate::locks::check_push_locks(
-            &state,
-            &repo,
-            &repo_path,
-            &odb,
-            pre_write_oid,
-            new_oid,
-            pusher,
-        )
-        .await
-        {
-            Ok(Some(lock_error)) => {
-                tracing::warn!("Push to '{}' rejected: {}", update.name, lock_error);
-                results.push(RefUpdateResult {
-                    ref_name: update.name.clone(),
-                    success: false,
-                    error: Some(lock_error),
-                });
-                all_success = false;
-                continue;
-            }
-            Ok(None) => {}
-            Err(status) => return Err(status),
-        }
 
         // Update the ref
         let ref_update = Ref::new_direct(update.name.clone(), new_oid);

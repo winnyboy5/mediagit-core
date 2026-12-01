@@ -154,7 +154,17 @@ async fn checkout_entry_differential(
     full_path: &Path,
     oid: &Oid,
     mode: FileMode,
+    stat: Option<&crate::StatCache>,
+    rel: &str,
 ) -> Result<bool> {
+    // BUG-039: a stat-cache hit (size, mtime, file id, change time, not racy)
+    // already says what the file hashes to, so it need not be read again.
+    if matches!(mode, FileMode::Regular | FileMode::Executable)
+        && let Ok(meta) = fs::symlink_metadata(full_path)
+        && stat.is_some_and(|c| c.lookup(rel, &meta) == Some(*oid))
+    {
+        return Ok(false);
+    }
     if matches!(mode, FileMode::Regular | FileMode::Executable)
         && full_path.exists()
         && let Ok(metadata) = fs::metadata(full_path)
@@ -339,6 +349,115 @@ impl<'a> CheckoutManager<'a> {
         })
     }
 
+    /// Check every target path (unsafe names, case collisions) before any
+    /// delete, rename or write, so a refused checkout touches nothing.
+    fn validate_targets<'p>(&self, paths: impl Iterator<Item = &'p PathBuf> + Clone) -> Result<()> {
+        detect_case_collisions(&self.repo_root, paths.clone())?;
+        for p in paths {
+            worktree_path(&self.repo_root, p)?;
+        }
+        Ok(())
+    }
+
+    /// BUG-011. For each old path that is the same file as a target path on a
+    /// case-insensitive filesystem (equal under case folding, different exact
+    /// spelling), give the file and its folders the target's spelling before
+    /// the writes, by renaming one path component at a time (a case-only
+    /// rename keeps the content). Nothing is removed, so if a later write
+    /// fails the path still holds the file. Returns the old paths handled.
+    /// Targets must be validated already.
+    fn move_case_twins(&self, old: &[PathBuf], targets: &HashSet<PathBuf>) -> Result<Vec<PathBuf>> {
+        if old.is_empty() {
+            return Ok(Vec::new());
+        }
+        let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let by_fold: std::collections::HashMap<String, &PathBuf> = targets
+            .iter()
+            .map(|t| (norm(t).to_lowercase(), t))
+            .collect();
+        // Only a pair whose spelling differs needs the filesystem at all.
+        let pairs: Vec<(&PathBuf, &PathBuf)> = old
+            .iter()
+            .filter_map(|o| {
+                let t = by_fold.get(&norm(o).to_lowercase())?;
+                (norm(o) != norm(t)).then_some((o, *t))
+            })
+            .collect();
+        if pairs.is_empty() || !fs_is_case_insensitive(&self.repo_root) {
+            return Ok(Vec::new());
+        }
+        let mut handled = Vec::new();
+        for (o, t) in pairs {
+            let (Ok(from), Ok(_)) = (
+                worktree_path(&self.repo_root, o),
+                worktree_path(&self.repo_root, t),
+            ) else {
+                continue;
+            };
+            if !from.exists() {
+                continue;
+            }
+            // Parents first: `Art/x` becomes `art/x`, then the file name.
+            let mut new_prefix = PathBuf::new();
+            for (a, b) in o.components().zip(t.components()) {
+                let here_old = self.repo_root.join(&new_prefix).join(a.as_os_str());
+                let here_new = self.repo_root.join(&new_prefix).join(b.as_os_str());
+                if a != b {
+                    // The fold above is Rust's, not the filesystem's (Kelvin
+                    // sign vs k): never replace a file that is not this one.
+                    if here_new.exists()
+                        && crate::stat_cache::file_id(&here_new)
+                            != crate::stat_cache::file_id(&here_old)
+                    {
+                        anyhow::bail!(
+                            "Cannot rename {} to {}: a different file already has that name",
+                            here_old.display(),
+                            here_new.display()
+                        );
+                    }
+                    fs::rename(&here_old, &here_new).with_context(|| {
+                        format!(
+                            "Failed to rename {} to {}",
+                            here_old.display(),
+                            here_new.display()
+                        )
+                    })?;
+                }
+                new_prefix.push(b.as_os_str());
+            }
+            handled.push(o.clone());
+        }
+        Ok(handled)
+    }
+
+    /// [`Self::move_case_twins`] for a checkout without an old tree: the old
+    /// candidates are the files the clean-up would delete. When the tracked
+    /// set is known, only it is compared and the working tree is not walked
+    /// unless a case-only pair really exists.
+    fn move_case_twins_on_disk(&self, targets: &HashSet<PathBuf>) -> Result<()> {
+        let norm = |p: &Path| p.to_string_lossy().replace('\\', "/");
+        let normalized: HashSet<String> = targets.iter().map(|p| norm(p)).collect();
+        let stale: Vec<PathBuf> = match &self.deletable {
+            Some(tracked) => tracked
+                .iter()
+                .filter(|n| !normalized.contains(n.as_str()))
+                .map(PathBuf::from)
+                .filter(|f| self.sparse.is_included(f))
+                .collect(),
+            None => {
+                if !fs_is_case_insensitive(&self.repo_root) {
+                    return Ok(());
+                }
+                self.list_working_directory_files()?
+                    .into_iter()
+                    .filter(|f| !normalized.contains(&norm(f)) && self.sparse.is_included(f))
+                    .collect()
+            }
+        };
+        self.move_case_twins(&stale, targets)?;
+        Ok(())
+    }
+
     /// Clean working directory, removing files not in target set
     fn clean_working_directory(&self, target_files: &HashSet<PathBuf>) -> Result<()> {
         debug!("Cleaning working directory");
@@ -353,6 +472,7 @@ impl<'a> CheckoutManager<'a> {
         // Get all files in working directory (excluding .mediagit)
         let existing_files = self.list_working_directory_files()?;
 
+        let mut removed: Vec<PathBuf> = Vec::new();
         for file in existing_files {
             // Normalize existing file path for comparison
             let file_normalized = file.to_string_lossy().replace('\\', "/");
@@ -383,12 +503,12 @@ impl<'a> CheckoutManager<'a> {
                     fs::remove_file(&file_path).with_context(|| {
                         format!("Failed to remove file: {}", file_path.display())
                     })?;
+                    removed.push(file_path);
                 }
             }
         }
 
-        // Remove empty directories
-        self.remove_empty_directories()?;
+        self.remove_emptied_parents(&removed);
 
         Ok(())
     }
@@ -429,111 +549,19 @@ impl<'a> CheckoutManager<'a> {
 
         Ok(())
     }
-
-    /// Remove empty directories in working tree
-    ///
-    /// Recursively removes all empty directories to match Git behavior.
-    /// Directories are only removed if they contain no files and no non-empty subdirectories.
-    fn remove_empty_directories(&self) -> Result<()> {
-        // Improved: Recursively clean until no more empty dirs
-        // Multiple passes handle nested empty directories
-        loop {
-            let mut removed_any = false;
-            self.try_remove_empty_dirs(&self.repo_root, &mut removed_any)?;
-
-            if !removed_any {
-                break; // No more empty dirs to remove
-            }
-        }
-        Ok(())
-    }
-
-    /// Try to remove empty directories recursively
-    ///
-    /// Returns true if directory still exists (has contents or couldn't be removed)
-    fn try_remove_empty_dirs(&self, dir: &Path, removed_any: &mut bool) -> Result<bool> {
-        if !dir.exists() || !dir.is_dir() {
-            return Ok(false); // Directory doesn't exist
-        }
-
-        // Don't try to remove the repo root
-        if dir == self.repo_root {
-            // But still process its contents
-            // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- local worktree walk
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let path = entry.path();
-
-                // Skip .mediagit directory
-                if path.file_name().and_then(|n| n.to_str()) == Some(".mediagit") {
-                    continue;
+    /// Remove the folders a checkout emptied: walk up from each removed file
+    /// and stop at the first folder that still holds anything. Folders that
+    /// were already empty (made by the user) are never touched.
+    fn remove_emptied_parents(&self, removed: &[PathBuf]) {
+        for file in removed {
+            let mut dir = file.parent();
+            while let Some(d) = dir {
+                if d == self.repo_root || fs::remove_dir(d).is_err() {
+                    break;
                 }
-
-                if path.is_dir() {
-                    self.try_remove_empty_dirs(&path, removed_any)?;
-                }
+                debug!("Removed emptied directory: {}", d.display());
+                dir = d.parent();
             }
-            return Ok(true); // Repo root always "has contents"
-        }
-
-        let mut has_contents = false;
-
-        // First pass: recursively process subdirectories
-        // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- local worktree walk
-        let entries: Vec<_> = fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
-
-        for entry in &entries {
-            let path = entry.path();
-
-            // Skip .mediagit directory
-            if path.file_name().and_then(|n| n.to_str()) == Some(".mediagit") {
-                continue;
-            }
-
-            if path.is_dir() {
-                // Recursively try to remove subdirectories
-                if self.try_remove_empty_dirs(&path, removed_any)? {
-                    has_contents = true;
-                }
-            } else {
-                // Directory contains files
-                has_contents = true;
-            }
-        }
-
-        // Remove directory if empty (re-check after subdirectory processing)
-        if !has_contents {
-            // On Windows, there can be timing issues with file handles
-            // Retry a few times with small delays
-            let mut attempts = 0;
-            const MAX_ATTEMPTS: u32 = 3;
-
-            loop {
-                match fs::remove_dir(dir) {
-                    Ok(_) => {
-                        debug!("Removed empty directory: {}", dir.display());
-                        *removed_any = true;
-                        return Ok(false); // Successfully removed
-                    }
-                    Err(e) => {
-                        attempts += 1;
-                        if attempts >= MAX_ATTEMPTS {
-                            // Log but don't fail (might be permission issue or file locks)
-                            debug!(
-                                "Failed to remove empty directory {} after {} attempts: {}",
-                                dir.display(),
-                                attempts,
-                                e
-                            );
-                            return Ok(true); // Still has directory (couldn't remove)
-                        }
-                        // Small delay before retry (Windows file handle release)
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                    }
-                }
-            }
-        } else {
-            Ok(true) // Has contents
         }
     }
 
@@ -590,17 +618,25 @@ impl<'a> CheckoutManager<'a> {
 
         let semaphore = Arc::new(Semaphore::new(checkout_parallelism()));
         let mut tasks: JoinSet<Result<bool>> = JoinSet::new();
+        let stat = differential.then(|| Arc::new(crate::StatCache::load(&self.repo_root)));
 
         for (full_path, oid, mode) in entries {
             let sem = semaphore.clone();
             let odb = self.odb.clone();
+            let stat = stat.clone();
+            let rel = full_path
+                .strip_prefix(&self.repo_root)
+                .unwrap_or(&full_path)
+                .to_string_lossy()
+                .into_owned();
             tasks.spawn(async move {
                 let _permit = sem
                     .acquire_owned()
                     .await
                     .map_err(|_| anyhow::anyhow!("checkout semaphore closed"))?;
                 if differential {
-                    checkout_entry_differential(&odb, &full_path, &oid, mode).await
+                    checkout_entry_differential(&odb, &full_path, &oid, mode, stat.as_deref(), &rel)
+                        .await
                 } else {
                     write_entry_to_disk(&odb, &full_path, &oid, mode).await?;
                     Ok(true)
@@ -688,6 +724,12 @@ impl<'a> CheckoutManager<'a> {
         let file_paths: HashSet<PathBuf> = flat.keys().cloned().collect();
         let entries: Vec<(PathBuf, Oid, FileMode)> =
             flat.into_iter().map(|(p, (o, m))| (p, o, m)).collect();
+        // Validate everything before the first change to the working tree.
+        self.validate_targets(file_paths.iter())?;
+        // BUG-011: the old spelling of a case-only rename is the same file as
+        // the new one; move it before the writes, since the clean-up that
+        // follows them would otherwise delete the file just written.
+        self.move_case_twins_on_disk(&file_paths)?;
         let files_updated = self.run_parallel_writes(entries, true).await?;
         Ok((file_paths, files_updated))
     }
@@ -895,8 +937,18 @@ impl<'a> CheckoutManager<'a> {
             }
         }
 
+        // Validate every path about to be written before the first change.
+        self.validate_targets(
+            to_add
+                .iter()
+                .chain(to_modify.iter())
+                .map(|(p, _, _)| p)
+                .collect::<Vec<_>>()
+                .into_iter(),
+        )?;
+
         // Files not in target tree - delete.
-        let mut to_delete = Vec::new();
+        let mut stale: Vec<(PathBuf, PathBuf)> = Vec::new();
         for path in from_files.keys() {
             if !to_files.contains_key(path) {
                 // An unsafe path in the tree we are leaving was never written,
@@ -906,17 +958,28 @@ impl<'a> CheckoutManager<'a> {
                     continue;
                 };
                 if full_path.exists() {
-                    to_delete.push(full_path);
+                    stale.push((path.clone(), full_path));
                 }
             }
         }
+
+        // BUG-011: a case-only rename is one file under two spellings; move
+        // it to the new spelling instead of deleting it after the write.
+        let target_keys: HashSet<PathBuf> = to_files.keys().cloned().collect();
+        let stale_rel: Vec<PathBuf> = stale.iter().map(|(r, _)| r.clone()).collect();
+        let moved = self.move_case_twins(&stale_rel, &target_keys)?;
+        let to_delete: Vec<PathBuf> = stale
+            .into_iter()
+            .filter(|(r, _)| !moved.contains(r))
+            .map(|(_, f)| f)
+            .collect();
 
         // Parallel I/O phases (bounded by MEDIAGIT_CHECKOUT_PARALLELISM).
         // First error in any phase aborts that phase's remaining tasks and
         // fails the whole checkout.
         let files_added = self.run_parallel_writes(to_add, false).await?;
         let files_modified = self.run_parallel_writes(to_modify, false).await?;
-        let files_deleted = self.run_parallel_deletes(to_delete).await?;
+        let files_deleted = self.run_parallel_deletes(to_delete.clone()).await?;
 
         let mut stats = CheckoutStats {
             files_added,
@@ -926,8 +989,7 @@ impl<'a> CheckoutManager<'a> {
             elapsed_ms: 0,
         };
 
-        // Clean up empty directories
-        self.remove_empty_directories()?;
+        self.remove_emptied_parents(&to_delete);
 
         stats.elapsed_ms = start.elapsed().as_millis() as u64;
 
@@ -1095,19 +1157,27 @@ where
 
 /// Pairs of paths that differ only by case. Pure, so it is testable on a
 /// case-sensitive filesystem where the collision could never be observed.
-fn case_only_collisions<'a, I>(paths: I) -> Vec<(PathBuf, PathBuf)>
+///
+/// The one folding rule used everywhere (checkout, commit, fsck): the whole
+/// path string is compared after `str::to_lowercase` (Unicode lowercase, not
+/// the NTFS upcase table and not Unicode normalisation).
+pub fn case_only_collisions<I, P>(paths: I) -> Vec<(PathBuf, PathBuf)>
 where
-    I: Iterator<Item = &'a PathBuf>,
+    I: Iterator<Item = P>,
+    P: AsRef<Path>,
 {
     let mut seen: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
     let mut collisions = Vec::new();
     for path in paths {
+        let path = path.as_ref();
         let key = path.to_string_lossy().to_lowercase();
         match seen.get(&key) {
-            Some(existing) if existing != path => collisions.push((existing.clone(), path.clone())),
+            Some(existing) if existing != path => {
+                collisions.push((existing.clone(), path.to_path_buf()))
+            }
             Some(_) => {}
             None => {
-                seen.insert(key, path.clone());
+                seen.insert(key, path.to_path_buf());
             }
         }
     }
@@ -2227,7 +2297,11 @@ mod tests {
         for good in ["a_good.txt", "z_good.txt"] {
             tree.add_entry(TreeEntry::new(good.to_string(), FileMode::Regular, blob));
         }
-        let tree_oid = tree.write(&odb).await?;
+        // Bypass `Tree::serialize`: it now refuses these names (BUG-008), and
+        // this test is about a tree written by an older or hostile peer.
+        let tree_oid = odb
+            .write(ObjectType::Tree, &crate::format::serialize(&tree)?)
+            .await?;
         let commit = Commit::new(
             tree_oid,
             Signature::now("Test".to_string(), "test@example.com".to_string()),
@@ -2485,7 +2559,8 @@ mod overlap_split_parity_tests {
         ));
         let root_oid = root.write(&odb).await?;
         let commit = Commit::new(root_oid, sig(), sig(), "collision".to_string());
-        let commit_oid = commit.write(&odb).await?;
+        // Raw write: `Commit::write` refuses a newly introduced case pair.
+        let commit_oid = odb.write(ObjectType::Commit, &commit.serialize()?).await?;
 
         let repo = TempDir::new()?;
         let mgr = CheckoutManager::new(&odb, repo.path());
@@ -2513,5 +2588,43 @@ mod overlap_split_parity_tests {
             assert!(err.is_ok(), "case-sensitive fs: both paths are distinct");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod case_twin_tests {
+    use super::*;
+    use mediagit_storage::LocalBackend;
+    use std::sync::Arc;
+
+    /// DL-6: `to_lowercase` folds the Kelvin sign (U+212A) to `k`, but NTFS
+    /// keeps `\u{212A}.txt` and `k.txt` apart. Renaming one onto the other
+    /// would replace a distinct file; the move must refuse and touch nothing.
+    #[tokio::test]
+    async fn case_twin_rename_refuses_a_distinct_existing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        if !fs_is_case_insensitive(&root) {
+            return;
+        }
+        let kelvin = root.join("\u{212A}.txt");
+        let plain = root.join("k.txt");
+        fs::write(&kelvin, "kelvin").unwrap();
+        fs::write(&plain, "plain").unwrap();
+        if fs::read_to_string(&kelvin).unwrap() != "kelvin" {
+            return; // this filesystem folds the Kelvin sign: they are one file
+        }
+
+        let storage: Arc<dyn mediagit_storage::StorageBackend> =
+            Arc::new(LocalBackend::new(tmp.path().join("odb")).await.unwrap());
+        let odb = ObjectDatabase::new(storage, 100);
+        let mgr = CheckoutManager::new(&odb, &root);
+        let targets: HashSet<PathBuf> = [PathBuf::from("k.txt")].into();
+        let res = mgr.move_case_twins(&[PathBuf::from("\u{212A}.txt")], &targets);
+
+        assert!(res.is_err(), "rename onto a distinct file was allowed");
+        assert_eq!(fs::read_to_string(&plain).unwrap(), "plain");
+        assert_eq!(fs::read_to_string(&kelvin).unwrap(), "kelvin");
     }
 }

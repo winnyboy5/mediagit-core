@@ -8,6 +8,15 @@ use super::*;
 /// delta-chain depth) — every chunk of the previous version's manifest gets
 /// a full `get_chunk` reconstruction. Override via
 /// `MEDIAGIT_SIMILARITY_SEED_MAX_CHUNKS`.
+/// Is this `storage.get` failure the plain "object does not exist" answer?
+/// Every backend words it the same way (local, mock, GCS: `object not found:
+/// <key>`; MinIO/S3: `NoSuchKey: object not found`; Azure: typed
+/// `StorageError::NotFound`, same Display). Anything else is some other
+/// failure and gets a probe before being believed.
+fn is_plain_not_found(e: &anyhow::Error) -> bool {
+    format!("{e:#}").to_lowercase().contains("object not found")
+}
+
 fn similarity_seed_max_chunks() -> usize {
     match std::env::var("MEDIAGIT_SIMILARITY_SEED_MAX_CHUNKS") {
         Ok(v) => v.parse::<usize>().unwrap_or_else(|_| {
@@ -42,6 +51,72 @@ fn compress_permits() -> &'static tokio::sync::Semaphore {
     })
 }
 
+/// Decompress a stored chunk-delta payload and apply it to `base`.
+///
+/// `max_result` refuses a delta that declares a bigger result BEFORE any output
+/// buffer is allocated. Pass a chunk-sized bound for a payload from a remote.
+fn apply_stored_delta(
+    smart: &Option<Arc<SmartCompressor>>,
+    compressor: &Arc<dyn Compressor>,
+    base: &[u8],
+    payload: &[u8],
+    max_result: usize,
+) -> anyhow::Result<Vec<u8>> {
+    let delta_bytes = if let Some(smart) = smart {
+        smart.decompress_typed(payload)
+    } else {
+        compressor.decompress(payload)
+    }
+    .map_err(|e| anyhow::anyhow!("Failed to decompress chunk delta: {}", e))?;
+    let delta = Delta::from_bytes(&delta_bytes)
+        .map_err(|e| anyhow::anyhow!("Failed to parse chunk delta: {}", e))?;
+    if delta.result_size > max_result {
+        anyhow::bail!(
+            "chunk delta declares a {} byte result, larger than a chunk ({} bytes)",
+            delta.result_size,
+            max_result
+        );
+    }
+    DeltaDecoder::apply(base, &delta)
+        .map_err(|e| anyhow::anyhow!("Failed to apply chunk delta: {}", e))
+}
+
+/// Delta-encode `target` against `base` on a blocking thread.
+///
+/// The CLI runs `add` on a current-thread runtime, so encoding inline (zstd
+/// level 19 with the base as dictionary, ~0.6 s per 1.3 MB chunk) ran every
+/// chunk's encode back to back on the one thread that also drives all I/O
+/// (BUG-018: 165 s for a 269 MB safetensors). Output bytes are unchanged.
+/// Returns the serialized delta and its size ratio; when an XP encode is
+/// rejected by `threshold` it falls back to the dictionary codec.
+pub(crate) async fn encode_delta_blocking(
+    base: Arc<Vec<u8>>,
+    target: Vec<u8>,
+    xp: Option<(u8, u8)>,
+    threshold: f64,
+) -> anyhow::Result<(Vec<u8>, f64)> {
+    let _permit = compress_permits()
+        .acquire()
+        .await
+        .map_err(|e| anyhow::anyhow!("delta permit: {}", e))?;
+    tokio::task::spawn_blocking(move || {
+        let ratio = |b: &[u8]| b.len() as f64 / target.len() as f64;
+        let mut bytes = match xp {
+            Some((w, phase)) => DeltaEncoder::encode_xor_planes(&base, &target, w, phase),
+            None => DeltaEncoder::encode(&base, &target),
+        }
+        .to_bytes();
+        // XP rejected: try the dictionary codec against the same base.
+        if xp.is_some() && ratio(&bytes) >= threshold {
+            bytes = DeltaEncoder::encode(&base, &target).to_bytes();
+        }
+        let r = ratio(&bytes);
+        (bytes, r)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("delta encode task: {}", e))
+}
+
 /// Whether `chunk` takes part in chunk-delta: it may be nominated a delta base
 /// and, if later chunks pick it, must be reachable in `base_chunk_cache`.
 /// Single source of truth for the producer's similarity step AND the cache
@@ -53,7 +128,10 @@ fn is_delta_candidate(
     comp_type: CompressionObjectType,
 ) -> bool {
     use crate::chunking::{ChunkType, CodecHint};
-    if !delta_enabled || chunk.data.len() < 4096 {
+    // A remote refuses a chunk delta whose result is over PREALLOC_LIMIT
+    // (SEC-5), and unsplit atoms/elements can be bigger: store those whole.
+    if !delta_enabled || chunk.data.len() < 4096 || chunk.data.len() > crate::delta::PREALLOC_LIMIT
+    {
         return false;
     }
     let is_store_video_chunk = if chunk.codec_hint == CodecHint::Unknown {
@@ -333,7 +411,10 @@ impl ObjectDatabase {
         min_similarity: f64,
         size_ratio_threshold: f64,
     ) -> anyhow::Result<bool> {
-        if !self.delta_enabled || chunk.data.len() < 4096 {
+        if !self.delta_enabled
+            || chunk.data.len() < 4096
+            || chunk.data.len() > crate::delta::PREALLOC_LIMIT
+        {
             return Ok(false);
         }
 
@@ -468,7 +549,7 @@ impl ObjectDatabase {
                         // Drop the registration too, or the guard would refuse a
                         // legitimate delta for this chunk later in the same run.
                         rollback_delta_pair(&self.delta_written_pairs, chunk.id, base_id).await;
-                        return Err(anyhow::anyhow!("Failed to store chunk delta meta: {}", e));
+                        return Err(e.context("Failed to store chunk delta meta"));
                     }
 
                     if let Err(e) = self.storage.put(&delta_key, &compressed_delta).await {
@@ -1650,27 +1731,13 @@ impl ObjectDatabase {
                                     let _encode_timer = std::time::Instant::now();
                                     let threshold =
                                         delta_ratio_threshold(chunk.codec_hint, chunk.chunk_type);
-                                    let delta = match xp_params {
-                                        Some((w, phase)) => DeltaEncoder::encode_xor_planes(
-                                            &base_data,
-                                            &chunk.data,
-                                            w,
-                                            phase,
-                                        ),
-                                        None => DeltaEncoder::encode(&base_data, &chunk.data),
-                                    };
-                                    let mut delta_bytes = delta.to_bytes();
-                                    let mut delta_ratio =
-                                        delta_bytes.len() as f64 / chunk.data.len() as f64;
-                                    // XP rejected: try the dictionary codec against the
-                                    // same base before giving up (never run when XP won,
-                                    // so the fast path pays nothing).
-                                    if xp_params.is_some() && delta_ratio >= threshold {
-                                        delta_bytes = DeltaEncoder::encode(&base_data, &chunk.data)
-                                            .to_bytes();
-                                        delta_ratio =
-                                            delta_bytes.len() as f64 / chunk.data.len() as f64;
-                                    }
+                                    let (delta_bytes, delta_ratio) = encode_delta_blocking(
+                                        base_data.clone(),
+                                        chunk.data.clone(),
+                                        xp_params,
+                                        threshold,
+                                    )
+                                    .await?;
                                     crate::add_phases::record(
                                         crate::add_phases::Phase::DeltaEncode,
                                         _encode_timer.elapsed(),
@@ -2114,6 +2181,14 @@ impl ObjectDatabase {
     /// the whole-pack checksum is not re-verified per read (it is still checked
     /// by fsck and on pack import). If the same oid is packed more than once, a
     /// copy that fails its hash falls through to the next one.
+    /// Does a pack hold an intact copy of `oid`? Loose copies are ignored, so
+    /// this answers "would the object survive losing its loose file?".
+    pub async fn packed_copy_is_intact(&self, oid: &Oid) -> bool {
+        self.read_from_packs(oid)
+            .await
+            .is_ok_and(|d| Oid::hash(&d) == *oid)
+    }
+
     pub(super) async fn read_from_packs(&self, oid: &Oid) -> anyhow::Result<Vec<u8>> {
         debug!(oid = %oid, "Searching for object in pack files");
 
@@ -2812,8 +2887,26 @@ impl ObjectDatabase {
         let key = oid.to_hex();
         let storage_data = match self.storage.get(&key).await {
             Ok(data) => data,
-            Err(_) => {
-                // Loose object not found - fallback to pack files
+            Err(e) => {
+                // A plain not-found (the normal case for a packed object) goes
+                // straight to the packs: no extra probe. Any other failure
+                // gets one existence probe: a key that is absent still falls
+                // back to the packs; a key that is present but unreadable (I/O
+                // error, lock, EMFILE) is an error, not "not found" -- though
+                // an intact pack copy still serves the read.
+                if !is_plain_not_found(&e) {
+                    let present = self.storage.exists(&key).await.map_err(|x| {
+                        anyhow::anyhow!("object {oid} could not be read ({e}) or probed ({x})")
+                    })?;
+                    if present {
+                        return match self.read_packed_object(oid).await {
+                            Ok(data) => Ok(data),
+                            Err(_) => {
+                                Err(e.context(format!("object {oid} is present but unreadable")))
+                            }
+                        };
+                    }
+                }
                 debug!(oid = %oid, "Loose object not found, trying pack files");
                 return self.read_packed_object(oid).await;
             }
@@ -3229,13 +3322,26 @@ impl ObjectDatabase {
                     }
                 }
             }
-            Err(_) => self.read_from_packs(&base_id).await.map_err(|e| {
-                anyhow::anyhow!(
-                    "Failed to read base chunk {}: not found loose or in packs: {}",
-                    base_id,
-                    e
-                )
-            })?,
+            Err(e) => {
+                // Same rule as `read`: a present but unreadable base chunk is
+                // an error, not a reason to look in the packs.
+                if !is_plain_not_found(&e) && self.storage.exists(&base_key).await? {
+                    return match self.read_from_packs(&base_id).await {
+                        Ok(d) => Ok(d),
+                        Err(_) => {
+                            Err(e
+                                .context(format!("base chunk {base_id} is present but unreadable")))
+                        }
+                    };
+                }
+                self.read_from_packs(&base_id).await.map_err(|e| {
+                    anyhow::anyhow!(
+                        "Failed to read base chunk {}: not found loose or in packs: {}",
+                        base_id,
+                        e
+                    )
+                })?
+            }
         };
 
         // ST-1: verify the base chunk before building on it.
@@ -3286,17 +3392,14 @@ impl ObjectDatabase {
             // hop per chain link so prefetched chunks overlap.
             let smart_comp = self.smart_compressor.clone();
             let compressor = self.compressor.clone();
-            current = run_cpu(current.len(), move || -> anyhow::Result<Vec<u8>> {
-                let delta_bytes = if let Some(smart_comp) = &smart_comp {
-                    smart_comp.decompress_typed(&compressed_delta)
-                } else {
-                    compressor.decompress(&compressed_delta)
-                }
-                .map_err(|e| anyhow::anyhow!("Failed to decompress chunk delta: {}", e))?;
-                let delta = Delta::from_bytes(&delta_bytes)
-                    .map_err(|e| anyhow::anyhow!("Failed to parse chunk delta: {}", e))?;
-                DeltaDecoder::apply(&current, &delta)
-                    .map_err(|e| anyhow::anyhow!("Failed to apply chunk delta: {}", e))
+            current = run_cpu(current.len(), move || {
+                apply_stored_delta(
+                    &smart_comp,
+                    &compressor,
+                    &current,
+                    &compressed_delta,
+                    usize::MAX,
+                )
             })
             .await??;
             if current.len() as u64 > MAX_OBJECT_SIZE {
@@ -3679,8 +3782,9 @@ impl ObjectDatabase {
     /// stored — otherwise reads will fail until the base arrives.
     ///
     /// Refuses self-loops and writes that would create a cycle in the local
-    /// chunk-delta chain — caller should fall back to fetching the full
-    /// chunk via `chunks/<id>` in that case.
+    /// chunk-delta chain. Also refuses a delta whose base is not readable yet
+    /// or that does not rebuild `chunk_id`; the caller may set the first kind
+    /// aside and write it once the base is there.
     ///
     /// Stores the payload at `chunk-deltas/<chunk_id>` and the metadata
     /// (`base:<hex>`) at `chunk-deltas/<chunk_id>.meta`. Tolerates concurrent
@@ -3694,8 +3798,55 @@ impl ObjectDatabase {
         // Unlike the add-side writers, this path takes its base entirely on
         // trust from a remote, so it must not re-target — a delta payload is
         // bound to the exact base it was encoded against. Refusing with an
-        // error is correct here: callers (pull.rs) already fall back to
-        // fetching the full chunk when this returns Err.
+        // error is correct here: pull.rs sets such a delta aside and retries it
+        // once the base has arrived.
+        //
+        // SEC-5: the payload comes from a remote, so rebuild the chunk from it
+        // and check the id BEFORE anything is stored. A bad delta that went
+        // live made fsck red and blocked "restored" health checks, and was
+        // served on to other clients. A base that is not readable yet cannot
+        // be verified against; refuse (the caller may retry after the base lands).
+        // `context`, not a formatted string: the caller tells a local I/O
+        // failure from a missing base by the error type in the chain.
+        let base = self.get_chunk(base_id).await.map_err(|e| {
+            e.context(format!(
+                "cannot verify chunk delta {chunk_id}: base {base_id} unreadable"
+            ))
+        })?;
+        self.write_chunk_delta_over_base(chunk_id, base_id, compressed_delta_bytes, base)
+            .await
+    }
+
+    /// [`Self::write_chunk_delta`] for a caller that already holds the base's
+    /// bytes. The server needs this for a base stored in a cloud pack: the pack
+    /// index lives in the server, not here, so `get_chunk` cannot find it.
+    /// `base` must be the decompressed bytes of `base_id`.
+    pub async fn write_chunk_delta_over_base(
+        &self,
+        chunk_id: &Oid,
+        base_id: &Oid,
+        compressed_delta_bytes: &[u8],
+        base: Vec<u8>,
+    ) -> anyhow::Result<()> {
+        let smart = self.smart_compressor.clone();
+        let compressor = self.compressor.clone();
+        let payload = compressed_delta_bytes.to_vec();
+        let rebuilt = run_cpu(base.len(), move || {
+            apply_stored_delta(
+                &smart,
+                &compressor,
+                &base,
+                &payload,
+                crate::delta::PREALLOC_LIMIT,
+            )
+            .map(|d| Oid::hash(&d))
+        })
+        .await??;
+        if rebuilt != *chunk_id {
+            anyhow::bail!(
+                "refusing chunk delta: it rebuilds chunk {rebuilt}, not {chunk_id} (base {base_id})"
+            );
+        }
         // Through `commit_delta_pair`, like every other chunk-delta writer.
         //
         // This used to call `resolve_delta_base` against storage and then write,
@@ -3770,7 +3921,7 @@ impl ObjectDatabase {
                      keeping the in-memory edge so the depth guard stays conservative"
                 ),
             }
-            return Err(anyhow::anyhow!("Failed to store chunk delta: {}", e));
+            return Err(e.context("Failed to store chunk delta"));
         }
 
         Ok(())
@@ -3852,13 +4003,13 @@ async fn finalize_atomic_write(
         let _ = tokio::fs::remove_file(path).await;
         if let Err(retry_err) = tokio::fs::rename(tmp_path, path).await {
             let _ = tokio::fs::remove_file(tmp_path).await;
-            return Err(anyhow::anyhow!(
-                "Failed to rename {} to {}: {} (retry: {})",
+            // Keep the OS error in the chain (not just its text), so the CLI
+            // can say "in use" or "denied" in plain words (R-12).
+            return Err(anyhow::Error::new(retry_err).context(format!(
+                "Failed to rename {} to {} (first attempt: {first_err}; retried)",
                 tmp_path.display(),
                 path.display(),
-                first_err,
-                retry_err
-            ));
+            )));
         }
     }
     Ok(())
@@ -4457,6 +4608,65 @@ mod add_memory_tests {
 
     /// Chunks that can never be a delta base (H.264 frames, tiny chunks) must not
     /// occupy `base_chunk_cache`; eligible chunks (audio runs here) still must.
+    #[test]
+    fn chunk_over_the_remote_delta_cap_is_not_a_delta_candidate() {
+        let mk = |n: usize| crate::chunking::ContentChunk {
+            id: Oid::hash(b"x"),
+            data: vec![7u8; n],
+            offset: 0,
+            size: n,
+            chunk_type: crate::chunking::ChunkType::Generic,
+            perceptual_hash: None,
+            codec_hint: crate::chunking::CodecHint::Unknown,
+        };
+        let cap = crate::delta::PREALLOC_LIMIT;
+        assert!(is_delta_candidate(
+            true,
+            &mk(cap),
+            CompressionObjectType::Mp4
+        ));
+        assert!(!is_delta_candidate(
+            true,
+            &mk(cap + 1),
+            CompressionObjectType::Mp4
+        ));
+    }
+
+    /// SEC-5: the in-memory writer stores a chunk over the remote cap whole.
+    /// Two near-identical 65 MiB single-chunk versions would otherwise be a
+    /// delta whose result a remote refuses.
+    #[tokio::test]
+    async fn in_memory_chunk_over_the_delta_cap_is_stored_whole() {
+        let storage = StdArc::new(MockBackend::new());
+        let odb = ObjectDatabase::with_optimizations(
+            storage.clone(),
+            10_000_000,
+            Some(ChunkStrategy::Fixed {
+                size: 66 * 1024 * 1024,
+            }),
+            true,
+            0,
+        );
+        let mut content: Vec<u8> = (0..65 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        assert!(content.len() > crate::delta::PREALLOC_LIMIT);
+        let first = odb
+            .write_chunked(ObjectType::Blob, &content, "big.bin")
+            .await
+            .unwrap();
+        content[100] ^= 0xFF;
+        let second = odb
+            .write_chunked(ObjectType::Blob, &content, "big.bin")
+            .await
+            .unwrap();
+        assert_ne!(first, second);
+        let deltas = storage.list_objects("chunk-deltas/").await.unwrap();
+        assert!(
+            deltas.is_empty(),
+            "over-cap chunk stored as delta: {deltas:?}"
+        );
+        assert_eq!(odb.read(&second).await.unwrap(), content);
+    }
+
     #[tokio::test]
     async fn only_delta_candidates_enter_base_chunk_cache() {
         let (data, _) = crate::chunking::mp4_stream::tests::make_mp4(&[300_000; 3], 3000);
@@ -5017,5 +5227,52 @@ mod tensor_xp_tests {
                 ms[2]
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod encode_blocking_tests {
+    use super::*;
+
+    /// BUG-018: the encode must not run on the runtime thread. On a
+    /// current-thread runtime (the CLI's) a ticker task keeps advancing while
+    /// the encode runs only if the encode is off that thread.
+    #[tokio::test(flavor = "current_thread")]
+    async fn delta_encode_does_not_block_the_runtime_thread() {
+        let mut x = 0x2545F491u32;
+        let mut rnd = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    (x >> 8) as u8
+                })
+                .collect()
+        };
+        let base = Arc::new(rnd(1 << 22));
+        let mut target = base.to_vec();
+        target.extend(rnd(1 << 20));
+        let ticks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let t = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                t.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let start = std::time::Instant::now();
+        let (bytes, ratio) = encode_delta_blocking(base.clone(), target.clone(), None, 0.9)
+            .await
+            .unwrap();
+        let elapsed = start.elapsed();
+        ticker.abort();
+        // Output is the plain encoder's, byte for byte.
+        assert_eq!(bytes, DeltaEncoder::encode(&base, &target).to_bytes());
+        assert!(ratio < 1.0);
+        // Windows timers tick ~15 ms; demand one tick per 40 ms, at least 2.
+        let min = ((elapsed.as_millis() / 40) as usize).max(2);
+        let got = ticks.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(got >= min, "runtime starved: {got} ticks in {elapsed:?}");
     }
 }

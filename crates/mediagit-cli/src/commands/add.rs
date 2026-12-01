@@ -12,7 +12,7 @@ use clap::Parser;
 use mediagit_versioning::{
     ChunkStrategy, Commit, Index, IndexEntry, ObjectDatabase, ObjectType, Oid, RefDatabase, Tree,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,45 +38,48 @@ pub async fn stage_files_for_commit(paths: &[String], repo_root: &std::path::Pat
     // Load index
     let mut index = Index::load(&repo_root)?;
 
-    // Load HEAD for unchanged detection
-    let refdb = RefDatabase::new(&storage_path);
-    let head_files: Arc<std::collections::HashMap<std::path::PathBuf, Oid>> = {
-        let mut files = std::collections::HashMap::new();
-        if let Ok(head_oid) = refdb.resolve("HEAD").await
-            && let Ok(commit_data) = odb.read(&head_oid).await
-            && let Ok(commit) = mediagit_versioning::format::deserialize::<Commit>(&commit_data)
-            && let Ok(tree_data) = odb.read(&commit.tree).await
-            && let Ok(tree) = mediagit_versioning::format::deserialize::<Tree>(&tree_data)
-        {
-            for entry in tree.iter() {
-                files.insert(std::path::PathBuf::from(&entry.name), entry.oid);
-            }
-        }
-        Arc::new(files)
-    };
+    // Load the base tree for unchanged detection
+    let head_files = Arc::new(base_files(&repo_root, &storage_path, &odb).await?);
 
-    let index_files: Arc<std::collections::HashMap<std::path::PathBuf, (u64, Option<u64>)>> = {
+    let index_files: Arc<IndexStat> = {
         let mut map = std::collections::HashMap::new();
         for entry in index.entries() {
-            map.insert(entry.path.clone(), (entry.size, entry.mtime));
+            map.insert(entry.path.clone(), (entry.size, entry.mtime, entry.oid));
         }
         Arc::new(map)
     };
+
+    // A staged deletion is never "unchanged": a present file there is re-staged.
+    let unresolved: HashSet<PathBuf> = index
+        .unresolved_paths()
+        .into_iter()
+        .chain(index.deleted_paths().cloned())
+        .collect();
+    let stat = std::sync::Mutex::new(mediagit_versioning::StatCache::load(&repo_root));
 
     // Stage each path sequentially
     let mut added_count = 0u64;
     for path_str in paths {
         // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- local CLI arg
         let path = std::path::Path::new(path_str);
-        if path.is_file()
-            && let Ok(abs_path) = dunce::canonicalize(path)
-        {
+        if path.is_file() {
+            // Never skip an existing file just because it cannot be
+            // canonicalized (BUG-009): fall back to the plain absolute path.
+            let abs_path = match dunce::canonicalize(path).or_else(|_| std::path::absolute(path)) {
+                Ok(p) => p,
+                Err(e) => {
+                    crate::phash_index::flush(&repo_root).await;
+                    return Err(e.into());
+                }
+            };
             match AddCmd::process_single_file(
                 &abs_path,
                 &repo_root,
                 &odb,
                 &head_files,
                 &index_files,
+                &unresolved,
+                &stat,
                 true,
                 None,
             )
@@ -94,15 +97,87 @@ pub async fn stage_files_for_commit(paths: &[String], repo_root: &std::path::Pat
                     added_count += 1;
                 }
                 Ok((None, _)) => {} // unchanged, skip
-                Err(e) => return Err(e),
+                Err(e) => {
+                    crate::phash_index::flush(&repo_root).await;
+                    return Err(e);
+                }
             }
         }
     }
+    crate::phash_index::flush(&repo_root).await;
 
     // Save index
     index.save(&repo_root).context("Failed to save index")?;
+    let _ = stat.lock().unwrap().save();
 
     Ok(added_count)
+}
+
+/// Files of the tree the next commit builds on, for "unchanged" detection and
+/// deletions. That is HEAD, except during a rebase: `--continue` commits on
+/// top of the rebase's new parent while HEAD still names the branch being
+/// moved, so comparing with HEAD skipped edits that differ from the new parent.
+async fn base_files(
+    repo_root: &Path,
+    storage_path: &Path,
+    odb: &ObjectDatabase,
+) -> Result<HashMap<PathBuf, Oid>> {
+    let base = if super::rebase_state::RebaseState::in_progress(repo_root) {
+        Some(super::rebase_state::RebaseState::load(repo_root)?.new_parent)
+    } else {
+        RefDatabase::new(storage_path).resolve("HEAD").await.ok()
+    };
+    let mut files = HashMap::new();
+    if let Some(base_oid) = base
+        && let Ok(commit_data) = odb.read(&base_oid).await
+        && let Ok(commit) = mediagit_versioning::format::deserialize_exact::<Commit>(&commit_data)
+        && let Ok(tree_data) = odb.read(&commit.tree).await
+        && let Ok(tree) = mediagit_versioning::format::deserialize_exact::<Tree>(&tree_data)
+    {
+        for entry in tree.iter() {
+            files.insert(PathBuf::from(&entry.name), entry.oid);
+        }
+    }
+    Ok(files)
+}
+
+/// Per index path: size, mtime (stat cache) and staged oid.
+type IndexStat = HashMap<PathBuf, (u64, Option<u64>, Oid)>;
+
+/// What the next commit would hold for `path` today: the staged entry if any,
+/// else the base tree's. "Unchanged" means equal to this, not just to the base:
+/// an index entry that differs from the base must be overwritten.
+fn staged_or_base(
+    index_files: &IndexStat,
+    base: &HashMap<PathBuf, Oid>,
+    path: &Path,
+) -> Option<Oid> {
+    index_files
+        .get(path)
+        .map(|e| e.2)
+        .or_else(|| base.get(path).copied())
+}
+
+/// `--machine` data for `add`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct AddReport {
+    /// New files staged.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub added: u64,
+    /// Files already in HEAD that were re-staged with changes.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub modified: u64,
+    /// Deletions staged.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub deleted: u64,
+    /// Total size of the staged files.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub bytes: u64,
+    /// Unsafe (absolute or `..`) paths found in the staging area or the last
+    /// version and replaced or removed (BUG-008). Empty on a healthy repository.
+    pub repaired_unsafe_paths: Vec<String>,
 }
 
 /// Add file contents to the staging area
@@ -196,6 +271,122 @@ fn add_max_inflight_bytes() -> u64 {
     }
 }
 
+/// A file `add` cannot record under a repo-relative path (BUG-008/009).
+/// Carried as an `anyhow` error so the add loops can name it, carry on with
+/// the other files, and still exit non-zero at the end.
+#[derive(Debug)]
+struct Untrackable(String);
+
+impl std::fmt::Display for Untrackable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Untrackable {}
+
+/// Windows drops a trailing dot or space when it opens a name, so such a file
+/// cannot be read back by its own name and checkout would recreate it under a
+/// different one. Returns the reason in plain words.
+/// Which names a folder really holds, read once per folder (BUG-011).
+///
+/// `Path::exists` asks the filesystem, which on Windows and default macOS
+/// answers yes for `art/Hero.txt` when the file is now called `art/hero.txt`.
+/// Deleted-or-not must be decided by the exact stored name, folder by folder.
+#[derive(Default)]
+struct ExactNames {
+    folders:
+        std::collections::HashMap<PathBuf, Option<std::collections::HashSet<std::ffi::OsString>>>,
+}
+
+/// Only these mean "the folder is not there". Any other read error (access
+/// denied, too many open files, a dropped network drive) says nothing about
+/// the files in it, so it must never be read as "they were deleted".
+fn folder_is_absent(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    // 267 is ERROR_DIRECTORY: a file stands where the folder was.
+    matches!(e.kind(), NotFound | NotADirectory) || e.raw_os_error() == Some(267)
+}
+
+impl ExactNames {
+    /// True when every component of `rel` is present under `root` with
+    /// exactly this spelling. A missing folder holds nothing; a folder that
+    /// cannot be read is an error naming it.
+    fn exists_exact(&mut self, root: &Path, rel: &Path) -> Result<bool> {
+        let mut dir = root.to_path_buf();
+        for part in rel.components() {
+            let name = part.as_os_str();
+            if !self.folders.contains_key(&dir) {
+                let listing = match std::fs::read_dir(&dir) {
+                    Ok(rd) => Some(
+                        rd.map(|e| e.map(|e| e.file_name()))
+                            .collect::<std::io::Result<_>>()
+                            .map_err(|e| unreadable_folder(&dir, &e))?,
+                    ),
+                    Err(e) if folder_is_absent(&e) => None,
+                    Err(e) => return Err(unreadable_folder(&dir, &e)),
+                };
+                self.folders.insert(dir.clone(), listing);
+            }
+            let known = self.folders[&dir]
+                .as_ref()
+                .is_some_and(|n| n.contains(name));
+            if !known {
+                return Ok(false);
+            }
+            dir.push(name);
+        }
+        Ok(true)
+    }
+}
+
+fn unreadable_folder(dir: &Path, e: &std::io::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Cannot read the folder '{}' ({e}), so `add` cannot tell which of its files were \
+         deleted. Nothing was staged. Fix the folder's permissions and run `add` again.",
+        dir.display()
+    )
+}
+
+fn windows_unstorable_name(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_string_lossy();
+    (name.ends_with('.') || name.ends_with(' '))
+        .then_some("Windows cannot keep a name that ends in a dot or a space; rename the file")
+}
+
+/// What `add` did about an unsafe path found in the staging area or the last
+/// version: the file is re-added under its own name if it is still in the
+/// working folder (found by matching the tail of the bad path), else the path
+/// is simply removed from the next version.
+fn describe_unsafe_repair(bad: &str, repo_root: &Path) -> String {
+    let parts: Vec<&str> = bad
+        .split(['/', '\\'])
+        .filter(|p| !p.is_empty() && *p != "..")
+        .collect();
+    for i in 0..parts.len() {
+        let tail = parts[i..].join("/");
+        if repo_root.join(&tail).is_file() {
+            return format!("Replaced unsafe path {bad} with {tail}");
+        }
+    }
+    format!(
+        "Removed unsafe path {bad} from the next version (its file is not in the working folder)"
+    )
+}
+
+/// If `e` is an [`Untrackable`], warn (unless quiet), remember it and return
+/// true so the caller moves on to the next file.
+fn note_untrackable(e: &anyhow::Error, list: &mut Vec<String>, quiet: bool) -> bool {
+    let Some(u) = e.downcast_ref::<Untrackable>() else {
+        return false;
+    };
+    if !quiet {
+        crate::output::warning(&format!("Cannot track {u}"));
+    }
+    list.push(u.to_string());
+    true
+}
+
 /// Result from processing a single file in parallel
 pub struct FileResult {
     pub relative_path: PathBuf,
@@ -207,6 +398,16 @@ pub struct FileResult {
 
 impl AddCmd {
     pub async fn execute(&self) -> Result<()> {
+        let report = self.stage().await?;
+        if crate::output::machine_mode() {
+            return crate::output::emit_ok(&report);
+        }
+        Ok(())
+    }
+
+    /// Stage the files and report what happened, without printing the
+    /// `--machine` document (`commit --all` runs this, then commits).
+    pub async fn stage(&self) -> Result<AddReport> {
         use crate::output;
 
         // Validate: either --all, --update, or paths must be provided
@@ -285,31 +486,60 @@ impl AddCmd {
         // Load the index
         let mut index = Index::load(&repo_root)?;
 
+        // BUG-008 way out: an index entry left by an older release (absolute or
+        // `..` path) is dropped here; the file, if it still exists, is re-added
+        // below under its repo-relative path.
+        let unsafe_staged: Vec<PathBuf> = index
+            .entries()
+            .map(|e| e.path.clone())
+            .filter(|p| mediagit_versioning::check_tracked_path(&p.to_string_lossy()).is_err())
+            .collect();
+        // Data-affecting, so named even under --quiet; --machine gets the list
+        // in `repaired_unsafe_paths`.
+        let mut repaired: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for p in &unsafe_staged {
+            let note = describe_unsafe_repair(&p.to_string_lossy(), &repo_root);
+            output::warning(&note);
+            repaired.insert(p.to_string_lossy().into_owned(), note);
+            index.remove_entry(p);
+        }
+
         // Build index lookup for stat-cache change detection (size + mtime)
-        let index_files: Arc<HashMap<PathBuf, (u64, Option<u64>)>> = {
+        let index_files: Arc<IndexStat> = {
             let mut map = HashMap::new();
             for entry in index.entries() {
-                map.insert(entry.path.clone(), (entry.size, entry.mtime));
+                map.insert(entry.path.clone(), (entry.size, entry.mtime, entry.oid));
             }
             Arc::new(map)
         };
 
-        // Get HEAD commit tree to identify already-tracked files
-        let refdb = RefDatabase::new(&storage_path);
-        let head_files: Arc<HashMap<PathBuf, Oid>> = {
-            let mut files = HashMap::new();
-            if let Ok(head_oid) = refdb.resolve("HEAD").await
-                && let Ok(commit_data) = odb.read(&head_oid).await
-                && let Ok(commit) = mediagit_versioning::format::deserialize::<Commit>(&commit_data)
-                && let Ok(tree_data) = odb.read(&commit.tree).await
-                && let Ok(tree) = mediagit_versioning::format::deserialize::<Tree>(&tree_data)
-            {
-                for entry in tree.iter() {
-                    files.insert(PathBuf::from(&entry.name), entry.oid);
-                }
-            }
-            Arc::new(files)
-        };
+        // BUG-029: an unresolved path named directly as a file is always
+        // re-staged: naming it is the decision. A folder or `.` walk is not,
+        // so it never settles a clash whose bytes happen to equal ours.
+        let all_unresolved: HashSet<PathBuf> = index.unresolved_paths().into_iter().collect();
+        let unresolved: Arc<HashSet<PathBuf>> = Arc::new(
+            self.paths
+                .iter()
+                .map(Path::new)
+                .filter(|p| p.is_file())
+                .filter_map(|p| dunce::canonicalize(p).ok())
+                .filter_map(|p| crate::repo::repo_relative(&repo_root, &p).ok())
+                .filter(|p| all_unresolved.contains(p))
+                // A staged deletion is never "unchanged": a present file there
+                // is re-staged, however it was named.
+                .chain(index.deleted_paths().cloned())
+                .collect(),
+        );
+
+        // The tree the next commit builds on, to identify already-tracked files
+        let head_files = Arc::new(base_files(&repo_root, &storage_path, &odb).await?);
+
+        // BUG-039: the index is empty after a commit, so size+mtime against it
+        // cannot skip anything. The stat cache (the one `status` fills) can.
+        let stat = Arc::new(std::sync::Mutex::new(mediagit_versioning::StatCache::load(
+            &repo_root,
+        )));
 
         // Tracked paths = union of HEAD tree paths and current index paths.
         // Used by `-u`/`--update` to restrict staging to already-tracked
@@ -321,7 +551,16 @@ impl AddCmd {
             .collect();
 
         // Expand paths (globs, directories) into file list
-        let files_to_add = self.expand_paths(&repo_root, &tracked_paths)?;
+        let (files_to_add, refused) = self.expand_paths(&repo_root, &tracked_paths)?;
+        // Files the walk refused up front (Windows-unstorable names, symlinks
+        // that leave the repository): named now, counted into the exit status.
+        let mut untrackable: Vec<String> = Vec::new();
+        for msg in refused {
+            if !self.quiet {
+                output::warning(&format!("Cannot track {msg}"));
+            }
+            untrackable.push(msg);
+        }
 
         // Calculate total bytes for progress bar. Statting every file up
         // front can take a while on large trees with no feedback yet, so
@@ -344,12 +583,15 @@ impl AddCmd {
         };
 
         // Create progress bar
-        let progress_bar = if !self.dry_run && total_files > 0 {
-            let tracker = ProgressTracker::new(self.quiet);
+        // The tracker must outlive the work: dropping it stops the `--machine`
+        // progress sampler.
+        let tracker = ProgressTracker::new(self.quiet);
+        let (progress_bar, items_bar) = if !self.dry_run && total_files > 0 {
             let pb = tracker.add_bar(&format!("0/{} files", total_files), total_bytes);
-            Some(Arc::new(pb))
+            let ib = tracker.object_bar("files", total_files);
+            (Some(Arc::new(pb)), Some(Arc::new(ib)))
         } else {
-            None
+            (None, None)
         };
 
         // Atomic counters for thread-safe progress
@@ -364,6 +606,8 @@ impl AddCmd {
         }
 
         let mut added_count = 0u64;
+        let mut modified_count = 0u64;
+        let mut staged_bytes = 0u64;
         let mut skipped_count = 0u64;
 
         if !self.dry_run && !files_to_add.is_empty() {
@@ -396,10 +640,13 @@ impl AddCmd {
                     let odb = odb.clone();
                     let head_files = head_files.clone();
                     let index_files = index_files.clone();
+                    let stat = stat.clone();
+                    let unresolved = unresolved.clone();
                     let repo_root = repo_root.clone();
                     let progress_bytes = progress_bytes.clone();
                     let progress_files = progress_files.clone();
                     let progress_bar = progress_bar.clone();
+                    let items_bar = items_bar.clone();
                     let skipped = skipped.clone();
 
                     file_tasks.spawn(async move {
@@ -440,6 +687,8 @@ impl AddCmd {
                             &odb,
                             &head_files,
                             &index_files,
+                            &unresolved,
+                            &stat,
                             delta_enabled,
                             on_bytes,
                         )
@@ -448,6 +697,9 @@ impl AddCmd {
                         match result {
                             Ok((Some(file_result), _)) => {
                                 let done = progress_files.fetch_add(1, Ordering::Relaxed) + 1;
+                                if let Some(ref ib) = items_bar {
+                                    ib.set_position(done);
+                                }
                                 if let Some(ref pb) = progress_bar {
                                     pb.set_message(format!("{}/{} files", done, total_files));
                                 }
@@ -456,6 +708,9 @@ impl AddCmd {
                             Ok((None, _)) => {
                                 skipped.fetch_add(1, Ordering::Relaxed);
                                 let done = progress_files.fetch_add(1, Ordering::Relaxed) + 1;
+                                if let Some(ref ib) = items_bar {
+                                    ib.set_position(done);
+                                }
                                 if let Some(ref pb) = progress_bar {
                                     pb.set_message(format!("{}/{} files", done, total_files));
                                 }
@@ -470,6 +725,10 @@ impl AddCmd {
                 while let Some(result) = file_tasks.join_next().await {
                     match result {
                         Ok(Ok(Some(file_result))) => {
+                            staged_bytes += file_result.file_size;
+                            if head_files.contains_key(&file_result.relative_path) {
+                                modified_count += 1;
+                            }
                             let entry = IndexEntry::new(
                                 file_result.relative_path,
                                 file_result.oid,
@@ -484,7 +743,12 @@ impl AddCmd {
                             // Skipped
                         }
                         Ok(Err(e)) => {
+                            if note_untrackable(&e, &mut untrackable, self.quiet) {
+                                continue;
+                            }
                             if !self.force {
+                                // The stored images' pHashes outlive a failed run.
+                                crate::phash_index::flush(&repo_root).await;
                                 return Err(e);
                             }
                             if !self.quiet {
@@ -493,6 +757,7 @@ impl AddCmd {
                         }
                         Err(e) => {
                             if !self.force {
+                                crate::phash_index::flush(&repo_root).await;
                                 return Err(anyhow::anyhow!("Task panicked: {}", e));
                             }
                         }
@@ -523,6 +788,8 @@ impl AddCmd {
                         &odb,
                         &head_files,
                         &index_files,
+                        &unresolved,
+                        &stat,
                         delta_enabled,
                         on_bytes_seq.clone(),
                     )
@@ -537,6 +804,10 @@ impl AddCmd {
                                 );
                             }
 
+                            staged_bytes += file_result.file_size;
+                            if head_files.contains_key(&file_result.relative_path) {
+                                modified_count += 1;
+                            }
                             let entry = IndexEntry::new(
                                 file_result.relative_path,
                                 file_result.oid,
@@ -548,12 +819,18 @@ impl AddCmd {
                             added_count += 1;
 
                             let done = progress_files.fetch_add(1, Ordering::Relaxed) + 1;
+                            if let Some(ref ib) = items_bar {
+                                ib.set_position(done);
+                            }
                             if let Some(ref pb) = progress_bar {
                                 pb.set_message(format!("{}/{} files", done, total_files));
                             }
                         }
                         Ok((None, _)) => {
                             let done = progress_files.fetch_add(1, Ordering::Relaxed) + 1;
+                            if let Some(ref ib) = items_bar {
+                                ib.set_position(done);
+                            }
                             if let Some(ref pb) = progress_bar {
                                 pb.set_message(format!("{}/{} files", done, total_files));
                             }
@@ -566,7 +843,12 @@ impl AddCmd {
                             }
                         }
                         Err(e) => {
+                            if note_untrackable(&e, &mut untrackable, self.quiet) {
+                                continue;
+                            }
                             if !self.force {
+                                // The stored images' pHashes outlive a failed run.
+                                crate::phash_index::flush(&repo_root).await;
                                 return Err(e);
                             }
                             if !self.quiet {
@@ -576,6 +858,7 @@ impl AddCmd {
                     }
                 }
             }
+            crate::phash_index::flush(&repo_root).await;
         } else if self.dry_run {
             added_count = files_to_add.len() as u64;
         }
@@ -586,10 +869,12 @@ impl AddCmd {
         // must not stage unrelated deletions.
         let mut deleted_count = 0;
 
-        let working_files: std::collections::HashSet<PathBuf> = files_to_add
+        // '/'-normalized once so the per-HEAD-path check below is a set lookup,
+        // not a scan of every working file (BUG-039).
+        let working_files: std::collections::HashSet<String> = files_to_add
             .iter()
-            .filter_map(|p| p.strip_prefix(&repo_root).ok())
-            .map(|p| p.to_path_buf())
+            .filter_map(|p| crate::repo::repo_relative(&repo_root, p).ok())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
             .collect();
 
         // Pathspec prefixes (repo-relative, '/'-normalized) that scope which
@@ -605,17 +890,52 @@ impl AddCmd {
                     } else {
                         std::env::current_dir().unwrap_or_default().join(p)
                     };
-                    let rel = joined
-                        .strip_prefix(&repo_root)
-                        .map(|r| r.to_path_buf())
-                        .unwrap_or_else(|_| PathBuf::from(p));
-                    let s = rel.to_string_lossy().replace('\\', "/");
-                    if s == "." { String::new() } else { s }
+                    // The repository folder itself is a valid scope: everything.
+                    crate::repo::repo_scope(&repo_root, &joined).unwrap_or_else(|| {
+                        let s = p.replace('\\', "/");
+                        if s == "." { String::new() } else { s }
+                    })
                 })
                 .collect()
         };
 
-        for head_path in head_files.as_ref().keys() {
+        // Sparse-excluded paths are absent by design, not deleted (BUG-041).
+        let sparse = mediagit_versioning::SparseFilter::load(&repo_root)
+            .context("Failed to load sparse-checkout patterns")?;
+
+        let mut on_disk = ExactNames::default();
+        // A clashing path the base lacks (we deleted, they edited) holds a
+        // provisional staged copy; deleting it from disk is a decision too.
+        let unresolved_new = all_unresolved
+            .iter()
+            .filter(|p| !head_files.contains_key(*p));
+        // F2: so is a staged path the base lacks (the pick added it cleanly).
+        let staged_new = index_files.keys().filter(|p| !head_files.contains_key(*p));
+        for head_path in head_files
+            .as_ref()
+            .keys()
+            .chain(unresolved_new)
+            .chain(staged_new)
+        {
+            // BUG-008 way out: the last commit holds an absolute or `..` path.
+            // Stage its removal whatever the pathspec or --ignore-removal; the
+            // file itself, if present, was re-added above under its real path.
+            if mediagit_versioning::check_tracked_path(&head_path.to_string_lossy()).is_err() {
+                let key = head_path.to_string_lossy().into_owned();
+                if let std::collections::btree_map::Entry::Vacant(slot) = repaired.entry(key) {
+                    let note = describe_unsafe_repair(slot.key(), &repo_root);
+                    output::warning(&note);
+                    slot.insert(note);
+                }
+                if !self.dry_run {
+                    index.mark_deleted(head_path.clone());
+                }
+                deleted_count += 1;
+                continue;
+            }
+            if !sparse.is_included(head_path) {
+                continue;
+            }
             let head_path_normalized =
                 PathBuf::from(head_path.to_string_lossy().replace('\\', "/"));
 
@@ -629,24 +949,20 @@ impl AddCmd {
                 continue;
             }
 
-            let exists_in_working_dir = working_files.iter().any(|wp| {
-                wp.to_string_lossy().replace('\\', "/") == head_path_normalized.to_string_lossy()
-            });
+            let exists_in_working_dir = working_files.contains(&head_str);
 
-            if !exists_in_working_dir {
-                let full_path = repo_root.join(head_path);
-                if !full_path.exists() {
-                    // Stage deletion unless --ignore-removal is set
-                    if !self.ignore_removal {
-                        if !self.dry_run {
-                            index.mark_deleted(head_path.clone());
-                            if self.verbose {
-                                output::detail("deleted", &head_path.display().to_string());
-                            }
-                        }
-                        deleted_count += 1;
+            // Stage deletion unless --ignore-removal is set
+            if !exists_in_working_dir
+                && !self.ignore_removal
+                && !on_disk.exists_exact(&repo_root, head_path)?
+            {
+                if !self.dry_run {
+                    index.mark_deleted(head_path.clone());
+                    if self.verbose {
+                        output::detail("deleted", &head_path.display().to_string());
                     }
                 }
+                deleted_count += 1;
             }
         }
 
@@ -654,10 +970,15 @@ impl AddCmd {
         if let Some(pb) = progress_bar {
             pb.finish_and_clear();
         }
+        if let Some(ib) = items_bar {
+            ib.finish_and_clear();
+        }
+        drop(tracker);
 
         // Save the index
         if !self.dry_run {
             index.save(&repo_root).context("Failed to save index")?;
+            let _ = stat.lock().unwrap().save();
         }
 
         if !self.quiet {
@@ -692,6 +1013,14 @@ impl AddCmd {
             }
         }
 
+        if !untrackable.is_empty() {
+            anyhow::bail!(
+                "{} file(s) could not be tracked and were not staged:\n  {}",
+                untrackable.len(),
+                untrackable.join("\n  ")
+            );
+        }
+
         // Best-effort auto-gc after add. Re-staging a file before commit
         // orphans the previous version's chunks immediately; the threshold
         // gate (50 MiB or 100 orphans) makes trivial adds a no-op.
@@ -710,7 +1039,13 @@ impl AddCmd {
 
         mediagit_protocol::bench::emit_add_summary(_add_wall, total_bytes, added_count);
 
-        Ok(())
+        Ok(AddReport {
+            added: added_count - modified_count,
+            modified: modified_count,
+            deleted: deleted_count,
+            bytes: staged_bytes,
+            repaired_unsafe_paths: repaired.values().cloned().collect(),
+        })
     }
 
     /// Process a single file: hash, check HEAD, write to ODB
@@ -718,19 +1053,24 @@ impl AddCmd {
     /// Returns `Ok(Some(FileResult))` if file was staged,
     /// `Ok(None)` if file was skipped (unchanged from HEAD),
     /// `Err` on failure.
+    #[allow(clippy::too_many_arguments)] // one shared per-file worker; a params struct would be churn
     pub async fn process_single_file(
         file_path: &Path,
         repo_root: &Path,
         odb: &ObjectDatabase,
         head_files: &HashMap<PathBuf, Oid>,
-        index_files: &HashMap<PathBuf, (u64, Option<u64>)>,
+        index_files: &IndexStat,
+        unresolved: &HashSet<PathBuf>,
+        stat: &std::sync::Mutex<mediagit_versioning::StatCache>,
         delta_enabled: bool,
         on_bytes: Option<Arc<dyn Fn(u64) + Send + Sync>>,
     ) -> Result<(Option<FileResult>, u64)> {
-        let metadata = tokio::fs::metadata(file_path).await.context(format!(
-            "Failed to read file metadata: {}",
-            file_path.display()
-        ))?;
+        let metadata = tokio::fs::metadata(file_path).await.map_err(|e| {
+            anyhow::Error::new(Untrackable(format!(
+                "{}: cannot read file metadata ({e})",
+                file_path.display()
+            )))
+        })?;
 
         let file_size = metadata.len();
         // Aligns with should_use_chunking() minimum.
@@ -740,12 +1080,14 @@ impl AddCmd {
         // chunking; all others stay on StreamCDC for maximum delta-compressibility.
         use super::utils::STREAMING_THRESHOLD;
 
-        let relative_path = file_path
-            .strip_prefix(repo_root)
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|_| crate::repo::normalize_path(file_path, repo_root));
-        // Normalize separators for cross-platform consistency
-        let relative_path = PathBuf::from(relative_path.to_string_lossy().replace('\\', "/"));
+        // BUG-008: one helper, an error instead of falling back to the
+        // absolute path.
+        let relative_path = if file_path.is_absolute() {
+            crate::repo::repo_relative(repo_root, file_path)
+        } else {
+            crate::repo::normalize_path(file_path, repo_root)
+        }
+        .map_err(|e| anyhow::Error::new(Untrackable(format!("{e:#}"))))?;
 
         // Stat-cache check: skip if file hasn't changed since last staging
         let file_mtime = metadata
@@ -754,15 +1096,26 @@ impl AddCmd {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
 
-        if let Some(&(idx_size, Some(idx_mtime))) = index_files.get(&relative_path)
-            && idx_size == file_size
-            && let Some(current_mtime) = file_mtime
-            && idx_mtime == current_mtime
+        // BUG-029: naming a conflicted path is the decision, even when its
+        // bytes equal HEAD's, so it never takes the "unchanged" exits below.
+        let conflicted = unresolved.contains(&relative_path);
+
+        // I4: no size+mtime shortcut here: whole-second mtime has no racy margin or
+        // file identity. The stat cache below is the only "unchanged" exit.
+        // BUG-039: the stat cache answers "what does this file hash to" without
+        // reading it (size, mtime, file id, change time and the racy margin all
+        // have to match). Equal to what the next commit holds = unchanged.
+        let rel_key = relative_path.to_string_lossy().into_owned();
+        let sym_meta = tokio::fs::symlink_metadata(file_path).await.ok();
+        if !conflicted
+            && let Some(m) = &sym_meta
+            && let Some(cached) = stat.lock().unwrap().lookup(&rel_key, m)
+            && staged_or_base(index_files, head_files, &relative_path) == Some(cached)
         {
             if let Some(ref cb) = on_bytes {
                 cb(file_size);
             }
-            return Ok((None, file_size)); // Unchanged since last staging
+            return Ok((None, file_size));
         }
 
         let filename = file_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -826,9 +1179,13 @@ impl AddCmd {
                 _oid_timer.elapsed(),
             );
 
+            if let Some(m) = &sym_meta {
+                stat.lock().unwrap().record(&rel_key, m, content_oid);
+            }
+
             // Check if unchanged from HEAD
-            if let Some(head_oid) = head_files.get(&relative_path)
-                && *head_oid == content_oid
+            if !conflicted
+                && staged_or_base(index_files, head_files, &relative_path) == Some(content_oid)
             {
                 if let Some(ref cb) = on_bytes {
                     cb(file_size);
@@ -857,9 +1214,13 @@ impl AddCmd {
 
             let content_oid = Oid::hash(&content);
 
+            if let Some(m) = &sym_meta {
+                stat.lock().unwrap().record(&rel_key, m, content_oid);
+            }
+
             // Check if unchanged from HEAD
-            if let Some(head_oid) = head_files.get(&relative_path)
-                && *head_oid == content_oid
+            if !conflicted
+                && staged_or_base(index_files, head_files, &relative_path) == Some(content_oid)
             {
                 if let Some(ref cb) = on_bytes {
                     cb(file_size);
@@ -873,7 +1234,11 @@ impl AddCmd {
             // should_use_delta() always skips jpg/png/webp (poor byte-level
             // delta candidates), so without this, images never even attempt
             // delta. MEDIAGIT_PHASH=0 restores that exact prior behavior.
-            let phash_lookup = if delta_enabled && crate::phash_index::is_hashable_image(filename) {
+            // Already stored: nothing to nominate or record, skip the decode.
+            let phash_lookup = if delta_enabled
+                && crate::phash_index::is_hashable_image(filename)
+                && !odb.exists(&content_oid).await.unwrap_or(false)
+            {
                 crate::phash_index::compute_and_nominate(repo_root, &content).await
             } else {
                 None
@@ -945,11 +1310,49 @@ impl AddCmd {
 
     /// Check if path is outside .mediagit directory
     fn is_outside_mediagit(path: &Path, mediagit_dir: &Path) -> bool {
-        if let Ok(abs_path) = dunce::canonicalize(path) {
-            !abs_path.starts_with(mediagit_dir)
-        } else {
-            false
+        // BUG-009: a path that cannot be canonicalized (trailing dot, ...) was
+        // reported "inside .mediagit" and silently dropped from the walk. Judge
+        // it lexically instead.
+        match dunce::canonicalize(path) {
+            Ok(abs_path) => !abs_path.starts_with(mediagit_dir),
+            Err(_) => !path.starts_with(mediagit_dir),
         }
+    }
+
+    /// Decide how a walked or named file enters the add list: the canonical
+    /// path, or a plain-words reason it cannot be tracked (BUG-008/009).
+    /// Refusing here, with the path the user knows, beats failing later on
+    /// the canonical target.
+    fn leaves_repo(path: &Path, repo_root: &Path) -> bool {
+        let Ok(canon) = dunce::canonicalize(path) else {
+            return false;
+        };
+        crate::repo::repo_relative(repo_root, &canon).is_err()
+            && std::path::absolute(path)
+                .is_ok_and(|lexical| crate::repo::repo_relative(repo_root, &lexical).is_ok())
+    }
+
+    fn link_message(path: &Path) -> String {
+        format!(
+            "{}: this is a symbolic link that points outside the repository. \
+             Add a rule for it to .mediagitignore to stop this warning",
+            path.display()
+        )
+    }
+
+    fn resolve_entry(path: &Path, repo_root: &Path) -> std::result::Result<PathBuf, String> {
+        if cfg!(windows)
+            && let Some(why) = windows_unstorable_name(path)
+        {
+            return Err(format!("{}: {why}", path.display()));
+        }
+        let Ok(canon) = dunce::canonicalize(path) else {
+            return Ok(path.to_path_buf());
+        };
+        if Self::leaves_repo(path, repo_root) {
+            return Err(Self::link_message(path));
+        }
+        Ok(canon)
     }
 
     /// Resolve `path` to a repo-relative path for `.mediagitignore` matching.
@@ -957,11 +1360,8 @@ impl AddCmd {
     /// walk started from `add .`), which silently skipped the ignore check
     /// (BUG-GD-1). Canonicalizing first makes the match relative-path-safe.
     fn ignore_relative_path(path: &Path, repo_root: &Path) -> Option<PathBuf> {
-        dunce::canonicalize(path)
-            .ok()?
-            .strip_prefix(repo_root)
-            .ok()
-            .map(|p| p.to_path_buf())
+        let abs = dunce::canonicalize(path).or_else(|_| std::path::absolute(path));
+        crate::repo::repo_relative(repo_root, &abs.ok()?).ok()
     }
 
     /// Expand paths (globs, directories) into a list of files to add.
@@ -971,11 +1371,12 @@ impl AddCmd {
         &self,
         repo_root: &Path,
         tracked_paths: &std::collections::HashSet<PathBuf>,
-    ) -> Result<Vec<PathBuf>> {
+    ) -> Result<(Vec<PathBuf>, Vec<String>)> {
         use crate::ignore_rules::IgnoreMatcher;
         use crate::output;
 
         let mut files = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
         let mediagit_dir = dunce::canonicalize(repo_root.join(".mediagit"))
             .unwrap_or_else(|_| repo_root.join(".mediagit"));
 
@@ -1003,8 +1404,9 @@ impl AddCmd {
                 &mediagit_dir,
                 &matcher,
                 &mut files,
+                &mut refused,
             )?;
-            return Ok(files);
+            return Ok((files, refused));
         }
 
         // If --update (-u) is set, collect only already-tracked files that
@@ -1017,15 +1419,21 @@ impl AddCmd {
                 &mediagit_dir,
                 &matcher,
                 &mut candidates,
+                &mut refused,
             )?;
+            // A tracked file outside the sparse selection is not ours to
+            // stage, even if its bytes on disk differ.
+            let sparse = mediagit_versioning::SparseFilter::load(repo_root)
+                .context("Failed to load sparse-checkout patterns")?;
             for path in candidates {
-                if let Ok(rel) = path.strip_prefix(repo_root)
-                    && tracked_paths.contains(rel)
+                if let Ok(rel) = crate::repo::repo_relative(repo_root, &path)
+                    && tracked_paths.contains(&rel)
+                    && sparse.is_included(&rel)
                 {
                     files.push(path);
                 }
             }
-            return Ok(files);
+            return Ok((files, refused));
         }
 
         for path_str in &self.paths {
@@ -1053,10 +1461,9 @@ impl AddCmd {
                                             }
                                             continue;
                                         }
-                                        if let Ok(abs_path) = dunce::canonicalize(&p) {
-                                            files.push(abs_path);
-                                        } else {
-                                            files.push(p);
+                                        match Self::resolve_entry(&p, repo_root) {
+                                            Ok(f) => files.push(f),
+                                            Err(m) => refused.push(m),
                                         }
                                     }
                                 }
@@ -1078,8 +1485,20 @@ impl AddCmd {
             }
 
             if !path.exists() {
-                if !self.force && !self.quiet {
-                    output::warning(&format!("Path does not exist: {}", path_str));
+                // A tracked path that is gone is a deletion, staged further
+                // down. Anything else the user named is a mistake (BUG-042):
+                // the other paths still get added, the exit status says no.
+                let scope = crate::repo::repo_scope(
+                    repo_root,
+                    &std::env::current_dir().unwrap_or_default().join(path),
+                )
+                .unwrap_or_else(|| path_str.replace('\\', "/"));
+                let was_tracked = tracked_paths.iter().any(|t| {
+                    let t = t.to_string_lossy().replace('\\', "/");
+                    t == scope || t.starts_with(&format!("{}/", scope.trim_end_matches('/')))
+                });
+                if !was_tracked {
+                    refused.push(format!("{path_str}: path does not exist"));
                 }
                 continue;
             }
@@ -1098,17 +1517,23 @@ impl AddCmd {
                     }
                     continue;
                 }
-                if let Ok(abs_path) = dunce::canonicalize(path) {
-                    files.push(abs_path);
-                } else {
-                    files.push(path.to_path_buf());
+                match Self::resolve_entry(path, repo_root) {
+                    Ok(f) => files.push(f),
+                    Err(m) => refused.push(m),
                 }
             } else if path.is_dir() {
-                self.collect_files_recursive(path, repo_root, &mediagit_dir, &matcher, &mut files)?;
+                self.collect_files_recursive(
+                    path,
+                    repo_root,
+                    &mediagit_dir,
+                    &matcher,
+                    &mut files,
+                    &mut refused,
+                )?;
             }
         }
 
-        Ok(files)
+        Ok((files, refused))
     }
 
     /// Recursively collect all files from a directory, respecting .mediagitignore.
@@ -1120,6 +1545,7 @@ impl AddCmd {
         mediagit_dir: &Path,
         matcher: &Option<crate::ignore_rules::IgnoreMatcher>,
         files: &mut Vec<PathBuf>,
+        refused: &mut Vec<String>,
     ) -> Result<()> {
         use crate::output;
 
@@ -1131,17 +1557,39 @@ impl AddCmd {
         let entries = std::fs::read_dir(dir)
             .context(format!("Failed to read directory: {}", dir.display()))?;
 
+        // BUG-039: canonicalizing every file costs several syscalls each. A
+        // plain file (not a link) inside an already-canonical folder has the
+        // canonical path `canon_dir/name`, so the folder is resolved once.
+        let canon_dir = dunce::canonicalize(dir).ok();
+
         for entry in entries {
             let entry = entry?;
             let path = entry.path();
+            // `file_type` comes from the directory listing itself, so it still
+            // answers for names a path lookup rewrites (trailing dot, BUG-009).
+            let ft = entry.file_type()?;
 
-            if !Self::is_outside_mediagit(&path, mediagit_dir) {
+            let fast = (ft.is_file()
+                && !(cfg!(windows) && windows_unstorable_name(&path).is_some()))
+            .then(|| canon_dir.as_ref().map(|d| d.join(entry.file_name())))
+            .flatten()
+            .filter(|c| crate::repo::repo_relative(repo_root, c).is_ok());
+
+            let outside = match &fast {
+                Some(c) => !c.starts_with(mediagit_dir),
+                None => Self::is_outside_mediagit(&path, mediagit_dir),
+            };
+            if !outside {
                 continue;
             }
 
             // Check .mediagitignore before descending into dirs or staging files
+            let rel_for_ignore = match &fast {
+                Some(c) => crate::repo::repo_relative(repo_root, c).ok(),
+                None => Self::ignore_relative_path(&path, repo_root),
+            };
             if let Some(m) = matcher
-                && let Some(rel) = Self::ignore_relative_path(&path, repo_root)
+                && let Some(rel) = rel_for_ignore
             {
                 let is_dir = path.is_dir();
                 if m.is_ignored(&rel, is_dir) {
@@ -1152,14 +1600,34 @@ impl AddCmd {
                 }
             }
 
-            if path.is_file() {
-                if let Ok(abs_path) = dunce::canonicalize(&path) {
-                    files.push(abs_path);
-                } else {
-                    files.push(path);
+            if let Some(c) = fast {
+                files.push(c);
+            } else if path.is_file() || ft.is_file() {
+                match Self::resolve_entry(&path, repo_root) {
+                    Ok(f) => files.push(f),
+                    Err(m) => refused.push(m),
                 }
-            } else if path.is_dir() {
-                self.collect_files_recursive(&path, repo_root, mediagit_dir, matcher, files)?;
+            } else if path.is_dir() || ft.is_dir() {
+                // A folder Windows cannot address would fail to open below.
+                if cfg!(windows)
+                    && let Some(why) = windows_unstorable_name(&path)
+                {
+                    refused.push(format!("{}: {why}", path.display()));
+                    continue;
+                }
+                // A linked folder is refused once, not once per file inside.
+                if Self::leaves_repo(&path, repo_root) {
+                    refused.push(Self::link_message(&path));
+                    continue;
+                }
+                self.collect_files_recursive(
+                    &path,
+                    repo_root,
+                    mediagit_dir,
+                    matcher,
+                    files,
+                    refused,
+                )?;
             }
         }
 
@@ -1265,6 +1733,111 @@ impl AddCmd {
             "eps" | "svg" => true,
             // Unknown: Conservative approach (allow if large)
             _ => data.len() > 50 * 1024 * 1024,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// I3: only "not there" means absent; any other read error is not a
+    /// verdict about the files in the folder.
+    #[test]
+    fn only_a_missing_folder_counts_as_absent() {
+        use std::io::{Error, ErrorKind};
+        assert!(folder_is_absent(&Error::from(ErrorKind::NotFound)));
+        assert!(folder_is_absent(&Error::from(ErrorKind::NotADirectory)));
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::Interrupted,
+            ErrorKind::TimedOut,
+            ErrorKind::Other,
+        ] {
+            assert!(!folder_is_absent(&Error::from(kind)), "{kind:?}");
+        }
+    }
+
+    /// An unreadable folder fails naming the folder instead of reporting its
+    /// files deleted. Unix only: the test strips the folder's permissions.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_folder_is_an_error_naming_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("locked");
+        std::fs::create_dir(&sub).unwrap();
+        std::fs::write(sub.join("a.txt"), "x").unwrap();
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&sub).is_ok(); // running as root
+        let res = ExactNames::default().exists_exact(tmp.path(), Path::new("locked/a.txt"));
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !readable {
+            let msg = res.unwrap_err().to_string();
+            assert!(msg.contains("locked"), "{msg}");
+        }
+    }
+
+    /// BUG-011: the stored spelling decides, on any filesystem, for the file
+    /// and for every folder above it; each folder is read once.
+    #[test]
+    fn exists_exact_compares_every_component_exactly_and_reads_each_folder_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("art")).unwrap();
+        std::fs::write(tmp.path().join("art/hero.txt"), "x").unwrap();
+        let mut names = ExactNames::default();
+        assert!(
+            names
+                .exists_exact(tmp.path(), Path::new("art/hero.txt"))
+                .unwrap()
+        );
+        assert!(
+            names
+                .exists_exact(tmp.path(), Path::new("art/hero.txt"))
+                .unwrap()
+        );
+        assert!(
+            !names
+                .exists_exact(tmp.path(), Path::new("art/Hero.txt"))
+                .unwrap()
+        );
+        assert!(
+            !names
+                .exists_exact(tmp.path(), Path::new("Art/hero.txt"))
+                .unwrap()
+        );
+        assert!(
+            !names
+                .exists_exact(tmp.path(), Path::new("art/missing.txt"))
+                .unwrap()
+        );
+        assert!(
+            !names
+                .exists_exact(tmp.path(), Path::new("nodir/x"))
+                .unwrap()
+        );
+        assert_eq!(names.folders.len(), 2, "root and art, each read once");
+    }
+
+    #[test]
+    fn windows_unstorable_name_flags_trailing_dot_and_space_only() {
+        for bad in ["d/shot.v1.", "d/name ", "shot.", "x/y/z "] {
+            assert!(
+                windows_unstorable_name(Path::new(bad)).is_some(),
+                "{bad} must be flagged"
+            );
+        }
+        for ok in [
+            "d/shot.v1",
+            "d/a b.txt",
+            "d/.hidden",
+            "d/trailing space .txt",
+            "d/dir.ext/file",
+        ] {
+            assert!(
+                windows_unstorable_name(Path::new(ok)).is_none(),
+                "{ok} must pass"
+            );
         }
     }
 }

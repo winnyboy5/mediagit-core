@@ -12,32 +12,34 @@ curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/instal
 
 The install script automatically detects your OS and architecture and downloads the correct binary.
 
+The script installs only the `mediagit` client. For `mediagit-server`, download the archive and copy `mediagit-server` out of it.
+
 ### Linux (x86_64) — manual
 
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.7.0-rc.1/mediagit-0.7.0-rc.1-x86_64-linux.tar.gz \
+curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-linux.tar.gz \
   | tar xz -C /usr/local/bin
 ```
 
 ### macOS (Apple Silicon) — manual
 
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.7.0-rc.1/mediagit-0.7.0-rc.1-aarch64-macos.tar.gz \
+curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-macos.tar.gz \
   | tar xz -C /usr/local/bin
 ```
 
 ### Windows (x86_64 — PowerShell)
 
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/winnyboy5/mediagit-core/releases/download/v0.7.0-rc.1/mediagit-0.7.0-rc.1-x86_64-windows.zip" -OutFile mediagit.zip
+Invoke-WebRequest -Uri "https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-windows.zip" -OutFile mediagit.zip
 Expand-Archive mediagit.zip -DestinationPath "$env:LOCALAPPDATA\MediaGit\bin"
 ```
 
 ### Docker
 
 ```bash
-docker pull ghcr.io/winnyboy5/mediagit-core:0.7.0-rc.1
-docker run --rm ghcr.io/winnyboy5/mediagit-core:0.7.0-rc.1 mediagit --version
+docker pull ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1
+docker run --rm ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1 mediagit --version
 ```
 
 ### All Release Archives
@@ -86,7 +88,7 @@ After installation, verify MediaGit-Core is working:
 # Check version
 mediagit --version
 
-# Should output: mediagit-core 0.3.0-rc.5
+# Should output: mediagit 0.8.0-rc.1
 
 # Verify a repository's integrity (run inside a repo)
 mediagit fsck --full
@@ -171,5 +173,5 @@ Remove-Item "$env:LOCALAPPDATA\MediaGit" -Recurse -Force
 
 ### Docker
 ```bash
-docker rmi ghcr.io/winnyboy5/mediagit-core:0.7.0-rc.1
+docker rmi ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1
 ```

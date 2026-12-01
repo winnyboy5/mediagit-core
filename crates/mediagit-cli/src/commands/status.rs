@@ -18,9 +18,14 @@ use crate::ignore_rules::IgnoreMatcher;
 /// both derive from this struct (built once per invocation). `--porcelain`
 /// is a separate, frozen format and does not go through this struct.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 pub struct StatusReport {
     /// Bumped only if the JSON shape changes incompatibly.
     pub format_version: u32,
+    /// Repository root (the folder holding `.mediagit`), however deep the
+    /// command was run from.
+    pub root: String,
     pub branch: BranchReport,
     pub staged: Vec<StagedFileReport>,
     pub modified: Vec<String>,
@@ -32,17 +37,54 @@ pub struct StatusReport {
     /// on and at least one changed file is a recognized media type.
     pub media: Vec<MediaLineReport>,
     pub summary: StatusSummaryReport,
+    /// A merge, rebase, cherry-pick or revert that stopped part-way.
+    pub operation: Option<OperationReport>,
+    /// Paths of the stopped operation that still need a decision
+    /// (`mediagit add <path>` accepts one).
+    pub unresolved: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct OperationReport {
+    pub kind: OperationKind,
+    /// Branch the operation is running on; `None` when HEAD is detached.
+    pub ours: Option<String>,
+    /// Commit holding "our" side of a conflict (hex). For a rebase it is the
+    /// commit the replayed work is being put on (HEAD still points at the
+    /// user's own branch tip there); otherwise it is HEAD.
+    pub ours_commit: Option<String>,
+    /// Commit being brought in (hex), when the operation recorded one. For
+    /// merge, cherry-pick and rebase it is the commit being merged, picked or
+    /// replayed; for revert it is the parent of the commit being undone.
+    pub theirs: Option<String>,
 }
 
 /// A single `media: ...` summary line for one modified/staged file, keyed
 /// by path so human rendering can print it right under that file's line.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 pub struct MediaLineReport {
     pub path: String,
     pub summary: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 pub struct BranchReport {
     /// Branch name; `None` for detached HEAD or an invalid HEAD ref.
     pub name: Option<String>,
@@ -54,16 +96,22 @@ pub struct BranchReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 pub struct UpstreamReport {
     /// e.g. "origin/main"
     pub name: String,
     /// `None` when the remote-tracking ref has never been fetched locally
     /// (status never performs network I/O to find out).
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub ahead: Option<u64>,
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub behind: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 #[serde(rename_all = "snake_case")]
 pub enum StagedKind {
     Added,
@@ -72,18 +120,23 @@ pub enum StagedKind {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 pub struct StagedFileReport {
     pub path: String,
     pub kind: StagedKind,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
 pub struct StatusSummaryReport {
     pub staged: usize,
     pub modified: usize,
     pub deleted: usize,
     pub untracked: usize,
     /// Only computed with `--verbose` (matches prior behavior/perf cost).
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub total_size: Option<u64>,
 }
 
@@ -146,7 +199,7 @@ async fn compute_ahead_behind(odb: &ObjectDatabase, local: Oid, remote: Oid) -> 
 /// Resolve upstream tracking + ahead/behind for `branch_name`, if configured.
 /// Offline only: if the remote-tracking ref has never been fetched locally,
 /// the upstream name is still returned but `ahead`/`behind` are `None`.
-async fn resolve_upstream(
+pub(crate) async fn resolve_upstream(
     config: &mediagit_config::Config,
     refdb: &RefDatabase,
     odb: &ObjectDatabase,
@@ -311,17 +364,23 @@ impl StatusCmd {
         // rebase. The one command whose job is answering "what state am I in?"
         // did not answer it. Printed before the branch line because "you are
         // in the middle of X" outranks "you are on branch Y".
+        let op = in_progress_operation(&storage_path);
+        // Always asked of the index: a stale flag stays visible even when no
+        // operation file is left to explain it.
+        let unresolved = Index::load(&repo_root)
+            .map(|i| i.unresolved_paths())
+            .unwrap_or_default();
         if !self.json
             && !self.porcelain
-            && let Some(op) = in_progress_operation(&storage_path)
+            && !output::machine_mode()
+            && (op.is_some() || !unresolved.is_empty())
         {
-            output::warning(&format!("{} in progress", op.label));
-            for hint in op.hints {
-                println!("  {}", hint);
+            if let Some(op) = &op {
+                output::warning(&format!("{} in progress", op.label));
+                for hint in op.hints {
+                    println!("  {}", hint);
+                }
             }
-            let unresolved = Index::load(&repo_root)
-                .map(|i| i.unresolved_paths())
-                .unwrap_or_default();
             if !unresolved.is_empty() {
                 println!("  Unresolved path(s):");
                 for p in &unresolved {
@@ -337,7 +396,7 @@ impl StatusCmd {
         // Display current branch (independent of --verbose, which instead
         // enriches the summary line below). Skipped for --json (single JSON
         // document, no interleaved human text).
-        if self.branch && !self.json {
+        if (self.branch || !(self.short || self.porcelain || self.quiet)) && !self.json {
             match &branch_state {
                 BranchState::OnBranch(name) => {
                     let mut line = format!("On branch: {}", name);
@@ -689,6 +748,7 @@ impl StatusCmd {
 
         let report = StatusReport {
             format_version: 1,
+            root: repo_root.display().to_string(),
             branch: branch_report,
             staged,
             modified,
@@ -696,6 +756,23 @@ impl StatusCmd {
             untracked,
             ignored,
             media,
+            operation: op.as_ref().map(|o| OperationReport {
+                kind: o.kind,
+                ours: branch_name_for_upstream
+                    .clone()
+                    .filter(|_| matches!(branch_state, BranchState::OnBranch(_))),
+                ours_commit: match o.kind {
+                    OperationKind::Rebase => super::rebase_state::RebaseState::load(&repo_root)
+                        .ok()
+                        .map(|st| st.new_parent.to_hex()),
+                    _ => head_oid.map(|h| h.to_hex()),
+                },
+                theirs: std::fs::read_to_string(storage_path.join("MERGE_HEAD"))
+                    .ok()
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty()),
+            }),
+            unresolved: unresolved.iter().map(|p| p.display().to_string()).collect(),
             summary: StatusSummaryReport {
                 staged: staged_count,
                 modified: modified_count,
@@ -704,6 +781,10 @@ impl StatusCmd {
                 total_size,
             },
         };
+
+        if output::machine_mode() {
+            return output::emit_ok(&report);
+        }
 
         if self.json {
             println!("{}", serde_json::to_string_pretty(&report)?);
@@ -870,29 +951,36 @@ impl StatusCmd {
                 continue;
             }
 
+            // `file_type` comes from the directory listing, so it still answers
+            // for names a path lookup rewrites (trailing dot, BUG-009).
+            let ft = entry.file_type()?;
+            let is_file = path.is_file() || ft.is_file();
+            let is_dir = !is_file && (path.is_dir() || ft.is_dir());
+
             // Check .mediagitignore
             if let Some(m) = matcher
                 && let Ok(rel) = path.strip_prefix(repo_root)
+                && m.is_ignored(rel, is_dir)
             {
-                let is_dir = path.is_dir();
-                if m.is_ignored(rel, is_dir) {
-                    if path.is_file() {
-                        // Track ignored files for --ignored output
-                        let normalized = PathBuf::from(rel.to_string_lossy().replace('\\', "/"));
-                        ignored_files.insert(normalized);
+                // Track ignored files for --ignored output. An ignored folder is
+                // listed once, with a trailing slash, and not walked (BUG-012).
+                if is_file || is_dir {
+                    let mut normalized = rel.to_string_lossy().replace('\\', "/");
+                    if is_dir {
+                        normalized.push('/');
                     }
-                    // For dirs: prune entire subtree silently (don't enumerate children)
-                    continue;
+                    ignored_files.insert(PathBuf::from(normalized));
                 }
+                continue;
             }
 
-            if path.is_file() {
+            if is_file {
                 // Store as relative path with normalized separators
                 if let Ok(rel_path) = path.strip_prefix(repo_root) {
                     let normalized = PathBuf::from(rel_path.to_string_lossy().replace('\\', "/"));
                     files.insert(normalized);
                 }
-            } else if path.is_dir() {
+            } else if is_dir {
                 self.scan_directory_recursive(repo_root, &path, matcher, ignored_files, files)?;
             }
         }
@@ -901,9 +989,10 @@ impl StatusCmd {
 }
 
 /// An operation the repository is part-way through.
-struct InProgressOp {
-    label: &'static str,
-    hints: &'static [&'static str],
+pub(crate) struct InProgressOp {
+    kind: OperationKind,
+    pub(crate) label: &'static str,
+    pub(crate) hints: &'static [&'static str],
 }
 
 /// Detect a mid-flight operation from its state file (WT-10).
@@ -912,11 +1001,12 @@ struct InProgressOp {
 /// file is owned by a different command and they use four different formats,
 /// so presence — not content — is the signal; parsing them here would couple
 /// `status` to four schemas it has no other reason to know.
-fn in_progress_operation(mediagit_dir: &std::path::Path) -> Option<InProgressOp> {
+pub(crate) fn in_progress_operation(mediagit_dir: &std::path::Path) -> Option<InProgressOp> {
     let exists = |p: &str| mediagit_dir.join(p).exists();
 
     if exists("rebase-apply/state.json") {
         return Some(InProgressOp {
+            kind: OperationKind::Rebase,
             label: "Rebase",
             hints: &[
                 "`mediagit rebase --continue` to resume",
@@ -926,6 +1016,7 @@ fn in_progress_operation(mediagit_dir: &std::path::Path) -> Option<InProgressOp>
     }
     if exists("CHERRY_PICK_STATE") {
         return Some(InProgressOp {
+            kind: OperationKind::CherryPick,
             label: "Cherry-pick",
             hints: &[
                 "`mediagit cherry-pick --continue` to resume",
@@ -935,6 +1026,7 @@ fn in_progress_operation(mediagit_dir: &std::path::Path) -> Option<InProgressOp>
     }
     if exists("REVERT_STATE") {
         return Some(InProgressOp {
+            kind: OperationKind::Revert,
             label: "Revert",
             hints: &[
                 "`mediagit revert --continue` to resume",
@@ -944,6 +1036,7 @@ fn in_progress_operation(mediagit_dir: &std::path::Path) -> Option<InProgressOp>
     }
     if exists("MERGE_HEAD") {
         return Some(InProgressOp {
+            kind: OperationKind::Merge,
             label: "Merge",
             hints: &[
                 "`mediagit merge --continue` to conclude the merge",

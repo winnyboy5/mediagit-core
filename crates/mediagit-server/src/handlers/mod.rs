@@ -36,6 +36,7 @@ pub(crate) mod chunks;
 pub(crate) mod escrow;
 pub(crate) mod locks;
 pub(crate) mod repo;
+pub(crate) mod repos_admin;
 pub(crate) mod transfer;
 
 pub use admin::*;
@@ -44,6 +45,7 @@ pub use chunks::*;
 pub use escrow::*;
 pub use locks::*;
 pub use repo::*;
+pub use repos_admin::*;
 pub use transfer::*;
 
 /// Helper function to check if user has required permission.
@@ -176,6 +178,17 @@ pub async fn get_or_init_storage(
     state: &AppState,
     repo_path: &StdPath,
 ) -> Result<Arc<dyn StorageBackend>, StatusCode> {
+    get_or_init_storage_explained(state, repo_path)
+        .await
+        .map_err(|(status, _)| status)
+}
+
+/// [`get_or_init_storage`], keeping the plain cause the backend gave when it
+/// refused to open. The startup probe prints it; no extra cloud call is made.
+pub async fn get_or_init_storage_explained(
+    state: &AppState,
+    repo_path: &StdPath,
+) -> Result<Arc<dyn StorageBackend>, (StatusCode, Option<String>)> {
     let key = repo_path.to_path_buf();
 
     // Fast path: cached backend.
@@ -188,7 +201,19 @@ pub async fn get_or_init_storage(
     if let Some(backend) = map.get(&key).cloned() {
         return Ok(backend);
     }
-    let backend = build_storage_backend(repo_path).await?;
+    let backend = build_storage_backend(repo_path).await.map_err(|f| {
+        // 404 here would read as "repo not created yet" to clients (push
+        // auto-create, clone "not found"); only the probe may use it.
+        if f.status == StatusCode::NOT_FOUND {
+            tracing::error!(
+                "Storage bucket for {} does not exist; create it, then retry",
+                repo_path.display()
+            );
+            (StatusCode::SERVICE_UNAVAILABLE, f.cause)
+        } else {
+            (f.status, f.cause)
+        }
+    })?;
     map.insert(key, Arc::clone(&backend));
 
     // AU-5: this is the first time in this process that we have resolved the
@@ -361,12 +386,360 @@ fn resolve_repo_id(
     Ok(id)
 }
 
+/// A 400/409 answer that says why: `{"code": "...", "message": "..."}`.
+/// `message` is plain text a person can read; `code` is stable for apps. A bare
+/// `StatusCode` converts into one with no body, so handlers can mix both.
+#[derive(Debug)]
+pub struct ApiError {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
+    pub fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, code, message)
+    }
+    pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
+        Self::new(StatusCode::CONFLICT, code, message)
+    }
+}
+
+impl From<StatusCode> for ApiError {
+    fn from(status: StatusCode) -> Self {
+        Self::new(status, "", "")
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        if self.code.is_empty() {
+            return self.status.into_response();
+        }
+        (
+            self.status,
+            Json(serde_json::json!({ "code": self.code, "message": self.message })),
+        )
+            .into_response()
+    }
+}
+
+/// Why a storage backend could not be built: the status a request gets, and a
+/// plain sentence for the setup probe when the cause is known.
+pub(crate) struct BuildFailure {
+    pub status: StatusCode,
+    pub cause: Option<String>,
+}
+
+impl From<StatusCode> for BuildFailure {
+    fn from(status: StatusCode) -> Self {
+        Self {
+            status,
+            cause: None,
+        }
+    }
+}
+
+/// A missing bucket or container is 404 (the probe turns it into plain words);
+/// every other backend init failure stays a 500, with its cause named.
+fn init_status(e: &anyhow::Error) -> BuildFailure {
+    match e.downcast_ref::<mediagit_storage::StorageError>() {
+        Some(mediagit_storage::StorageError::BucketNotFound(_)) => BuildFailure {
+            status: StatusCode::NOT_FOUND,
+            cause: Some(storage_cause(e)),
+        },
+        _ => BuildFailure {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            cause: Some(storage_cause(e)),
+        },
+    }
+}
+
+/// One plain sentence for why a storage call failed. Keeps DNS, refused,
+/// timeout and refused-credentials apart; never includes keys or URLs.
+pub(crate) fn storage_cause(e: &anyhow::Error) -> String {
+    if let Some(who) =
+        e.chain().find_map(
+            |c| match c.downcast_ref::<mediagit_storage::StorageError>() {
+                Some(mediagit_storage::StorageError::PermissionDenied(m)) => Some(m),
+                _ => None,
+            },
+        )
+    {
+        // Name the setting that belongs to the backend that refused.
+        return if who.starts_with("GCS") {
+            "Google Cloud refused the service-account key file. Check that it is the right key for this project and test again."
+        } else if who.starts_with("Azure") {
+            "Azure refused the account key or connection string. Check it and test again."
+        } else {
+            "The storage server refused the access key or secret key. Check both and test again."
+        }
+        .into();
+    }
+    if let Some(plain) =
+        e.chain().find_map(
+            |c| match c.downcast_ref::<mediagit_storage::StorageError>() {
+                Some(mediagit_storage::StorageError::UserFacing(s)) => Some(s),
+                _ => None,
+            },
+        )
+    {
+        return plain.clone();
+    }
+    if let Some(b) =
+        e.chain().find_map(
+            |c| match c.downcast_ref::<mediagit_storage::StorageError>() {
+                Some(mediagit_storage::StorageError::BucketNotFound(b)) => Some(b),
+                _ => None,
+            },
+        )
+    {
+        return format!("The bucket '{b}' does not exist. Create it first, then test again.");
+    }
+    // Typed OS errors first, then the message text. Only the Display chain is
+    // read: Debug output of an SDK error can hold response headers.
+    let io_kind = e
+        .chain()
+        .find_map(|c| c.downcast_ref::<std::io::Error>())
+        .map(|io| io.kind());
+    let text = format!("{e:#}").to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if io_kind == Some(std::io::ErrorKind::TimedOut) || has(&["timed out", "timeout", "deadline"]) {
+        "The storage server did not answer in time. Check the endpoint address and your network."
+    } else if has(&[
+        "dns error",
+        "failed to lookup",
+        "name or service not known",
+        "no such host",
+        "nodename nor servname",
+        "no address associated",
+        "temporary failure in name resolution",
+    ]) {
+        "The storage address could not be found. Check the endpoint for typos."
+    } else if io_kind == Some(std::io::ErrorKind::ConnectionRefused)
+        || has(&["connection refused", "actively refused", "connection reset"])
+    {
+        "Nothing is listening at the storage address. Check the endpoint and port, and that the storage server is running."
+    } else if has(&[
+        "invalidaccesskeyid",
+        "signaturedoesnotmatch",
+        "accessdenied",
+        "status: 403",
+        "statuscode(403)",
+        "403 forbidden",
+        "forbidden",
+        "unauthorized",
+    ]) {
+        "The storage server refused the access key or secret key. Check both and test again."
+    } else if has(&[
+        "dispatch failure",
+        "error sending request",
+        "error trying to connect",
+        "connect error",
+        "tcp connect",
+    ]) {
+        "Cannot reach the storage server. Check the endpoint address and your network."
+    } else {
+        "The storage server gave an error. See the server log for details."
+    }
+    .to_owned()
+}
+
+/// How long the setup probe waits to resolve the endpoint name.
+const PROBE_DNS_SECS: u64 = 5;
+/// How long the setup probe waits to open a TCP connection to the endpoint.
+const PROBE_CONNECT_SECS: u64 = 3;
+
+/// `Uri::host` keeps the brackets of an IPv6 literal; resolvers want it bare.
+fn unbracket(host: &str) -> &str {
+    host.trim_start_matches('[').trim_end_matches(']')
+}
+
+/// Resolve, then open one TCP connection to the endpoint, so a typo, a dead
+/// port and a firewalled host each get their own sentence in seconds instead of
+/// after the SDK's retries. DNS and connect each have their own bound.
+async fn preflight_endpoint(endpoint: &str) -> anyhow::Result<()> {
+    const BAD: &str =
+        "The storage endpoint is not a valid address. It should look like http://host:9000.";
+    let Ok(uri) = endpoint.parse::<axum::http::Uri>() else {
+        anyhow::bail!(BAD);
+    };
+    let port = uri.port_u16().or(match uri.scheme_str() {
+        Some("https") => Some(443),
+        Some("http") => Some(80),
+        _ => None,
+    });
+    let (Some(host), Some(port)) = (uri.host(), port) else {
+        anyhow::bail!(BAD);
+    };
+    let bare = unbracket(host);
+    let at = format!("{host}:{port}");
+    let cannot_find =
+        || anyhow::anyhow!("Cannot find {at}. Check the endpoint for typos and your network.");
+    let addrs: Vec<_> = match tokio::time::timeout(
+        std::time::Duration::from_secs(PROBE_DNS_SECS),
+        tokio::net::lookup_host((bare, port)),
+    )
+    .await
+    {
+        Ok(Ok(it)) => it.collect(),
+        Ok(Err(_)) => return Err(cannot_find()),
+        Err(_) => anyhow::bail!(
+            "The name in {at} did not resolve within {PROBE_DNS_SECS} seconds. Check the endpoint and your network."
+        ),
+    };
+    let Some(addr) = addrs.first() else {
+        return Err(cannot_find());
+    };
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(PROBE_CONNECT_SECS),
+        tokio::net::TcpStream::connect(addr),
+    )
+    .await
+    {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => anyhow::bail!(
+            "Nothing is listening at {at}. Check the port and that the storage server is running."
+        ),
+        Ok(Err(_)) => anyhow::bail!(
+            "Cannot reach {at}. Check the endpoint for typos, your network and any firewall."
+        ),
+        Err(_) => anyhow::bail!(
+            "{at} did not answer within {PROBE_CONNECT_SECS} seconds. Check the address and any firewall."
+        ),
+    }
+}
+
+/// Prove `storage` works: build the backend exactly as a served repo would, then
+/// put, get and delete a tiny probe object. Backend init errors are logged by
+/// `build_storage_backend`; this reports a short cause.
+pub async fn probe_storage(storage: &mediagit_config::StorageConfig) -> anyhow::Result<()> {
+    let nonce = uuid::Uuid::new_v4();
+    let dir = std::env::temp_dir().join(format!("mediagit-probe-{nonce}"));
+    // The config holds the secret. Make the folder owner-only before the file
+    // exists (Unix), and delete it on every exit, including a dropped future.
+    // Windows has no modes; the temp folder is already per-user there.
+    struct RemoveOnDrop(std::path::PathBuf);
+    impl Drop for RemoveOnDrop {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = RemoveOnDrop(dir.clone());
+    {
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(false);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&dir)?;
+    }
+    async {
+        let cfg = mediagit_config::Config {
+            storage: storage.clone(),
+            ..Default::default()
+        };
+        cfg.save(&dir)?;
+        if let mediagit_config::StorageConfig::S3(s3) = storage
+            && let Some(endpoint) = &s3.endpoint
+        {
+            preflight_endpoint(endpoint).await?;
+        }
+        // Stops before the layout marker: a test must not leave a `LAYOUT`
+        // object in the user's bucket.
+        let (backend, _) = build_namespaced(&dir, &|k| std::env::var(k).ok())
+            .await
+            .map_err(|f| {
+                if f.status == StatusCode::UNPROCESSABLE_ENTITY {
+                    anyhow::anyhow!(
+                        "No S3 credentials. Set {S3_ACCESS_KEY_ENV} and {S3_SECRET_KEY_ENV} in the server's environment, or save them in the config."
+                    )
+                } else {
+                    anyhow::anyhow!(f.cause.unwrap_or_else(|| format!(
+                        "could not open the storage backend ({}); see the log",
+                        f.status
+                    )))
+                }
+            })?;
+        let cause = |e: anyhow::Error| anyhow::anyhow!(storage_cause(&e));
+        let (key, body) = (format!("mediagit-probe/{nonce}"), b"mediagit probe");
+        backend.put(&key, body).await.map_err(cause)?;
+        let got = backend.get(&key).await.map_err(cause)?;
+        backend.delete(&key).await.map_err(cause)?;
+        anyhow::ensure!(got == body, "probe object read back different bytes");
+        Ok(())
+    }
+    .await
+}
+
+/// Marks the one plain sentence the server prints when it refuses to start. The
+/// desktop app finds it in the server log and shows it as it is.
+pub const START_FAILED_PREFIX: &str = "The server could not start";
+
+/// The one plain sentence for a refused start: the backend and the cause the
+/// storage layer already computed.
+pub fn start_failure_sentence(
+    storage: &mediagit_config::StorageConfig,
+    cause: Option<&str>,
+) -> String {
+    let backend = match storage {
+        mediagit_config::StorageConfig::S3(s) if s.endpoint.is_some() => "S3-compatible",
+        mediagit_config::StorageConfig::S3(_) => "Amazon S3",
+        mediagit_config::StorageConfig::Azure(_) => "Azure",
+        mediagit_config::StorageConfig::GCS(_) => "Google Cloud",
+        _ => "local",
+    };
+    let cause = cause.unwrap_or("The storage settings could not be opened. See the server log.");
+    format!("{START_FAILED_PREFIX} ({backend}): {cause}")
+}
+
 /// Helper function to create storage backend based on repository configuration.
 ///
 /// Layout v2: always wraps the backend in
 /// [`mediagit_storage::NamespacedBackend`] — one of exactly two production
 /// construction sites (the other is the CLI's `create_storage_backend`).
-async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBackend>, StatusCode> {
+async fn build_storage_backend(
+    repo_path: &StdPath,
+) -> Result<Arc<dyn StorageBackend>, BuildFailure> {
+    build_storage_backend_explained(repo_path, &|k| std::env::var(k).ok()).await
+}
+
+/// `build_storage_backend` with the environment injected (tests cannot set
+/// process env: the workspace forbids `unsafe`).
+async fn build_storage_backend_explained(
+    repo_path: &StdPath,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Arc<dyn StorageBackend>, BuildFailure> {
+    let (namespaced, repo_id) = build_namespaced(repo_path, env).await?;
+    mediagit_storage::check_or_write_layout_marker(
+        &namespaced,
+        mediagit_config::CURRENT_LAYOUT_VERSION,
+        &repo_id,
+    )
+    .await
+    .map_err(|e| {
+        tracing::error!("Layout version check failed: {}", e);
+        BuildFailure {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            cause: Some(storage_cause(&e)),
+        }
+    })?;
+
+    Ok(Arc::new(namespaced))
+}
+
+/// Everything up to the layout marker: the namespaced backend and the repo id.
+/// The setup probe stops here, so a test leaves no `LAYOUT` object behind.
+async fn build_namespaced(
+    repo_path: &StdPath,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<(mediagit_storage::NamespacedBackend, String), BuildFailure> {
     // Load repository configuration
     let config = mediagit_config::Config::load(repo_path)
         .await
@@ -402,9 +775,9 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
         }
         mediagit_config::StorageConfig::S3(s3_config) => {
             if s3_config.endpoint.is_some() {
-                build_minio_compatible_storage(s3_config).await?
+                build_minio_compatible_storage(s3_config, env).await?
             } else {
-                build_aws_s3_storage(s3_config).await?
+                build_aws_s3_storage(s3_config, env).await?
             }
         }
         mediagit_config::StorageConfig::Azure(azure_config) => {
@@ -427,7 +800,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                 tracing::error!(
                     "Azure backend config is missing its `auth` block (pre-v3 flat format?) - see CONFIGURATION.md for the replacement"
                 );
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
             };
             let storage = match auth {
                 AzureAuth::ConnectionString { value } => {
@@ -442,7 +815,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                             "Failed to initialize Azure backend with connection string: {}",
                             e
                         );
-                        StatusCode::INTERNAL_SERVER_ERROR
+                        init_status(&e)
                     })?
                 }
                 AzureAuth::AccountKey {
@@ -457,7 +830,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                 .await
                 .map_err(|e| {
                     tracing::error!("Failed to initialize Azure backend with account key: {}", e);
-                    StatusCode::INTERNAL_SERVER_ERROR
+                    init_status(&e)
                 })?,
                 AzureAuth::Sas {
                     account_name,
@@ -471,7 +844,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                 .await
                 .map_err(|e| {
                     tracing::error!("Failed to initialize Azure backend with SAS token: {}", e);
-                    StatusCode::INTERNAL_SERVER_ERROR
+                    init_status(&e)
                 })?,
                 AzureAuth::Emulator => AzureBackend::with_connection_string_and_prefix(
                     &azure_config.container,
@@ -481,7 +854,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                 .await
                 .map_err(|e| {
                     tracing::error!("Failed to initialize Azure backend for emulator: {}", e);
-                    StatusCode::INTERNAL_SERVER_ERROR
+                    init_status(&e)
                 })?,
             };
             Arc::new(storage)
@@ -524,7 +897,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                     .await
                     .map_err(|e| {
                         tracing::error!("Failed to initialize GCS backend: {}", e);
-                        StatusCode::INTERNAL_SERVER_ERROR
+                        init_status(&e)
                     })?,
                 None => GcsBackend::with_default_credentials_and_config(gcs_backend_config)
                     .await
@@ -533,7 +906,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
                             "Failed to initialize GCS backend with default credentials: {}",
                             e
                         );
-                        StatusCode::INTERNAL_SERVER_ERROR
+                        init_status(&e)
                     })?,
             };
 
@@ -541,7 +914,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
         }
         mediagit_config::StorageConfig::Multi(_) => {
             tracing::error!("Multi-backend storage is not yet implemented");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
         }
     };
 
@@ -550,18 +923,7 @@ async fn build_storage_backend(repo_path: &StdPath) -> Result<Arc<dyn StorageBac
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
 
-    mediagit_storage::check_or_write_layout_marker(
-        &namespaced,
-        mediagit_config::CURRENT_LAYOUT_VERSION,
-        &repo_id,
-    )
-    .await
-    .map_err(|e| {
-        tracing::error!("Layout version check failed: {}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
-    })?;
-
-    Ok(Arc::new(namespaced))
+    Ok((namespaced, repo_id))
 }
 
 /// Build a `GcsConfig` with the repo's configured `prefix` applied.
@@ -577,11 +939,97 @@ fn gcs_config_with_prefix(gcs_config: &mediagit_config::GCSStorage) -> GcsConfig
     config
 }
 
+/// Environment variables that supply S3 credentials; they win over the repo config.
+pub const S3_ACCESS_KEY_ENV: &str = "MEDIAGIT_S3_ACCESS_KEY_ID";
+pub const S3_SECRET_KEY_ENV: &str = "MEDIAGIT_S3_SECRET_ACCESS_KEY";
+
+/// Resolved S3 credentials. `Debug` never shows the values.
+pub struct S3Creds {
+    pub access_key: String,
+    pub secret_key: String,
+    access_src: &'static str,
+    secret_src: &'static str,
+}
+
+impl std::fmt::Debug for S3Creds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "S3Creds({})", self.log_line())
+    }
+}
+
+impl S3Creds {
+    /// Says where each credential came from, never what it is.
+    pub fn log_line(&self) -> String {
+        format!(
+            "S3 access key id from {}, secret access key from {}",
+            self.access_src, self.secret_src
+        )
+    }
+}
+
+/// The ONE place S3 credentials are resolved: environment first, then the
+/// repo config. Every S3 backend (and the startup probe, which builds through
+/// `build_storage_backend`) goes through here.
+pub fn resolve_s3_credentials(
+    s3: &mediagit_config::S3Storage,
+    env: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<S3Creds> {
+    let pick = |var: &str, file: &Option<String>| -> Option<(String, &'static str)> {
+        env(var)
+            .filter(|v| !v.is_empty())
+            .map(|v| (v, "environment"))
+            .or_else(|| {
+                file.clone()
+                    .filter(|v| !v.is_empty())
+                    .map(|v| (v, "config file"))
+            })
+    };
+    let id = pick(S3_ACCESS_KEY_ENV, &s3.access_key_id);
+    let secret = pick(S3_SECRET_KEY_ENV, &s3.secret_access_key);
+    match (id, secret) {
+        (Some((access_key, access_src)), Some((secret_key, secret_src))) => Ok(S3Creds {
+            access_key,
+            secret_key,
+            access_src,
+            secret_src,
+        }),
+        (id, secret) => {
+            let mut missing = Vec::new();
+            if id.is_none() {
+                missing.push(format!(
+                    "access key id (set {S3_ACCESS_KEY_ENV} in the environment, or `access_key_id` in the repo config)"
+                ));
+            }
+            if secret.is_none() {
+                missing.push(format!(
+                    "secret access key (set {S3_SECRET_KEY_ENV} in the environment, or `secret_access_key` in the repo config)"
+                ));
+            }
+            anyhow::bail!("S3 credentials missing: {}", missing.join("; "))
+        }
+    }
+}
+
+/// Resolve from the process environment. Missing credentials are a 422 so the
+/// probe can say so in plain words instead of "see the log".
+fn s3_credentials_or_status(
+    s3: &mediagit_config::S3Storage,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<S3Creds, StatusCode> {
+    let creds = resolve_s3_credentials(s3, env).map_err(|e| {
+        tracing::error!("{e}");
+        StatusCode::UNPROCESSABLE_ENTITY
+    })?;
+    tracing::info!("{}", creds.log_line());
+    Ok(creds)
+}
+
 /// MinIO / S3-compatible storage (MinIO, DigitalOcean Spaces, Cloudflare R2, etc.).
 /// Used when the repo config has an explicit `endpoint` URL.
 async fn build_minio_compatible_storage(
     s3_config: &mediagit_config::S3Storage,
-) -> Result<Arc<dyn StorageBackend>, StatusCode> {
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Arc<dyn StorageBackend>, BuildFailure> {
     let endpoint = s3_config.endpoint.as_deref().unwrap_or_default();
     tracing::info!(
         "Using MinIO/S3-compatible backend: bucket={}, endpoint={}, prefix='{}'",
@@ -589,18 +1037,19 @@ async fn build_minio_compatible_storage(
         endpoint,
         s3_config.prefix
     );
+    let creds = s3_credentials_or_status(s3_config, env)?;
     MinIOBackend::new_with_prefix(
         endpoint,
         &s3_config.bucket,
-        s3_config.access_key_id.as_deref().unwrap_or(""),
-        s3_config.secret_access_key.as_deref().unwrap_or(""),
+        &creds.access_key,
+        &creds.secret_key,
         &s3_config.prefix,
     )
     .await
     .map(|b| Arc::new(b) as Arc<dyn StorageBackend>)
     .map_err(|e| {
         tracing::error!("Failed to initialize MinIO backend: {:#}", e);
-        StatusCode::INTERNAL_SERVER_ERROR
+        init_status(&e)
     })
 }
 
@@ -609,22 +1058,20 @@ async fn build_minio_compatible_storage(
 /// Passes the correct region for SigV4 signing and uses virtual-hosted-style addressing.
 async fn build_aws_s3_storage(
     s3_config: &mediagit_config::S3Storage,
-) -> Result<Arc<dyn StorageBackend>, StatusCode> {
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Arc<dyn StorageBackend>, BuildFailure> {
     tracing::info!(
         "Using AWS S3 backend: bucket={}, region={}, prefix='{}'",
         s3_config.bucket,
         s3_config.region,
         s3_config.prefix
     );
+    let creds = s3_credentials_or_status(s3_config, env)?;
     let aws_config = mediagit_storage::minio::MinIOConfig {
         endpoint: format!("https://s3.{}.amazonaws.com", s3_config.region),
         bucket: s3_config.bucket.clone(),
-        access_key: s3_config.access_key_id.as_deref().unwrap_or("").to_string(),
-        secret_key: s3_config
-            .secret_access_key
-            .as_deref()
-            .unwrap_or("")
-            .to_string(),
+        access_key: creds.access_key,
+        secret_key: creds.secret_key,
         prefix: s3_config.prefix.clone(),
         region: s3_config.region.clone(),
         path_style: false,
@@ -635,7 +1082,7 @@ async fn build_aws_s3_storage(
         .map(|b| Arc::new(b) as Arc<dyn StorageBackend>)
         .map_err(|e| {
             tracing::error!("Failed to initialize AWS S3 backend: {:#}", e);
-            StatusCode::INTERNAL_SERVER_ERROR
+            init_status(&e)
         })
 }
 
@@ -1174,19 +1621,34 @@ async fn list_tree_impl(
 
     let (commit_oid, tree) = resolve_path_to_tree(&odb, &refdb, &ref_name, &dir_path).await?;
 
-    let entries = tree
-        .iter()
-        .map(|entry| TreeEntryResponse {
-            name: entry.name.clone(),
-            mode: entry.mode.to_string(),
-            oid: entry.oid.to_hex(),
-            entry_type: if entry.is_tree() {
-                "tree".to_string()
-            } else {
-                "blob".to_string()
-            },
+    // A non-chunked object has no size without reading it, so look sizes up a few at a
+    // time (`buffered` keeps the entries in tree order).
+    let tree_entries: Vec<TreeEntry> = tree.iter().cloned().collect();
+    let entries: Vec<TreeEntryResponse> = futures::stream::iter(tree_entries)
+        .map(|entry| {
+            let odb = odb.clone();
+            async move {
+                let size = if entry.is_tree() {
+                    None
+                } else {
+                    odb.get_object_size(&entry.oid).await.ok().map(|s| s as u64)
+                };
+                TreeEntryResponse {
+                    name: entry.name.clone(),
+                    mode: entry.mode.to_string(),
+                    oid: entry.oid.to_hex(),
+                    entry_type: if entry.is_tree() {
+                        "tree".to_string()
+                    } else {
+                        "blob".to_string()
+                    },
+                    size,
+                }
+            }
         })
-        .collect();
+        .buffered(8)
+        .collect()
+        .await;
 
     Ok(Json(TreeListResponse {
         ref_name,
@@ -1281,6 +1743,172 @@ async fn load_jsonl_index(
 mod tests {
     use super::*;
     use mediagit_security::auth::middleware::AuthMethod;
+
+    /// "connection string" contains "connect"; it must not read as a network failure.
+    #[test]
+    fn a_refusal_names_the_credential_of_its_backend() {
+        use mediagit_storage::StorageError::PermissionDenied;
+        let say = |m: &str| storage_cause(&anyhow::Error::new(PermissionDenied(m.into())));
+        assert!(
+            say("GCS refused the service-account credentials").contains("service-account key file")
+        );
+        assert!(say("Azure: put x: nope").contains("account key or connection string"));
+        assert!(say("refused the keys for bucket 'b'").contains("access key or secret key"));
+    }
+
+    #[test]
+    fn a_request_deadline_is_a_timeout() {
+        let e = anyhow::anyhow!("the request exceeded the request deadline");
+        assert!(storage_cause(&e).contains("did not answer in time"));
+    }
+
+    #[test]
+    fn a_connection_string_error_is_not_a_network_error() {
+        let e = anyhow::anyhow!("Invalid connection string: missing AccountName");
+        assert!(!storage_cause(&e).contains("Cannot reach"));
+        let net = anyhow::anyhow!("error trying to connect: tcp connect error");
+        assert!(storage_cause(&net).contains("Cannot reach"));
+    }
+
+    // ---- Task 4.6: S3 credentials from the environment (fake values only) ----
+
+    fn s3(id: Option<&str>, secret: Option<&str>) -> mediagit_config::S3Storage {
+        mediagit_config::S3Storage {
+            bucket: "fake-bucket".into(),
+            region: "us-east-1".into(),
+            access_key_id: id.map(Into::into),
+            secret_access_key: secret.map(Into::into),
+            endpoint: Some("http://127.0.0.1:1".into()),
+            prefix: String::new(),
+        }
+    }
+
+    fn env_of(
+        id: Option<&'static str>,
+        secret: Option<&'static str>,
+    ) -> impl Fn(&str) -> Option<String> {
+        move |k| match k {
+            S3_ACCESS_KEY_ENV => id.map(Into::into),
+            S3_SECRET_KEY_ENV => secret.map(Into::into),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn s3_env_used_when_file_empty() {
+        let c = resolve_s3_credentials(
+            &s3(None, None),
+            env_of(Some("fake-id-env"), Some("fake-sec-env")),
+        )
+        .unwrap();
+        assert_eq!(
+            (c.access_key.as_str(), c.secret_key.as_str()),
+            ("fake-id-env", "fake-sec-env")
+        );
+    }
+
+    #[test]
+    fn s3_env_wins_over_file() {
+        let c = resolve_s3_credentials(
+            &s3(Some("fake-id-file"), Some("fake-sec-file")),
+            env_of(Some("fake-id-env"), Some("fake-sec-env")),
+        )
+        .unwrap();
+        assert_eq!(
+            (c.access_key.as_str(), c.secret_key.as_str()),
+            ("fake-id-env", "fake-sec-env")
+        );
+    }
+
+    #[test]
+    fn s3_file_used_when_env_unset() {
+        let c = resolve_s3_credentials(
+            &s3(Some("fake-id-file"), Some("fake-sec-file")),
+            env_of(None, None),
+        )
+        .unwrap();
+        assert_eq!(c.secret_key, "fake-sec-file");
+        assert!(c.log_line().contains("config file"));
+    }
+
+    #[test]
+    fn s3_neither_names_both_options() {
+        let e = resolve_s3_credentials(&s3(None, None), env_of(None, None))
+            .unwrap_err()
+            .to_string();
+        for want in [
+            S3_ACCESS_KEY_ENV,
+            S3_SECRET_KEY_ENV,
+            "access_key_id",
+            "secret_access_key",
+        ] {
+            assert!(e.contains(want), "error must name {want}");
+        }
+    }
+
+    #[test]
+    fn s3_log_names_source_never_value() {
+        let c = resolve_s3_credentials(
+            &s3(None, Some("fake-sec-file")),
+            env_of(Some("fake-id-env"), None),
+        )
+        .unwrap();
+        let shown = format!("{} | {:?}", c.log_line(), c);
+        assert!(shown.contains("environment") && shown.contains("config file"));
+        assert!(!shown.contains("fake-id-env") && !shown.contains("fake-sec-file"));
+    }
+
+    /// Dead-config guard: the real server build path (`build_storage_backend`,
+    /// also used by the startup probe) must read the environment. Without it a
+    /// credential-less repo is refused with 422; with it, the build gets past
+    /// the credential step (and then fails to connect, which is not 422).
+    #[tokio::test]
+    async fn s3_env_reachable_from_build_storage_backend() {
+        let dir = std::env::temp_dir().join(format!("mg-s3env-{}", uuid::Uuid::new_v4()));
+        let cfg = mediagit_config::Config {
+            storage: mediagit_config::StorageConfig::S3(s3(None, None)),
+            ..Default::default()
+        };
+        cfg.save(&dir).unwrap();
+        let before = build_storage_backend_explained(&dir, &env_of(None, None))
+            .await
+            .err()
+            .map(|f| f.status);
+        assert_eq!(before, Some(StatusCode::UNPROCESSABLE_ENTITY));
+        let env = env_of(Some("fake-id-env"), Some("fake-sec-env"));
+        let after = build_storage_backend_explained(&dir, &env)
+            .await
+            .err()
+            .map(|f| f.status);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(
+            after,
+            Some(StatusCode::UNPROCESSABLE_ENTITY),
+            "env not read on the real build path"
+        );
+    }
+
+    /// Same guard for the AWS path (`endpoint: None`): a credential-less repo
+    /// must be refused with 422 before any network call. A builder that skips
+    /// `resolve_s3_credentials` gets past this step and the assert fails. Only
+    /// the refusal half runs here: the accepting half would call real AWS.
+    #[tokio::test]
+    async fn s3_aws_path_refuses_without_credentials() {
+        let dir = std::env::temp_dir().join(format!("mg-s3aws-{}", uuid::Uuid::new_v4()));
+        let mut aws = s3(None, None);
+        aws.endpoint = None;
+        let cfg = mediagit_config::Config {
+            storage: mediagit_config::StorageConfig::S3(aws),
+            ..Default::default()
+        };
+        cfg.save(&dir).unwrap();
+        let got = build_storage_backend_explained(&dir, &env_of(None, None))
+            .await
+            .err()
+            .map(|f| f.status);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Some(StatusCode::UNPROCESSABLE_ENTITY));
+    }
 
     /// `MEDIAGIT_GRANTS_ENFORCE` is a process-wide env var (like
     /// `MEDIAGIT_AUTH_PERSIST` in `persist.rs`). Only one test below
@@ -1568,5 +2196,70 @@ mod at_rest_key_tests {
         // a bare compressor would let it quarantine every pack it touched.
         assert!(repo_at_rest_key(&state, &repo).is_err());
         assert!(repo_compressor(&state, &repo).is_err());
+    }
+}
+
+#[cfg(test)]
+mod storage_cause_tests {
+    use super::storage_cause;
+
+    #[test]
+    fn each_failure_has_its_own_sentence() {
+        let table: [(anyhow::Error, &str); 7] = [
+            (
+                mediagit_storage::StorageError::PermissionDenied("x".into()).into(),
+                "refused the access key",
+            ),
+            (
+                anyhow::anyhow!("dispatch failure: dns error: failed to lookup address"),
+                "could not be found",
+            ),
+            (
+                anyhow::anyhow!(
+                    "error trying to connect: tcp connect error: Connection refused (os error 111)"
+                ),
+                "Nothing is listening",
+            ),
+            (
+                anyhow::anyhow!("request timed out"),
+                "did not answer in time",
+            ),
+            (anyhow::anyhow!("dispatch failure"), "Cannot reach"),
+            (anyhow::anyhow!("something else"), "gave an error"),
+            // Typed OS error whose text names nothing.
+            (
+                anyhow::Error::new(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "x",
+                ))
+                .context("put failed"),
+                "Nothing is listening",
+            ),
+        ];
+        for (e, want) in table {
+            let got = storage_cause(&e);
+            assert!(got.contains(want), "{e:?} -> {got}");
+            assert!(got.ends_with('.'), "{got}");
+        }
+    }
+
+    #[test]
+    fn ipv6_literal_loses_its_brackets() {
+        assert_eq!(super::unbracket("[::1]"), "::1");
+        assert_eq!(super::unbracket("host.example"), "host.example");
+    }
+
+    #[tokio::test]
+    async fn bracketed_ipv6_endpoint_is_resolved_not_misread() {
+        // Port 1 on loopback: refused, which proves the literal was parsed.
+        let e = super::preflight_endpoint("http://[::1]:1")
+            .await
+            .unwrap_err();
+        let t = e.to_string();
+        assert!(
+            t.contains("Nothing is listening") || t.contains("Cannot reach"),
+            "{t}"
+        );
+        assert!(!t.contains("Cannot find"), "{t}");
     }
 }

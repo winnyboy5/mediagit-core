@@ -8,14 +8,14 @@ mod commands;
 mod encryption;
 mod ignore_rules;
 mod media_meta;
-mod output;
+use mediagit_cli::output; // shared with lib: one machine-mode static
 mod phash_index;
 mod progress;
 mod repo;
 mod worktree_guard;
 
 use anyhow::{Context, Result};
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::{Shell, generate};
 use commands::*;
 use mediagit_observability::LogFormat;
@@ -52,14 +52,25 @@ struct Cli {
     #[arg(short = 'C', long, global = true, value_name = "PATH")]
     repository: Option<String>,
 
-    /// Log output format (pretty|full|compact|json)
-    ///
-    /// D4: this was hardcoded to `pretty`, so `mediagit-observability`'s JSON
-    /// renderer -- written, tested and shipped in this workspace -- could not be
-    /// selected by either binary. `MEDIAGIT_LOG_FORMAT` sets the same thing.
-    /// `MEDIAGIT_LOG` / `RUST_LOG` still control the filter, not the format.
+    /// Log output format (pretty|full|compact|json). Env: MEDIAGIT_LOG_FORMAT.
+    // D4: this was hardcoded to `pretty`, so `mediagit-observability`'s JSON
+    // renderer -- written, tested and shipped in this workspace -- could not be
+    // selected by either binary. `MEDIAGIT_LOG_FORMAT` sets the same thing.
+    // `MEDIAGIT_LOG` / `RUST_LOG` still control the filter, not the format.
     #[arg(long, global = true, value_name = "FORMAT")]
     log_format: Option<String>,
+
+    /// Machine-readable mode for GUI/automation: one JSON envelope on stdout,
+    /// NDJSON progress on stderr, prompts fail with `needs_input`.
+    /// Supported by every subcommand except `completions`.
+    #[arg(long, global = true)]
+    machine: bool,
+
+    /// With --machine: read secrets (encryption passphrase, auth password,
+    /// recovery code) from stdin, one line per prompt in prompt order, instead
+    /// of failing with `needs_input`. Never read from argv or the environment.
+    #[arg(long, global = true, requires = "machine")]
+    secret_stdin: bool,
 }
 
 #[derive(Subcommand)]
@@ -140,6 +151,9 @@ enum Commands {
     /// Show working tree status
     Status(StatusCmd),
 
+    /// List every file in the working folder with its status
+    LsFiles(LsFilesCmd),
+
     /// Clean up repository and optimize storage
     Gc(GcCmd),
 
@@ -158,6 +172,9 @@ enum Commands {
     /// Reset current HEAD to specified state
     Reset(ResetCmd),
 
+    /// Put files back to a saved version, throwing away unsaved changes
+    Restore(RestoreCmd),
+
     /// Revert commits by creating inverse commits
     Revert(RevertCmd),
 
@@ -167,6 +184,10 @@ enum Commands {
 
     /// Show version information
     Version,
+
+    /// Print the clap tree as JSON (parity_contract_test reads it)
+    #[command(name = "__cli-tree", hide = true)]
+    CliTree,
 
     /// Generate shell completions
     Completions {
@@ -241,35 +262,26 @@ fn preprocess_args(args: Vec<String>) -> Vec<String> {
             return result;
         }
 
-        // 3. Bare subcommands: `branch` → `branch list`, `tag` → `tag list`,
-        //    `remote` → `remote list` when invoked with no positional. When a
-        //    positional name is supplied (BUG-006), dispatch to `create` for
-        //    `branch` / `tag` — matching the muscle-memory `branch feat-a`
-        //    idiom. `remote` keeps list-default because `remote add`/`remove`
-        //    have distinct verbs without an obvious name-only sugar.
-        let default_action: Option<(&str, &[&str], &'static str)> = match subcmd {
-            "branch" => Some((
-                "branch",
-                &[
-                    "list", "create", "delete", "rename", "show", "switch", "checkout", "co",
-                    "merge", "protect", "help",
-                ][..],
-                "create",
-            )),
-            "tag" => Some((
-                "tag",
-                &["list", "create", "delete", "show", "verify", "help"][..],
-                "create",
-            )),
-            "remote" => Some((
-                "remote",
-                &["list", "add", "remove", "rename", "show", "set-url", "help"][..],
-                "list",
-            )),
-            "lock" => Some(("lock", &["create", "unlock", "list", "help"][..], "create")),
+        // 3. Bare subcommands: `branch`, `tag`, `remote` and `lock` with no
+        //    positional become `<cmd> list`. A non-verb positional (BUG-006)
+        //    becomes `tag create <name>`, `lock create <path>` or
+        //    `remote list <word>` (which clap rejects). `branch` leaves
+        //    unknown words to clap (BUG-CLI-B2, below).
+        let default_action: Option<&'static str> = match subcmd {
+            "branch" | "tag" | "lock" => Some("create"),
+            "remote" => Some("list"),
             _ => None,
         };
-        if let Some((_cmd, known_subcmds, positional_action)) = default_action {
+        if let Some(positional_action) = default_action {
+            // Known verbs come from clap itself (names AND aliases), so an
+            // alias like `tag rm` is never mistaken for a tag name. A
+            // hardcoded list here once drifted and missed `ls`/`rm`.
+            let is_verb = |s: &str| {
+                s == "help"
+                    || Cli::command()
+                        .find_subcommand(subcmd)
+                        .is_some_and(|c| c.find_subcommand(s).is_some())
+            };
             // Check if -h/--help appears before any positional argument
             let has_help = args[pos + 1..]
                 .iter()
@@ -283,7 +295,7 @@ fn preprocess_args(args: Vec<String>) -> Vec<String> {
             let inject: Option<&str> = match next_positional {
                 None if has_help => None, // --help → don't inject, let clap show real help
                 None => Some("list"),
-                Some(s) if known_subcmds.contains(&s) => None,
+                Some(s) if is_verb(s) => None,
                 // BUG-CLI-B2: an unrecognized word after `branch` used to be
                 // silently routed to `create` (so `branch unprotect` created
                 // a branch named "unprotect"). `branch`'s own after_help
@@ -408,6 +420,17 @@ mod tracing_env_tests {
     }
 }
 
+/// Exit on a clap error. Under `--machine` a usage error is still one stdout
+/// envelope (the flag is read from raw args: parsing failed); `--help` and
+/// `--version` are not errors and keep clap's plain output.
+fn usage_exit(e: clap::Error, args: &[String]) -> ! {
+    if e.use_stderr() && args.iter().any(|a| a == "--machine") {
+        output::emit_err("invalid_args", e.render().to_string().trim());
+        std::process::exit(2);
+    }
+    e.exit()
+}
+
 fn main() {
     // reqwest is built with `rustls-no-provider`, and google-cloud-auth still
     // links aws-lc-rs, so rustls 0.23 sees two providers and refuses to pick
@@ -420,7 +443,64 @@ fn main() {
     // Preprocess args to support git-style -N shorthand (e.g., log -5 → log -n 5)
     let args = preprocess_args(std::env::args().collect());
     // Parse CLI args on the main thread (lightweight, no async needed)
-    let cli = Cli::parse_from(args);
+    let matches = Cli::command()
+        .try_get_matches_from(&args)
+        .unwrap_or_else(|e| usage_exit(e, &args));
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| usage_exit(e, &args));
+    let verbose = cli.verbose;
+
+    if cli.machine {
+        output::set_machine_mode(true);
+        output::set_secret_stdin(cli.secret_stdin);
+        console::set_colors_enabled(false);
+        console::set_colors_enabled_stderr(false);
+        let sub = matches.subcommand_name().unwrap_or("(none)");
+        if !matches!(
+            sub,
+            "status"
+                | "ls-files"
+                | "version"
+                | "log"
+                | "show"
+                | "branch"
+                | "tag"
+                | "add"
+                | "commit"
+                | "init"
+                | "media"
+                | "remote"
+                | "lock"
+                | "fetch"
+                | "pull"
+                | "push"
+                | "clone"
+                | "merge"
+                | "diff"
+                | "stash"
+                | "reset"
+                | "restore"
+                | "revert"
+                | "download"
+                | "auth"
+                | "key"
+                | "stats"
+                | "gc"
+                | "fsck"
+                | "verify"
+                | "config"
+                | "sparse-checkout"
+                | "rebase"
+                | "cherry-pick"
+                | "bisect"
+                | "reflog"
+        ) {
+            output::emit_err(
+                "json_unsupported",
+                &format!("{sub} has no machine output yet"),
+            );
+            std::process::exit(2);
+        }
+    }
 
     // Run async work on a thread with 32MB stack to handle deeply nested
     // async futures on the single-threaded tokio runtime. The add pipeline
@@ -448,10 +528,38 @@ fn main() {
     match handler.join() {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
-            output::error(&format!("Error: {:#}", e));
+            if let Some(f) = mediagit_cli::friendly::friendly(&e) {
+                if output::machine_mode() {
+                    output::emit_err_details(f.code, &f.message, Some(&f.details));
+                    std::process::exit(1);
+                }
+                output::error(&format!("Error: {}", f.message));
+                // A locked or denied file is fully explained by the headline, which names
+                // it; its Details are only OS error codes. Every other error keeps them:
+                // they carry context the headline lacks (remote saved but fetch failed, ...).
+                let headline_says_it_all = f.names_file;
+                if verbose || !headline_says_it_all {
+                    eprintln!("  Details: {}", f.details);
+                } else {
+                    eprintln!("  Run again with --verbose for the technical details.");
+                }
+                std::process::exit(1);
+            }
+            if output::machine_mode() {
+                let code = output::error_code(&e);
+                output::emit_err(code, &mediagit_cli::friendly::scrubbed_chain(&e));
+                std::process::exit(if code == "json_unsupported" { 2 } else { 1 });
+            }
+            output::error(&format!(
+                "Error: {}",
+                mediagit_cli::friendly::scrubbed_chain(&e)
+            ));
             std::process::exit(1);
         }
         Err(_) => {
+            if output::machine_mode() {
+                output::emit_err("internal", "mediagit panicked");
+            }
             eprintln!("Fatal: mediagit panicked");
             std::process::exit(2);
         }
@@ -629,7 +737,7 @@ async fn async_main(cli: Cli) -> Result<()> {
         Some(Commands::Remote(cmd)) => cmd.execute().await,
         Some(Commands::Branch(cmd)) => cmd.execute().await,
         Some(Commands::Tag(cmd)) => {
-            let repo_path = std::env::current_dir()?;
+            let repo_path = repo::find_repo_root()?;
             cmd.execute(repo_path).await
         }
         Some(Commands::Lock(cmd)) => cmd.execute().await,
@@ -644,16 +752,28 @@ async fn async_main(cli: Cli) -> Result<()> {
         Some(Commands::Diff(cmd)) => cmd.execute().await,
         Some(Commands::Show(cmd)) => cmd.execute().await,
         Some(Commands::Status(cmd)) => cmd.execute().await,
+        Some(Commands::LsFiles(cmd)) => cmd.execute().await,
         Some(Commands::Gc(cmd)) => cmd.execute().await,
         Some(Commands::Fsck(cmd)) => cmd.execute().await,
         Some(Commands::Verify(cmd)) => cmd.execute().await,
         Some(Commands::Stats(cmd)) => cmd.execute().await,
         Some(Commands::Reflog(cmd)) => cmd.execute().await,
         Some(Commands::Reset(cmd)) => cmd.execute().await,
+        Some(Commands::Restore(cmd)) => cmd.execute().await,
         Some(Commands::Revert(cmd)) => cmd.execute().await,
         Some(Commands::SparseCheckout(cmd)) => cmd.execute().await,
         Some(Commands::Version) => {
+            if output::machine_mode() {
+                return output::emit_ok(&serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "contract": output::MACHINE_CONTRACT_VERSION,
+                }));
+            }
             print_version();
+            Ok(())
+        }
+        Some(Commands::CliTree) => {
+            println!("{}", cli_tree(&Cli::command()));
             Ok(())
         }
         Some(Commands::Completions { shell }) => {
@@ -688,8 +808,10 @@ async fn async_main(cli: Cli) -> Result<()> {
             println!("  diff         Show changes between commits");
             println!("  show         Show object information");
             println!("  status       Show working tree status");
+            println!("  ls-files     List every file in the working folder with its status");
             println!("  reflog       Show history of ref updates");
             println!("  reset        Reset current HEAD to a given state");
+            println!("  restore      Put files back to a saved version");
             println!("  revert       Revert existing commits");
             println!("  lock         Lock files against concurrent edits");
             println!("  auth         Manage server credentials");
@@ -712,6 +834,34 @@ fn print_version() {
     println!("license: {}", env!("CARGO_PKG_LICENSE"));
 }
 
+/// The clap tree as JSON: `{name, hidden, args: [{id, value_name, long, short, positional,
+/// takes_value, possible_values, help, hidden, global}], subcommands: [...]}`.
+fn cli_tree(cmd: &clap::Command) -> serde_json::Value {
+    let args: Vec<_> = cmd
+        .get_arguments()
+        .map(|a| {
+            serde_json::json!({
+                "id": a.get_id().as_str(),
+                "value_name": a.get_value_names().and_then(|v| v.first()).map(|v| v.to_string()),
+                "long": a.get_long(),
+                "short": a.get_short().map(String::from),
+                "positional": a.is_positional(),
+                "takes_value": a.get_action().takes_values(),
+                "possible_values": a.get_possible_values().iter().map(|v| v.get_name().to_string()).collect::<Vec<_>>(),
+                "help": a.get_help().map(|h| h.to_string()),
+                "hidden": a.is_hide_set(),
+                "global": a.is_global_set(),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "name": cmd.get_name(),
+        "hidden": cmd.is_hide_set(),
+        "args": args,
+        "subcommands": cmd.get_subcommands().map(cli_tree).collect::<Vec<_>>(),
+    })
+}
+
 fn generate_completions(shell: Shell) -> Result<()> {
     let mut cmd = Cli::command();
     generate(shell, &mut cmd, "mediagit", &mut io::stdout());
@@ -721,6 +871,23 @@ fn generate_completions(shell: Shell) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pre(args: &[&str]) -> Vec<String> {
+        preprocess_args(args.iter().map(|s| s.to_string()).collect())
+    }
+
+    /// Subcommand aliases (`tag rm`, `tag ls`, `lock ls`) are verbs, not
+    /// names: the create-sugar must not wrap them (`tag rm v1` once became
+    /// `tag create rm v1`). A bare name still gets the sugar.
+    #[test]
+    fn shorthand_leaves_aliases_alone() {
+        assert_eq!(pre(&["m", "tag", "rm", "v1"]), ["m", "tag", "rm", "v1"]);
+        assert_eq!(pre(&["m", "tag", "ls"]), ["m", "tag", "ls"]);
+        assert_eq!(pre(&["m", "lock", "ls"]), ["m", "lock", "ls"]);
+        assert_eq!(pre(&["m", "tag", "v1"]), ["m", "tag", "create", "v1"]);
+        assert_eq!(pre(&["m", "tag"]), ["m", "tag", "list"]);
+        assert!(Cli::try_parse_from(pre(&["m", "tag", "rm", "v1"])).is_ok());
+    }
 
     /// `--server` is a subcommand-local flag (declared on `LoginOpts`), not
     /// a value-taking *global* flag, so `preprocess_args` needs no change
@@ -769,7 +936,7 @@ mod tests {
             // Plumbing, not workflow: `help` and `completions` are clap's,
             // and `version` is reachable as `--version`, which clap already
             // advertises in its own help output.
-            if matches!(name, "help" | "completions" | "version") {
+            if matches!(name, "help" | "completions" | "version") || sub.is_hide_set() {
                 continue;
             }
             if !listed.iter().any(|l| l == name) {

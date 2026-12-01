@@ -443,10 +443,20 @@ impl Config {
         {
             use std::io::Write;
             // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- operator config path
-            let mut f = std::fs::File::create(&tmp_path)?;
+            // The file can hold `secret_access_key` and remote API keys, so it
+            // is owner-only on Unix for every caller. Windows is unchanged.
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            let mut f = opts.open(&tmp_path)?;
             f.write_all(toml_str.as_bytes())?;
             f.sync_all()?;
         }
+        // Windows: the temp file inherits the folder's ACL, and the rename
+        // would carry it over `config set`'s owner-only one.
+        #[cfg(windows)]
+        mediagit_security::fsperm::restrict_to_owner_or_warn(&tmp_path);
 
         if let Err(e) = std::fs::rename(&tmp_path, &config_path) {
             let _ = std::fs::remove_file(&tmp_path);
@@ -721,7 +731,7 @@ pub struct PerformanceConfig {
     pub upload_concurrency: Option<usize>,
 
     /// Override for client-side parallel chunk downloads. When None, falls back
-    /// to MEDIAGIT_DOWNLOAD_CONCURRENCY env var or the internal default (24).
+    /// to MEDIAGIT_DOWNLOAD_CONCURRENCY env var or the internal default (32; 24 for pack range reads).
     #[serde(default)]
     pub download_concurrency: Option<usize>,
 
@@ -860,47 +870,42 @@ impl BranchConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct BranchProtection {
-    /// Prevent force-push to this branch
-    #[serde(default = "default_true")]
-    pub prevent_force_push: bool,
-
     /// Prevent deletion of this branch
     #[serde(default = "default_true")]
     pub prevent_deletion: bool,
 
-    /// Require pull request reviews before merge
-    #[serde(default)]
-    pub require_reviews: bool,
+    // ---- accepted, discarded, never written (see `Config`) -----------
+    //
+    // `require_reviews` / `min_approvals` were dropped 2026-11-24 and
+    // `prevent_force_push` on 2026-11-25: nothing ever enforced them (there
+    // is no review workflow, and the server never blocked a force push).
+    // Every protected branch an older binary saved carries these keys, so
+    // they must still parse; `save()` no longer writes them. Not warned
+    // about: they sit in every saved protected branch (`prevent_force_push`
+    // defaulted to true), so a warning would be noise.
+    /// Was `prevent_force_push`.
+    #[serde(default, rename = "prevent_force_push", skip_serializing)]
+    pub deprecated_prevent_force_push: Option<serde_json::Value>,
 
-    /// Minimum number of approvals required (if require_reviews is true)
-    #[serde(default = "default_min_approvals")]
-    pub min_approvals: u32,
+    /// Was `require_reviews`.
+    #[serde(default, rename = "require_reviews", skip_serializing)]
+    pub deprecated_require_reviews: Option<serde_json::Value>,
+
+    /// Was `min_approvals`.
+    #[serde(default, rename = "min_approvals", skip_serializing)]
+    pub deprecated_min_approvals: Option<serde_json::Value>,
 }
 
 impl BranchProtection {
-    /// Create default protection (prevent force-push and deletion)
+    /// Create default protection (prevent deletion)
     pub fn default_protection() -> Self {
         Self {
-            prevent_force_push: true,
             prevent_deletion: true,
-            require_reviews: false,
-            min_approvals: 1,
+            deprecated_prevent_force_push: None,
+            deprecated_require_reviews: None,
+            deprecated_min_approvals: None,
         }
     }
-
-    /// Create protection with review requirement
-    pub fn with_reviews(min_approvals: u32) -> Self {
-        Self {
-            prevent_force_push: true,
-            prevent_deletion: true,
-            require_reviews: true,
-            min_approvals,
-        }
-    }
-}
-
-fn default_min_approvals() -> u32 {
-    1
 }
 
 // Default value functions
@@ -951,6 +956,57 @@ impl Default for FileSystemStorage {
 mod tests {
     use super::*;
 
+    /// I3: every caller of `save` keeps the file owner-only, including a rewrite
+    /// of a file that was widened to 0644 earlier.
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_config_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join(".mediagit/config.toml");
+        Config::default().save(dir.path()).unwrap();
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Config::default().save(dir.path()).unwrap();
+        assert_eq!(mode(&path), 0o600);
+    }
+
+    /// Windows twin of the test above: a new file inherits the folder's ACL, so
+    /// plant a wide grant on the folder and check it is gone from the file.
+    #[cfg(windows)]
+    #[test]
+    fn save_keeps_config_owner_only_windows() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mg = dir.path().join(".mediagit");
+        std::fs::create_dir_all(&mg).unwrap();
+        let grant = std::process::Command::new("icacls")
+            .arg(&mg)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
+            .output()
+            .unwrap();
+        assert!(grant.status.success());
+        Config::default().save(dir.path()).unwrap();
+        // `/save` writes the ACL as SDDL (UTF-16), so the check does not depend
+        // on the localized name of the Everyone account: `WD` is its alias.
+        let saved = dir.path().join("acl.sddl");
+        let out = std::process::Command::new("icacls")
+            .arg(mg.join("config.toml"))
+            .arg("/save")
+            .arg(&saved)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let units: Vec<u16> = std::fs::read(&saved)
+            .unwrap()
+            .chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .collect();
+        let acl = String::from_utf16_lossy(&units);
+        assert!(acl.contains("D:"), "no ACL read: {acl}");
+        assert!(!acl.contains(";;;WD)"), "wide ACL survived: {acl}");
+    }
+
     #[test]
     fn test_default_config() {
         let config = Config::default();
@@ -990,6 +1046,49 @@ base_path = "./data"
 "#;
         let config: Config = toml::from_str(toml_str).unwrap();
         assert_eq!(config.cdc_seed, 0);
+    }
+
+    /// Protected branches saved before 2026-11-24 carry `require_reviews` and
+    /// `min_approvals`. They must still parse (the struct denies unknown
+    /// fields) and must not be written back.
+    #[test]
+    fn dropped_review_keys_parse_and_are_not_written() {
+        let toml_str = r#"
+[storage]
+backend = "filesystem"
+base_path = "./data"
+[protected_branches.main]
+prevent_force_push = true
+prevent_deletion = true
+require_reviews = true
+min_approvals = 2
+"#;
+        let config: Config = toml::from_str(toml_str).unwrap();
+        assert!(config.is_branch_protected("main"));
+        let out = toml::to_string(&config).unwrap();
+        assert!(out.contains("[protected_branches.main]"), "{out}");
+        assert!(!out.contains("require_reviews"), "{out}");
+        assert!(!out.contains("min_approvals"), "{out}");
+    }
+
+    /// `prevent_force_push` was dropped 2026-11-25: the server never blocked a
+    /// force push. Old configs still parse; the key is never written.
+    #[test]
+    fn dropped_force_push_key_parses_and_is_not_written() {
+        let toml_str = r#"
+[storage]
+backend = "filesystem"
+base_path = "./data"
+[protected_branches.main]
+prevent_force_push = true
+prevent_deletion = true
+"#;
+        let config: Config = toml::from_str(toml_str).unwrap();
+        assert!(config.is_branch_protected("main"));
+        let out = toml::to_string(&config).unwrap();
+        assert!(out.contains("[protected_branches.main]"), "{out}");
+        assert!(out.contains("prevent_deletion"), "{out}");
+        assert!(!out.contains("prevent_force_push"), "{out}");
     }
 
     #[test]

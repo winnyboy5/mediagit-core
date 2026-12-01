@@ -37,10 +37,13 @@
 //! ```
 
 use crate::odb::ObjectDatabase;
-use crate::{Commit, ObjectType, Oid, Ref, RefDatabase, RefType, Tag, Tree};
+use crate::{
+    Commit, FileMode, Index, ObjectType, Oid, Ref, RefDatabase, RefType, Reflog, Tag, Tree,
+};
 use mediagit_storage::StorageBackend;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
@@ -76,6 +79,9 @@ pub enum IssueCategory {
     /// unreadable (`get_chunk` refuses to reconstruct it), which makes the
     /// repository unpushable and unclonable. Repaired by flattening.
     DeepDeltaChain,
+    /// A tracking ref whose commit a lazy clone deliberately did not
+    /// download (listed in `.mediagit/lazy-refs`). Not a fault.
+    NotDownloaded,
 }
 
 /// An issue detected during FSCK
@@ -277,18 +283,70 @@ impl FsckOptions {
         }
     }
 
-    /// Create options for a quick check (objects and refs only)
+    /// Create options for a quick check (objects, refs and the existence walk;
+    /// no dangling or chunk-delta analysis). Connectivity stays on: it only
+    /// tests existence, never reads blobs, and without it a deleted object is
+    /// invisible.
     pub fn quick() -> Self {
         Self {
             check_objects: true,
             check_refs: true,
-            check_connectivity: false,
+            check_connectivity: true,
             check_dangling: false,
             check_chunk_deltas: false,
             max_objects: 0,
             verbose: false,
         }
     }
+}
+
+/// Every 64-char hex run in `text`, parsed as an OID.
+///
+/// Handles JSON, newline-delimited and bare-OID state files uniformly without
+/// knowing any of their schemas. That is deliberate: a state file whose format
+/// changes must not silently stop protecting the operation it describes.
+///
+/// Shared by `fsck`'s dangling detection and the CLI's `gc`, which must agree
+/// on which objects are rooted — the two having drifted apart on exactly that
+/// question is what let `fsck --repair` delete staged work.
+pub fn scan_hex_oids(text: &str) -> Vec<Oid> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut run = 0usize;
+    for (i, b) in bytes.iter().enumerate() {
+        if b.is_ascii_hexdigit() {
+            if run == 0 {
+                start = i;
+            }
+            run += 1;
+        } else {
+            if run == 64
+                && let Ok(oid) = Oid::from_hex(&text[start..i])
+            {
+                out.push(oid);
+            }
+            run = 0;
+        }
+    }
+    if run == 64
+        && let Ok(oid) = Oid::from_hex(&text[start..])
+    {
+        out.push(oid);
+    }
+    out
+}
+
+/// Ids already handled during one graph walk. Trees are flat (full path
+/// keys), so without the blob and chunk sets every commit would re-probe every
+/// file it shares with its parent. Separate sets: a blob id and a chunk id can
+/// coincide (a file equal to one chunk of another) yet need different probes.
+#[derive(Default)]
+struct Seen {
+    /// Commits and trees.
+    oids: HashSet<Oid>,
+    blobs: HashSet<Oid>,
+    chunks: HashSet<Oid>,
 }
 
 /// FSCK integrity checker
@@ -299,6 +357,17 @@ pub struct FsckChecker {
     odb: Arc<ObjectDatabase>,
     /// Reference database for listing refs
     refdb: Option<RefDatabase>,
+    /// Repository root: the directory *containing* `.mediagit`.
+    ///
+    /// Needed only by dangling detection, which must protect the roots that
+    /// live outside the ref graph — the staging index, stashes, in-progress
+    /// operation state and the reflog. Optional because `FsckChecker` is also
+    /// built in server-side and test contexts that have a storage backend and
+    /// nothing else; when it is absent, the working-state roots are not
+    /// protected and dangling reports may include staged or stashed objects.
+    repo_root: Option<PathBuf>,
+    /// The lazy-refs list, read once per run (see [`Self::lazy_refs`]).
+    lazy: std::sync::OnceLock<crate::lazy_refs::LazyRefs>,
 }
 
 impl FsckChecker {
@@ -310,7 +379,20 @@ impl FsckChecker {
             storage,
             odb: Arc::new(odb),
             refdb,
+            repo_root: None,
+            lazy: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Point the checker at the repository root (the directory containing
+    /// `.mediagit`), enabling dangling detection to protect staged, stashed,
+    /// mid-operation and reflog-referenced objects.
+    ///
+    /// Without this, `check_dangling` sees only the ref graph and would report
+    /// every such object as unreferenced.
+    pub fn with_repo_root(mut self, repo_root: impl Into<PathBuf>) -> Self {
+        self.repo_root = Some(repo_root.into());
+        self
     }
 
     /// Create a new FSCK checker (backward compat, no refdb)
@@ -550,12 +632,37 @@ impl FsckChecker {
         }
     }
 
+    /// Tracking refs a lazy clone listed as not downloaded. Empty without a
+    /// repository root, so server-side checks stay strict.
+    fn lazy_refs(&self) -> &crate::lazy_refs::LazyRefs {
+        self.lazy.get_or_init(|| {
+            let mut lazy = self
+                .repo_root
+                .as_deref()
+                .map(crate::lazy_refs::load)
+                .unwrap_or_default();
+            // Only tracking refs may be lazy; a hand-edited list cannot excuse a branch.
+            lazy.retain(|name, _| name.starts_with("refs/remotes/"));
+            lazy
+        })
+    }
+
     /// Validate all references
     async fn check_references(&self, report: &mut FsckReport) -> anyhow::Result<()> {
         debug!("Checking references");
 
         let refs = self.list_all_refs().await?;
         info!("Found {} references to check", refs.len());
+
+        // A fresh repository has a HEAD naming a branch that has no commit
+        // yet. That is healthy; only a repository that has commits somewhere
+        // can have lost its branch.
+        //
+        // "Fresh" means no ref points anywhere AND the store holds no commit
+        // object. Staged blobs alone do not count (a fresh `init` + `add`).
+        // The store is only scanned when no ref exists, which is rare.
+        let any_ref_value = refs.iter().any(|r| r.oid.is_some());
+        let lazy = self.lazy_refs();
 
         for r in refs {
             report.refs_checked += 1;
@@ -564,20 +671,65 @@ impl FsckChecker {
                 RefType::Direct => {
                     if let Some(oid) = r.oid {
                         // Verify the referenced commit exists
-                        if !self.object_exists(&oid).await? {
-                            report.add_issue(
-                                FsckIssue::new(
+                        match self.object_exists(&oid).await {
+                            Ok(true) => {}
+                            Ok(false) => {
+                                // A lazy clone listed this tip as not downloaded.
+                                if lazy.get(&r.name) == Some(&oid) {
+                                    report.add_issue(
+                                        FsckIssue::new(
+                                            IssueSeverity::Info,
+                                            IssueCategory::NotDownloaded,
+                                            format!(
+                                                "Branch {} is not downloaded yet. \
+                                                 Switch to it, or run fetch, to get it.",
+                                                r.name
+                                                    .strip_prefix("refs/remotes/")
+                                                    .unwrap_or(&r.name)
+                                            ),
+                                        )
+                                        .with_ref(r.name.clone())
+                                        .with_oid(oid),
+                                    );
+                                    continue;
+                                }
+                                // Any other tracking ref with no commit: report,
+                                // never repair.
+                                let tracking = r.name.starts_with("refs/remotes/");
+                                let issue = FsckIssue::new(
                                     IssueSeverity::Error,
                                     IssueCategory::BrokenReference,
-                                    format!(
-                                        "Reference {} points to missing commit {}",
-                                        r.name, oid
-                                    ),
+                                    if tracking {
+                                        format!(
+                                            "Reference {} points to missing commit {}                                              (not downloaded yet? run fetch)",
+                                            r.name, oid
+                                        )
+                                    } else {
+                                        format!(
+                                            "Reference {} points to missing commit {}",
+                                            r.name, oid
+                                        )
+                                    },
                                 )
                                 .with_ref(r.name.clone())
-                                .with_oid(oid)
-                                .repairable(),
-                            );
+                                .with_oid(oid);
+                                report.add_issue(if tracking { issue } else { issue.repairable() });
+                            }
+                            Err(e) => {
+                                // Not "missing": we do not know. Never repairable.
+                                report.add_issue(
+                                    FsckIssue::new(
+                                        IssueSeverity::Error,
+                                        IssueCategory::InvalidFormat,
+                                        format!(
+                                            "Could not check whether commit {} exists                                              (reference {}): {}",
+                                            oid, r.name, e
+                                        ),
+                                    )
+                                    .with_ref(r.name.clone())
+                                    .with_oid(oid),
+                                );
+                            }
                         }
                     } else {
                         report.add_issue(
@@ -593,7 +745,40 @@ impl FsckChecker {
                 RefType::Symbolic => {
                     if let Some(target) = &r.target {
                         // Verify the target reference exists
-                        if !self.ref_exists(target).await? {
+                        if r.name == "HEAD" && !any_ref_value {
+                            // Unborn: healthy only if the store provably holds no
+                            // commit. A commit found, or data that could not be
+                            // read (it might be the commit), is an error.
+                            let (found, unreadable) = self.store_commit_scan(report).await?;
+                            if found {
+                                report.add_issue(
+                                    FsckIssue::new(
+                                        IssueSeverity::Error,
+                                        IssueCategory::BrokenReference,
+                                        format!(
+                                            "There are saved versions, but no branch points to \
+                                             them: {} names {}, which does not exist",
+                                            r.name, target
+                                        ),
+                                    )
+                                    .with_ref(r.name.clone()),
+                                );
+                            } else if unreadable > 0 {
+                                report.add_issue(
+                                    FsckIssue::new(
+                                        IssueSeverity::Error,
+                                        IssueCategory::BrokenReference,
+                                        format!(
+                                            "No branch exists ({} names {}) and {} saved \
+                                             object(s) could not be read, so it cannot be \
+                                             told whether there are saved versions",
+                                            r.name, target, unreadable
+                                        ),
+                                    )
+                                    .with_ref(r.name.clone()),
+                                );
+                            }
+                        } else if !self.ref_exists(target).await? {
                             report.add_issue(
                                 FsckIssue::new(
                                     IssueSeverity::Warning,
@@ -603,8 +788,7 @@ impl FsckChecker {
                                         r.name, target
                                     ),
                                 )
-                                .with_ref(r.name.clone())
-                                .repairable(),
+                                .with_ref(r.name.clone()),
                             );
                         }
                     } else {
@@ -629,12 +813,20 @@ impl FsckChecker {
         debug!("Checking commit graph connectivity");
 
         let refs = self.list_all_refs().await?;
-        let mut visited = HashSet::new();
+        let mut visited = Seen::default();
         let mut referenced_objects = HashSet::new();
+
+        let lazy = self.lazy_refs();
 
         // Traverse from all branch heads
         for r in refs {
             if let Some(oid) = r.oid {
+                // Listed as not downloaded: `check_references` already said so.
+                if lazy.get(&r.name) == Some(&oid)
+                    && matches!(self.object_exists(&oid).await, Ok(false))
+                {
+                    continue;
+                }
                 let is_annotated_tag = r.namespace() == Some("tags")
                     && self
                         .check_and_traverse_tag(
@@ -655,7 +847,7 @@ impl FsckChecker {
 
         info!(
             "Connectivity check complete, visited {} commits, {} total objects referenced",
-            visited.len(),
+            visited.oids.len(),
             referenced_objects.len()
         );
 
@@ -666,16 +858,16 @@ impl FsckChecker {
     fn traverse_commit<'a>(
         &'a self,
         oid: &'a Oid,
-        visited: &'a mut HashSet<Oid>,
+        visited: &'a mut Seen,
         referenced_objects: &'a mut HashSet<Oid>,
         report: &'a mut FsckReport,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + 'a>> {
         Box::pin(async move {
             // Detect circular references
-            if visited.contains(oid) {
+            if visited.oids.contains(oid) {
                 return Ok(());
             }
-            visited.insert(*oid);
+            visited.oids.insert(*oid);
             referenced_objects.insert(*oid);
 
             // Read via the ODB (not raw storage) so compressed/smart-compressed
@@ -714,24 +906,227 @@ impl FsckChecker {
                 }
             };
 
-            // Check tree exists
-            referenced_objects.insert(commit.tree);
-            if !self.object_exists(&commit.tree).await? {
-                report.add_issue(
-                    FsckIssue::new(
-                        IssueSeverity::Error,
-                        IssueCategory::MissingObject,
-                        format!("Commit {} references missing tree {}", oid, commit.tree),
-                    )
-                    .with_oid(*oid),
-                );
-            }
+            // Check tree exists, then walk INTO it. Stopping at the tree's own
+            // existence was the whole gap: `check_objects` enumerates what is
+            // in storage and verifies that, so it is structurally unable to
+            // notice an object that is *gone*. Only a walk down from the refs
+            // can, and this one stopped one level short — so deleting every
+            // blob in the repo left `fsck` reporting a clean bill of health.
+            self.check_commit_tree(oid, &commit.tree, visited, referenced_objects, report)
+                .await?;
 
             // Traverse parent commits
             for parent in &commit.parents {
                 referenced_objects.insert(*parent);
                 self.traverse_commit(parent, visited, referenced_objects, report)
                     .await?;
+            }
+
+            Ok(())
+        })
+    }
+
+    /// Tree-existence step shared by [`Self::traverse_commit`] and
+    /// [`Self::check_commits`].
+    async fn check_commit_tree(
+        &self,
+        commit_oid: &Oid,
+        tree: &Oid,
+        visited: &mut Seen,
+        referenced_objects: &mut HashSet<Oid>,
+        report: &mut FsckReport,
+    ) -> anyhow::Result<()> {
+        referenced_objects.insert(*tree);
+        if !self.object_exists(tree).await? {
+            report.add_issue(
+                FsckIssue::new(
+                    IssueSeverity::Error,
+                    IssueCategory::MissingObject,
+                    format!("Commit {} references missing tree {}", commit_oid, tree),
+                )
+                .with_oid(*commit_oid),
+            );
+        } else {
+            self.check_tree_entries(tree, visited, referenced_objects, report)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Existence-check the contents (tree, blobs, manifests, chunks) of the
+    /// given commits only, without walking parents. For callers that already
+    /// selected a commit range (`verify <COMMIT>` / `--start` / `--end`).
+    /// Commits that are themselves missing or unparseable are skipped: the
+    /// caller reports those.
+    pub async fn check_commits(&self, commits: &[Oid]) -> anyhow::Result<FsckReport> {
+        let mut report = FsckReport::new();
+        let mut visited = Seen::default();
+        let mut referenced = HashSet::new();
+        for oid in commits {
+            let Ok(data) = self.odb.read(oid).await else {
+                continue;
+            };
+            let Ok(commit) = crate::format::deserialize::<Commit>(&data) else {
+                continue;
+            };
+            self.check_commit_tree(
+                oid,
+                &commit.tree,
+                &mut visited,
+                &mut referenced,
+                &mut report,
+            )
+            .await?;
+        }
+        Ok(report)
+    }
+
+    /// Verify every object a reachable tree points at is actually present.
+    ///
+    /// Existence is tested with [`ObjectDatabase::exists`] (loose | manifest |
+    /// pack), deliberately NOT `read`: a chunked blob's `read` reassembles the
+    /// entire file, which would turn a default-on connectivity check into a
+    /// full-repo download on exactly the multi-GB media repos this VCS exists
+    /// for. Whether the bytes are *correct* stays `check_objects`' job — it
+    /// already reads and BLAKE3-verifies every object it enumerates, including
+    /// per-chunk verification for manifests. This walk answers only the
+    /// question enumeration cannot: is anything referenced but absent —
+    /// blobs, trees, manifests, and (via the manifest) every chunk, so a
+    /// missing chunk is reported even when `check_objects` is off or
+    /// truncated by `max_objects`.
+    ///
+    /// Shares `visited` with [`Self::traverse_commit`] so trees reused across
+    /// commits are walked once; OIDs are content hashes, so a tree OID can
+    /// never collide with a commit OID in that set.
+    fn check_tree_entries<'a>(
+        &'a self,
+        tree_oid: &'a Oid,
+        visited: &'a mut Seen,
+        referenced_objects: &'a mut HashSet<Oid>,
+        report: &'a mut FsckReport,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + 'a>> {
+        Box::pin(async move {
+            if !visited.oids.insert(*tree_oid) {
+                return Ok(());
+            }
+
+            // The caller already established this tree exists; an unreadable
+            // or unparseable one is corruption, which `check_objects` reports
+            // against the object itself. Nothing to add here.
+            let Ok(data) = self.odb.read(tree_oid).await else {
+                return Ok(());
+            };
+            let Ok(tree) = crate::format::deserialize::<Tree>(&data) else {
+                return Ok(());
+            };
+
+            // BUG-011: two names that differ only by letter case cannot be
+            // checked out on Windows or macOS. Same rule as checkout and
+            // commit. A warning: the version is intact and fine on Linux.
+            for (a, b) in crate::case_only_collisions(tree.entries.keys()) {
+                report.add_issue(
+                    FsckIssue::new(
+                        IssueSeverity::Warning,
+                        IssueCategory::InvalidFormat,
+                        format!(
+                            "Tree {} holds '{}' and '{}', which differ only by letter case; \
+                             checkout of this version fails on Windows and macOS",
+                            tree_oid,
+                            a.display(),
+                            b.display()
+                        ),
+                    )
+                    .with_oid(*tree_oid),
+                );
+            }
+
+            for entry in tree.entries.values() {
+                referenced_objects.insert(entry.oid);
+
+                // BUG-008: an absolute or `..` path makes checkout of every
+                // version holding this tree fail. Not repairable: the stored
+                // name is wrong, not missing. Reported once per tree (the
+                // `visited` guard above), and the walk carries on.
+                if crate::tree::check_tracked_path(&entry.name).is_err() {
+                    report.add_issue(
+                        FsckIssue::new(
+                            IssueSeverity::Error,
+                            IssueCategory::InvalidFormat,
+                            format!(
+                                "Tree {} holds the unsafe path '{}' (absolute or '..'); \
+                                 checkout of this version will fail",
+                                tree_oid, entry.name
+                            ),
+                        )
+                        .with_oid(*tree_oid),
+                    );
+                }
+
+                // Already judged via an earlier commit or path: skip before
+                // any I/O (the first verdict, including "missing", stands).
+                if !visited.blobs.insert(entry.oid) {
+                    continue;
+                }
+
+                // `?`: a storage error aborts the walk on purpose; an unknown
+                // answer must never be read as "present" or as "missing".
+                // `object_exists`, not `odb.exists`: the latter does not know
+                // delta-stored (`deltas/<oid>`) blobs.
+                if !self.object_exists(&entry.oid).await? {
+                    let issue = FsckIssue::new(
+                        IssueSeverity::Error,
+                        IssueCategory::MissingObject,
+                        format!("Tree {} references missing object {}", tree_oid, entry.oid),
+                    )
+                    .with_oid(entry.oid);
+                    // A missing file can be restored; a missing subtree cannot.
+                    report.add_issue(if entry.mode == FileMode::Directory {
+                        issue
+                    } else {
+                        issue.repairable()
+                    });
+                    continue;
+                }
+
+                // A chunked blob's manifest can exist while a chunk is gone.
+                // Metadata only: read the (small) manifest, then test each
+                // chunk id's existence; no chunk bytes are read. Not left to
+                // `check_objects`, which `max_objects` can truncate. An
+                // unreadable manifest is corruption, reported there.
+                if let Ok(Some(manifest)) = self.odb.get_chunk_manifest(&entry.oid).await {
+                    for chunk in &manifest.chunks {
+                        referenced_objects.insert(chunk.id);
+                        if !visited.chunks.insert(chunk.id) {
+                            continue;
+                        }
+                        // `?` aborts on a storage error, intentionally (see above).
+                        // `chunk_exists` covers loose, delta-sidecar and packed chunks.
+                        if !self.odb.chunk_exists(&chunk.id).await? {
+                            report.add_issue(
+                                FsckIssue::new(
+                                    IssueSeverity::Error,
+                                    IssueCategory::MissingObject,
+                                    format!(
+                                        "Blob {} references missing chunk {}",
+                                        entry.oid, chunk.id
+                                    ),
+                                )
+                                .with_oid(chunk.id)
+                                .repairable(),
+                            );
+                        }
+                    }
+                }
+
+                // Trees in this VCS are normally single-level (entries keyed
+                // by full relative path), but `FileMode::Directory` entries
+                // are produced on some paths (see the server's tree builder),
+                // and `gc`'s walker recurses through them — so this one must
+                // too, or fsck and gc would disagree about what is reachable.
+                if entry.mode == FileMode::Directory {
+                    self.check_tree_entries(&entry.oid, visited, referenced_objects, report)
+                        .await?;
+                }
             }
 
             Ok(())
@@ -750,7 +1145,7 @@ impl FsckChecker {
         &self,
         r: &Ref,
         oid: Oid,
-        visited: &mut HashSet<Oid>,
+        visited: &mut Seen,
         referenced_objects: &mut HashSet<Oid>,
         report: &mut FsckReport,
     ) -> anyhow::Result<bool> {
@@ -766,7 +1161,7 @@ impl FsckChecker {
             return Ok(false);
         };
 
-        visited.insert(oid);
+        visited.oids.insert(oid);
         referenced_objects.insert(oid);
 
         // Validate: target exists.
@@ -988,7 +1383,14 @@ impl FsckChecker {
             }
         }
 
-        // Find dangling objects
+        // Roots that live outside the ref graph. Without these, an object
+        // that is staged, stashed or held by an in-progress rebase is
+        // "unreferenced by any commit" — true, and exactly the wrong
+        // conclusion, because `--repair` then deletes the user's live work.
+        self.protect_working_roots(&mut referenced, report).await?;
+
+        // Informational only: `gc` owns unreferenced objects, `--repair`
+        // never touches them.
         for oid in all_objects {
             if !referenced.contains(&oid) {
                 report.add_issue(
@@ -997,13 +1399,107 @@ impl FsckChecker {
                         IssueCategory::DanglingObject,
                         format!("Object {} is not referenced by any commit", oid),
                     )
-                    .with_oid(oid)
-                    .repairable(),
+                    .with_oid(oid),
                 );
             }
         }
 
         Ok(())
+    }
+
+    /// Protect objects rooted outside the ref graph: the staging index,
+    /// stashes, in-progress operation state and the reflog.
+    ///
+    /// `gc` roots reachability from all of these (see `build_reachability_set`
+    /// in the CLI's `gc` command, which added each one in response to a
+    /// separate data-loss report). `check_dangling` rooted from refs alone, so
+    /// every staged, stashed or mid-rebase object was reported dangling and
+    /// `fsck --full --repair` deleted it.
+    ///
+    /// fsck is deliberately *more* conservative than gc here: it protects the
+    /// entire reflog rather than gc's `gc.reflogExpire` horizon. The two
+    /// errors are not symmetric — protecting something gc would collect just
+    /// leaves an object for the next gc to remove, while condemning something
+    /// gc protects destroys work the user can still reach.
+    async fn protect_working_roots(
+        &self,
+        referenced: &mut HashSet<Oid>,
+        report: &mut FsckReport,
+    ) -> anyhow::Result<()> {
+        let Some(repo_root) = self.repo_root.clone() else {
+            return Ok(());
+        };
+
+        // Staged blobs. Inserted directly rather than routed through
+        // `collect_referenced_objects`, which would `odb.read` each one —
+        // and reading a chunked blob reassembles the whole file to learn
+        // nothing that the manifest lookup below does not already say.
+        if let Ok(index) = Index::load(&repo_root) {
+            for entry in index.entries() {
+                if referenced.insert(entry.oid)
+                    && let Ok(Some(manifest)) = self.odb.get_chunk_manifest(&entry.oid).await
+                {
+                    for chunk in &manifest.chunks {
+                        referenced.insert(chunk.id);
+                    }
+                }
+            }
+        }
+
+        // Commit-shaped roots get their full closure walked.
+        for oid in Self::working_root_commits(&repo_root).await {
+            let mut visited = HashSet::new();
+            self.collect_referenced_objects(&oid, &mut visited, referenced, report)
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Commit OIDs held by stashes, in-progress operation state and the
+    /// reflog.
+    ///
+    /// State files are scanned for 64-char hex runs rather than parsed:
+    /// deliberately format-agnostic, so a state file whose schema changes
+    /// cannot silently stop protecting the operation it describes. Mirrors
+    /// the same choice in the CLI's `gc`.
+    async fn working_root_commits(repo_root: &Path) -> Vec<Oid> {
+        let mediagit = repo_root.join(".mediagit");
+        let mut roots = Vec::new();
+
+        for name in [
+            "STASH_LIST",
+            "rebase-apply/state.json",
+            "CHERRY_PICK_STATE",
+            "REVERT_STATE",
+            "BISECT_STATE",
+            "MERGE_HEAD",
+            "ORIG_HEAD",
+        ] {
+            if let Ok(text) = std::fs::read_to_string(mediagit.join(name)) {
+                roots.extend(scan_hex_oids(&text));
+            }
+        }
+
+        let reflog = Reflog::new(&mediagit);
+        let zero_oid = Oid::from_bytes([0u8; 32]);
+        if let Ok(ref_names) = reflog.list_refs().await {
+            for ref_name in ref_names {
+                if let Ok(entries) = reflog.read(&ref_name, None).await {
+                    for entry in entries {
+                        roots.extend(
+                            [entry.old_oid, entry.new_oid]
+                                .into_iter()
+                                .filter(|o| *o != zero_oid),
+                        );
+                    }
+                }
+            }
+        }
+
+        roots.sort_by_key(|o| o.to_hex());
+        roots.dedup();
+        roots
     }
 
     /// Collect all objects referenced from a commit
@@ -1033,7 +1529,7 @@ impl FsckChecker {
             // Routed through the ODB (pack-aware, decompresses) rather than raw
             // storage, so dangling detection isn't fooled by packed objects.
             if let Ok(data) = self.odb.read(oid).await {
-                match crate::format::deserialize::<Commit>(&data) {
+                match crate::format::deserialize_exact::<Commit>(&data) {
                     Ok(commit) => {
                         referenced.insert(commit.tree);
                         // Recurse into the tree itself (not just record its oid)
@@ -1048,7 +1544,7 @@ impl FsckChecker {
                         }
                     }
                     _ => {
-                        match crate::format::deserialize::<Tag>(&data) {
+                        match crate::format::deserialize_exact::<Tag>(&data) {
                             Ok(tag) => {
                                 referenced.insert(tag.target);
                                 if tag.target_type == ObjectType::Commit {
@@ -1062,7 +1558,7 @@ impl FsckChecker {
                                 }
                             }
                             _ => {
-                                if let Ok(tree) = crate::format::deserialize::<Tree>(&data) {
+                                if let Ok(tree) = crate::format::deserialize_exact::<Tree>(&data) {
                                     for (name, entry) in &tree.entries {
                                         // A chunked blob's pack members are its chunks, which are
                                         // referenced via the blob's manifest — expand it here or
@@ -1114,6 +1610,34 @@ impl FsckChecker {
     /// checksum) and is reported as a `ChecksumMismatch` issue rather than
     /// silently skipped — silently skipping would just reproduce the
     /// "0 objects, PERFECT" blind spot for a corrupted pack.
+    /// Is any object in the store a commit? Returns (found, unreadable): stops
+    /// at the first commit; counts objects that could not be read at all
+    /// (those might have been the commit, so "none found" is then not proof).
+    /// Chunked blobs (manifests) are skipped: a commit is never chunked, and
+    /// reading one would reassemble it in memory.
+    async fn store_commit_scan(&self, report: &mut FsckReport) -> anyhow::Result<(bool, usize)> {
+        let mut unreadable = 0usize;
+        for oid in self.list_all_objects(report).await? {
+            if self
+                .storage
+                .exists(&format!("manifests/{}", oid.to_hex()))
+                .await
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            match self.odb.read(&oid).await {
+                Ok(data) => {
+                    if crate::format::deserialize_exact::<Commit>(&data).is_ok() {
+                        return Ok((true, unreadable));
+                    }
+                }
+                Err(_) => unreadable += 1,
+            }
+        }
+        Ok((false, unreadable))
+    }
+
     async fn list_all_objects(&self, report: &mut FsckReport) -> anyhow::Result<Vec<Oid>> {
         use crate::pack::PackReader;
 
@@ -1234,12 +1758,10 @@ impl FsckChecker {
     async fn object_exists(&self, oid: &Oid) -> anyhow::Result<bool> {
         // Presence check, not a verified read: `read()` of a chunked blob
         // reassembles it in RAM. Integrity of present objects is judged by
-        // `verify_object`. `exists()` does not know legacy `deltas/<oid>.meta`
-        // objects, so a miss still falls back to a read.
-        if self.odb.exists(oid).await? {
-            return Ok(true);
-        }
-        Ok(self.odb.read(oid).await.is_ok())
+        // `verify_object`. `Ok(false)` means every probe (loose, manifest,
+        // delta, pack) answered "not there"; any other failure is an `Err`,
+        // never "missing", so an I/O blip cannot make a good ref repairable.
+        self.odb.exists(oid).await
     }
 
     /// Check if a reference exists
@@ -1261,6 +1783,102 @@ pub struct FsckRepair {
     /// storage-only callers keep working; those simply cannot perform
     /// ODB-level repairs and say so rather than silently skipping.
     odb: Option<Arc<ObjectDatabase>>,
+    /// Refs are files managed by `RefDatabase`, not storage keys; broken-ref
+    /// repair and the ref walk behind [`FsckRepair::paths_referencing`] need it.
+    refdb: Option<RefDatabase>,
+    /// Directory containing `.mediagit`. Source of the working files an
+    /// object can be restored from, and home of `.mediagit/quarantine`.
+    /// Without it nothing is moved or restored: repair never deletes.
+    repo_root: Option<PathBuf>,
+}
+
+/// A file in some reachable tree that needs a damaged object.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferencingFile {
+    /// Path as stored in the tree (relative to the repository root).
+    pub path: String,
+    /// The tree entry's blob id (the chunk's owner, for a chunk).
+    pub blob: Oid,
+}
+
+/// What a repair run did. Counts are the run's own claims until
+/// [`RepairOutcome::confirm_against`] filters them with a fresh check.
+#[derive(Debug, Clone, Default)]
+pub struct RepairOutcome {
+    /// `--dry-run`: everything below is what *would* happen.
+    pub dry_run: bool,
+    /// Damaged objects rewritten from a good copy.
+    pub restored: Vec<Oid>,
+    /// Damaged objects moved to `.mediagit/quarantine` (never deleted).
+    pub quarantined: Vec<Oid>,
+    /// Broken refs removed through `RefDatabase`.
+    pub refs_removed: Vec<String>,
+    /// Over-deep chunk-delta chains rewritten as full chunks.
+    pub flattened: Vec<Oid>,
+    /// Files that need a quarantined object and so cannot be restored.
+    pub unrestorable_files: Vec<String>,
+    /// (damaged or missing object, file that needs it) behind `unrestorable_files`.
+    pub lost: Vec<(Oid, String)>,
+    /// (ref name, saved copy path) for each ref this run removed.
+    pub saved_refs: Vec<(String, PathBuf)>,
+    /// Things that went wrong mid-repair (a move to quarantine failed, ...).
+    /// The object concerned is neither restored nor counted as quarantined.
+    pub errors: Vec<String>,
+}
+
+impl RepairOutcome {
+    /// Issues actually fixed (quarantining is containment, not a fix).
+    pub fn repaired(&self) -> u64 {
+        (self.restored.len() + self.refs_removed.len() + self.flattened.len()) as u64
+    }
+
+    /// The distinct objects no source could restore yet.
+    pub fn lost_oids(&self) -> Vec<Oid> {
+        let mut v: Vec<Oid> = self.lost.iter().map(|(o, _)| *o).collect();
+        // A quarantined commit/tree/manifest has no referencing file, so it
+        // is not in `lost`, but it still needs a remote copy.
+        v.extend(self.quarantined.iter().copied());
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// A later source (the remote) restored these objects: move them from
+    /// "quarantined"/"lost" to "restored".
+    pub fn mark_restored(&mut self, healthy: &[Oid]) {
+        for oid in healthy {
+            let was_quarantined = self.quarantined.contains(oid);
+            self.quarantined.retain(|q| q != oid);
+            if (was_quarantined || self.lost.iter().any(|(o, _)| o == oid))
+                && !self.restored.contains(oid)
+            {
+                self.restored.push(*oid);
+            }
+            self.lost.retain(|(o, _)| o != oid);
+        }
+        self.refresh_unrestorable_files();
+    }
+
+    fn refresh_unrestorable_files(&mut self) {
+        self.unrestorable_files = self.lost.iter().map(|(_, p)| p.clone()).collect();
+        self.unrestorable_files.sort();
+        self.unrestorable_files.dedup();
+    }
+
+    /// Keep only the fixes a fresh check agrees with: an object, ref or chain
+    /// that still shows up as an issue was not repaired, whatever the repair
+    /// step believed.
+    pub fn confirm_against(&mut self, recheck: &FsckReport) {
+        let still_bad = |oid: &Oid| recheck.issues.iter().any(|i| i.oid == Some(*oid));
+        self.restored.retain(|o| !still_bad(o));
+        self.flattened.retain(|o| !still_bad(o));
+        self.refs_removed.retain(|r| {
+            !recheck
+                .issues
+                .iter()
+                .any(|i| i.ref_name.as_deref() == Some(r))
+        });
+    }
 }
 
 impl FsckRepair {
@@ -1270,7 +1888,24 @@ impl FsckRepair {
     /// [`FsckRepair::with_odb`]) are unavailable on an instance built this
     /// way — `repair` reports them instead of claiming success.
     pub fn new(storage: Arc<dyn StorageBackend>) -> Self {
-        Self { storage, odb: None }
+        Self {
+            storage,
+            odb: None,
+            refdb: None,
+            repo_root: None,
+        }
+    }
+
+    /// Attach the ref database (broken-ref repair, ref walk).
+    pub fn with_refdb(mut self, refdb: RefDatabase) -> Self {
+        self.refdb = Some(refdb);
+        self
+    }
+
+    /// Attach the repository root (the directory containing `.mediagit`).
+    pub fn with_repo_root(mut self, repo_root: impl Into<PathBuf>) -> Self {
+        self.repo_root = Some(repo_root.into());
+        self
     }
 
     /// Attach an ODB, enabling repairs that reconstruct content.
@@ -1292,7 +1927,13 @@ impl FsckRepair {
     ///
     /// # Returns
     ///
-    /// Number of issues successfully repaired
+    /// A [`RepairOutcome`]: what was restored, quarantined, removed or
+    /// flattened, and which files can no longer be restored. Damaged objects
+    /// are restored from the working tree when a file there hashes to the
+    /// tree's id; otherwise they are moved to `.mediagit/quarantine`.
+    ///
+    /// Pack and remote restore sources do not exist yet; a damaged object
+    /// that only a pack or remote could heal is quarantined.
     ///
     /// # Examples
     ///
@@ -1309,49 +1950,70 @@ impl FsckRepair {
     ///
     /// if report.has_errors() {
     ///     let repair = FsckRepair::new(storage);
-    ///     let fixed = repair.repair(&report, false).await?;
-    ///     println!("Repaired {} issues", fixed);
+    ///     let outcome = repair.repair(&report, false).await?;
+    ///     println!("Repaired {} issues", outcome.repaired());
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn repair(&self, report: &FsckReport, dry_run: bool) -> anyhow::Result<u64> {
+    pub async fn repair(
+        &self,
+        report: &FsckReport,
+        dry_run: bool,
+    ) -> anyhow::Result<RepairOutcome> {
         info!(
             dry_run = dry_run,
             repairable = report.repairable_issues().len(),
             "Starting FSCK repair"
         );
 
-        let mut repaired = 0;
+        let mut out = RepairOutcome {
+            dry_run,
+            ..RepairOutcome::default()
+        };
 
+        let mut damaged: Vec<Oid> = report
+            .repairable_issues()
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i.category,
+                    IssueCategory::ChecksumMismatch | IssueCategory::MissingObject
+                )
+            })
+            .filter_map(|i| i.oid)
+            .collect();
+        damaged.sort_unstable();
+        damaged.dedup();
+        let referencing = self.paths_referencing(&damaged).await?;
+
+        let mut handled = HashSet::new();
         for issue in report.repairable_issues() {
             match issue.category {
-                IssueCategory::ChecksumMismatch => {
+                IssueCategory::ChecksumMismatch | IssueCategory::MissingObject => {
                     if let Some(oid) = issue.oid
-                        && self.repair_corrupted_object(&oid, dry_run).await?
+                        && handled.insert(oid)
                     {
-                        repaired += 1;
+                        let files = referencing.get(&oid).map_or(&[][..], |v| v.as_slice());
+                        let missing = issue.category == IssueCategory::MissingObject;
+                        self.repair_damaged_object(&oid, files, missing, dry_run, &mut out)
+                            .await?;
                     }
                 }
                 IssueCategory::BrokenReference => {
                     if let Some(ref_name) = &issue.ref_name
-                        && self.repair_broken_reference(ref_name, dry_run).await?
+                        && self
+                            .repair_broken_reference(ref_name, dry_run, &mut out.saved_refs)
+                            .await?
                     {
-                        repaired += 1;
-                    }
-                }
-                IssueCategory::DanglingObject => {
-                    if let Some(oid) = issue.oid
-                        && self.remove_dangling_object(&oid, dry_run).await?
-                    {
-                        repaired += 1;
+                        out.refs_removed.push(ref_name.clone());
                     }
                 }
                 IssueCategory::DeepDeltaChain => {
                     if let Some(oid) = issue.oid
                         && self.flatten_deep_chunk_chain(&oid, dry_run).await?
                     {
-                        repaired += 1;
+                        out.flattened.push(oid);
                     }
                 }
                 _ => {
@@ -1360,8 +2022,14 @@ impl FsckRepair {
             }
         }
 
-        info!(repaired = repaired, "FSCK repair complete");
-        Ok(repaired)
+        out.refresh_unrestorable_files();
+        info!(
+            restored = out.restored.len(),
+            quarantined = out.quarantined.len(),
+            refs_removed = out.refs_removed.len(),
+            "FSCK repair complete"
+        );
+        Ok(out)
     }
 
     /// Flatten an over-deep chunk-delta chain by re-storing the chunk in full.
@@ -1446,116 +2114,794 @@ impl FsckRepair {
         Ok(true)
     }
 
-    /// Repair a corrupted object by removing it
+    /// Every file that needs one of `oids`, found by walking the trees of all
+    /// commits reachable from local refs: a tree entry whose blob id is in
+    /// `oids`, or whose chunk manifest lists a chunk in `oids`. Empty when the
+    /// ref database or ODB is not attached.
     ///
-    /// `storage.delete(&key)` only touches the loose object path. If `oid`
-    /// isn't present there — e.g. it lives inside a pack — the delete is a
-    /// silent no-op, but the old code still returned `Ok(true)` and the
-    /// caller counted it as repaired (QA-007: "Successfully repaired 67
-    /// issues" while nothing changed, because the objects were packed).
-    /// Now: only claim success when a loose file actually existed to remove.
-    async fn repair_corrupted_object(&self, oid: &Oid, dry_run: bool) -> anyhow::Result<bool> {
-        // Use oid.to_hex() - LocalBackend handles "objects/" prefix and sharding
-        let key = oid.to_hex();
+    /// Annotated-tag objects are not followed (the commit they point at is
+    /// normally reachable from a branch too).
+    pub async fn paths_referencing(
+        &self,
+        oids: &[Oid],
+    ) -> anyhow::Result<HashMap<Oid, Vec<ReferencingFile>>> {
+        let mut found: HashMap<Oid, Vec<ReferencingFile>> = HashMap::new();
+        let (Some(refdb), Some(odb)) = (&self.refdb, &self.odb) else {
+            return Ok(found);
+        };
+        if oids.is_empty() {
+            return Ok(found);
+        }
+        let wanted: HashSet<Oid> = oids.iter().copied().collect();
 
-        // FS-2: a corrupt *chunk* is reported under its own OID, and chunks
-        // live at `chunks/<hex>`, not the loose object path. Handle that first
-        // — otherwise the loose probe below misses, and the operator is told
-        // the chunk is "likely packed" when it is sitting right there.
-        let chunk_key = format!("chunks/{}", oid.to_hex());
-        if self.storage.exists(&chunk_key).await.unwrap_or(false) {
-            if dry_run {
-                info!("[DRY RUN] Would remove corrupted chunk: {}", oid);
-                return Ok(true);
+        // (object, may be an annotated tag): a `refs/tags/*` ref can name a
+        // tag object, which names the commit.
+        let mut commits: Vec<(Oid, bool)> = Vec::new();
+        for namespace in ["heads", "remotes", "tags"] {
+            for name in refdb.list(namespace).await.unwrap_or_default() {
+                if let Ok(r) = refdb.read(&name).await
+                    && let Some(oid) = r.oid
+                {
+                    commits.push((oid, namespace == "tags"));
+                }
             }
-            // Removing the bad bytes is what lets the next fetch/pull supply a
-            // good copy; keeping them guarantees every future read fails the
-            // same way. Any delta sidecar routing *to* this id goes with it,
-            // or the chunk would resolve back to the payload just deleted.
-            warn!("Removing corrupted chunk: {}", oid);
-            self.storage.delete(&chunk_key).await?;
-            let _ = self
-                .storage
-                .delete(&format!("chunk-deltas/{}.meta", oid.to_hex()))
-                .await;
-            let _ = self
-                .storage
-                .delete(&format!("chunk-deltas/{}", oid.to_hex()))
-                .await;
-            return Ok(true);
         }
 
-        if !self.storage.exists(&key).await.unwrap_or(false) {
-            // Distinguish the two reasons the loose probe misses. Reporting a
+        let mut seen_commits = HashSet::new();
+        let mut seen_trees = HashSet::new();
+        // blob id -> the wanted chunk ids its manifest lists (one manifest read per blob)
+        let mut chunks_of: HashMap<Oid, Vec<Oid>> = HashMap::new();
+        while let Some((commit_oid, maybe_tag)) = commits.pop() {
+            if !seen_commits.insert(commit_oid) {
+                continue;
+            }
+            let Ok(data) = odb.read(&commit_oid).await else {
+                continue;
+            };
+            if maybe_tag && let Ok(tag) = crate::format::deserialize_exact::<Tag>(&data) {
+                commits.push((tag.target, true));
+                continue;
+            }
+            let Ok(commit) = crate::format::deserialize_exact::<Commit>(&data) else {
+                continue;
+            };
+            commits.extend(commit.parents.iter().map(|p| (*p, false)));
+
+            let mut trees = vec![(commit.tree, String::new())];
+            while let Some((tree_oid, prefix)) = trees.pop() {
+                // ponytail: a tree reused at a second directory is walked once
+                if !seen_trees.insert(tree_oid) {
+                    continue;
+                }
+                let Ok(data) = odb.read(&tree_oid).await else {
+                    continue;
+                };
+                let Ok(tree) = crate::format::deserialize::<Tree>(&data) else {
+                    continue;
+                };
+                for (key, entry) in &tree.entries {
+                    let path = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{prefix}/{key}")
+                    };
+                    if entry.mode == FileMode::Directory {
+                        trees.push((entry.oid, path));
+                        continue;
+                    }
+                    let mut hits = Vec::new();
+                    if wanted.contains(&entry.oid) {
+                        hits.push(entry.oid);
+                    }
+                    let listed = match chunks_of.get(&entry.oid) {
+                        Some(listed) => listed.clone(),
+                        None => {
+                            let listed: Vec<Oid> = match odb.get_chunk_manifest(&entry.oid).await {
+                                Ok(Some(m)) => m
+                                    .chunks
+                                    .iter()
+                                    .map(|c| c.id)
+                                    .filter(|id| wanted.contains(id))
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
+                            chunks_of.insert(entry.oid, listed.clone());
+                            listed
+                        }
+                    };
+                    hits.extend(listed);
+                    for hit in hits {
+                        let file = ReferencingFile {
+                            path: path.clone(),
+                            blob: entry.oid,
+                        };
+                        let files = found.entry(hit).or_default();
+                        if !files.contains(&file) {
+                            files.push(file);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Does `oid` read back intact right now (cache cleared)? Works for whole
+    /// objects and chunks alike.
+    pub async fn is_healthy(&self, oid: &Oid) -> bool {
+        matches!(self.health(oid).await, Health::Healthy)
+    }
+
+    /// Read `oid` back and say what that showed. "Damaged" is claimed only
+    /// for an integrity failure; any other failure to read is `Unknown`, and
+    /// "missing" only when nothing is stored under the id.
+    async fn health(&self, oid: &Oid) -> Health {
+        let Some(odb) = &self.odb else {
+            return Health::Unknown("no object database attached".to_string());
+        };
+        odb.invalidate_cache(oid).await;
+        // Judge the kind of copy that is actually stored: `get_chunk` also
+        // finds a blob's packed copy, which would hide a damaged loose file.
+        let pieces = self.stored_pieces(oid).await;
+        let stored = !pieces.is_empty();
+        let classify = |e: &anyhow::Error| {
+            let msg = format!("{e:#}");
+            let lower = msg.to_lowercase();
+            if lower.contains("integrity check") {
+                Health::Damaged
+            } else if !stored && lower.contains("not found") {
+                Health::Missing
+            } else {
+                Health::Unknown(msg)
+            }
+        };
+        let chunk = || async {
+            match odb.get_chunk(oid).await {
+                Ok(d) if Oid::hash(&d) == *oid => Health::Healthy,
+                Ok(_) => Health::Damaged,
+                Err(e) => classify(&e),
+            }
+        };
+        let object = || async {
+            match odb.stream_object_to(oid, &mut tokio::io::sink()).await {
+                Ok(_) => Health::Healthy,
+                Err(e) => classify(&e),
+            }
+        };
+        if pieces.iter().any(|(kind, _)| *kind != "loose") {
+            chunk().await
+        } else if stored {
+            object().await
+        } else {
+            match object().await {
+                Health::Healthy => Health::Healthy,
+                first => match chunk().await {
+                    Health::Healthy => Health::Healthy,
+                    Health::Unknown(m) => Health::Unknown(m),
+                    _ => first,
+                },
+            }
+        }
+    }
+
+    /// The ODB repairs write through (and `is_healthy` reads through).
+    pub fn odb(&self) -> Option<Arc<ObjectDatabase>> {
+        self.odb.clone()
+    }
+
+    /// `<root>/.mediagit/quarantine`
+    fn quarantine_dir(&self) -> Option<PathBuf> {
+        self.repo_root
+            .as_ref()
+            .map(|r| r.join(".mediagit").join("quarantine"))
+    }
+
+    /// The stored pieces of a damaged object, as (quarantine kind, storage key).
+    /// A chunk wins over a same-id loose object, as it always did here.
+    async fn stored_pieces(&self, oid: &Oid) -> Vec<(&'static str, String)> {
+        let hex = oid.to_hex();
+        let mut pieces = Vec::new();
+        for (kind, key) in [
+            ("chunk", format!("chunks/{hex}")),
+            ("chunk-delta-meta", format!("chunk-deltas/{hex}.meta")),
+            ("chunk-delta", format!("chunk-deltas/{hex}")),
+        ] {
+            if self.storage.exists(&key).await.unwrap_or(false) {
+                pieces.push((kind, key));
+            }
+        }
+        if pieces.is_empty() && self.storage.exists(&hex).await.unwrap_or(false) {
+            pieces.push(("loose", hex));
+        }
+        pieces
+    }
+
+    /// Move one stored key to `.mediagit/quarantine/<kind>/<oid>[.n]`.
+    /// The original is removed only after the copy is on disk at full length,
+    /// and an existing quarantine file is never overwritten.
+    ///
+    /// The quarantine folder is always on the LOCAL disk, even when the object
+    /// store is a bucket (S3, GCS, Azure): the damaged object leaves the bucket
+    /// and its bytes land next to the working folder. The copy is streamed, so
+    /// memory use is bounded by the backend's stream part size; a backend whose
+    /// `get_streaming` is the default (one `get`) still holds one object in RAM.
+    async fn quarantine(&self, kind: &str, key: &str, oid: &Oid) -> anyhow::Result<()> {
+        use futures::StreamExt;
+        use tokio::io::AsyncWriteExt;
+
+        let dir = self
+            .quarantine_dir()
+            .ok_or_else(|| anyhow::anyhow!("no repository root, cannot quarantine"))?
+            .join(kind);
+        tokio::fs::create_dir_all(&dir).await?;
+
+        let hex = oid.to_hex();
+        let mut n = 0u32;
+        let (dest, mut file) = loop {
+            let name = if n == 0 {
+                hex.clone()
+            } else {
+                format!("{hex}.{n}")
+            };
+            let path = dir.join(name);
+            match tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .await
+            {
+                Ok(f) => break (path, f),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        // Copy; on any failure drop only our own partial copy, never the original.
+        let copied: anyhow::Result<u64> = async {
+            let mut stream = self.storage.get_streaming(key).await?;
+            let mut total = 0u64;
+            while let Some(part) = stream.next().await {
+                let part = part?;
+                file.write_all(&part).await?;
+                total += part.len() as u64;
+            }
+            file.sync_all().await?;
+            Ok(total)
+        }
+        .await;
+        drop(file);
+        let total = match copied {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&dest).await;
+                return Err(e);
+            }
+        };
+        anyhow::ensure!(
+            tokio::fs::metadata(&dest).await?.len() == total,
+            "quarantine copy {} is short; original kept",
+            dest.display()
+        );
+        warn!("Quarantined damaged {} {} at {}", kind, oid, dest.display());
+        // Safe: the bytes are in quarantine, verified above.
+        self.storage.delete(key).await?;
+        Ok(())
+    }
+
+    /// A good copy of `oid` in the working tree, if any file needing it has one.
+    async fn find_source(
+        &self,
+        oid: &Oid,
+        is_chunk: bool,
+        files: &[ReferencingFile],
+    ) -> Option<Source> {
+        let root = self.repo_root.as_ref()?;
+        let odb = self.odb.as_ref()?;
+        for f in files {
+            let rel = Path::new(&f.path);
+            // Tree paths are repository content: never follow `..` or absolute ones.
+            if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+                continue;
+            }
+            let path = root.join(rel);
+            if !path.is_file() {
+                continue;
+            }
+            if is_chunk {
+                let Ok(Some(manifest)) = odb.get_chunk_manifest(&f.blob).await else {
+                    continue;
+                };
+                let Some(c) = manifest.chunks.iter().find(|c| c.id == *oid) else {
+                    continue;
+                };
+                let (offset, size) = (c.offset, c.size);
+                let read = tokio::task::spawn_blocking(move || {
+                    use std::io::{Read, Seek, SeekFrom};
+                    let mut file = std::fs::File::open(path)?;
+                    file.seek(SeekFrom::Start(offset))?;
+                    let mut buf = vec![0u8; size];
+                    file.read_exact(&mut buf)?;
+                    std::io::Result::Ok(buf)
+                })
+                .await;
+                if let Ok(Ok(data)) = read
+                    && Oid::hash(&data) == *oid
+                {
+                    return Some(Source::Chunk(data));
+                }
+            } else if f.blob == *oid && Oid::from_file_async(&path).await.ok() == Some(*oid) {
+                return Some(Source::File {
+                    path,
+                    name: f.path.clone(),
+                });
+            }
+        }
+        // Next best: a pack still holds an intact copy (a crash in the middle
+        // of `repack` leaves objects both loose and packed). `read` prefers
+        // the loose file, so damage there hides the good packed one.
+        if odb.packed_copy_is_intact(oid).await {
+            return Some(Source::Pack);
+        }
+        None
+    }
+
+    /// Write `source` back and read it back through the ODB (cache cleared, so
+    /// the bytes on disk are what is judged).
+    async fn restore(
+        &self,
+        odb: &ObjectDatabase,
+        oid: &Oid,
+        source: Source,
+        is_chunk: bool,
+    ) -> bool {
+        let written = match source {
+            // Nothing to write: with the damaged loose file quarantined, reads
+            // fall through to the pack. The read-back below proves it.
+            Source::Pack => true,
+            Source::Chunk(data) => odb.write_full_chunk(oid, &data).await.is_ok(),
+            Source::Loaded { data, name } => matches!(
+                odb.write_with_path(ObjectType::Blob, &data, &name).await,
+                Ok(written) if written == *oid
+            ),
+            // Only ever turned into `Loaded` before a repair writes.
+            Source::File { .. } => false,
+        };
+        if !written {
+            return false;
+        }
+        odb.invalidate_cache(oid).await;
+        if is_chunk {
+            matches!(odb.get_chunk(oid).await, Ok(d) if Oid::hash(&d) == *oid)
+        } else {
+            odb.stream_object_to(oid, &mut tokio::io::sink())
+                .await
+                .is_ok()
+        }
+    }
+
+    /// Restore a damaged object from the working tree, or quarantine it.
+    /// Nothing is ever deleted: the bad bytes go to `.mediagit/quarantine`
+    /// first, and only then is a good copy written in their place.
+    async fn repair_damaged_object(
+        &self,
+        oid: &Oid,
+        files: &[ReferencingFile],
+        missing: bool,
+        dry_run: bool,
+        out: &mut RepairOutcome,
+    ) -> anyhow::Result<()> {
+        // The report may be older than this repair: an object that reads fine
+        // now is left alone and not mentioned.
+        match self.health(oid).await {
+            Health::Healthy => return Ok(()),
+            Health::Unknown(why) => {
+                // A failed read is not damage: leave the object where it is.
+                warn!("Cannot re-check {oid}: {why}; left untouched");
+                out.errors.push(format!(
+                    "{oid}: could not be re-checked ({why}); left untouched, run repair again"
+                ));
+                return Ok(());
+            }
+            Health::Damaged | Health::Missing => {}
+        }
+        let pieces = self.stored_pieces(oid).await;
+        // `missing`: the walk found nothing stored under this id, so there is
+        // nothing to quarantine, only a good copy to look for. A "missing"
+        // object that is in fact stored is left to the next check.
+        if missing && (!pieces.is_empty() || files.is_empty()) {
+            return Ok(());
+        }
+        if pieces.is_empty() && !missing {
+            // Distinguish the two reasons the probe misses. Reporting a
             // chunked manifest as "likely packed" sent operators to
             // `gc --repack`, which cannot help.
-            let manifest_key = format!("manifests/{}", oid.to_hex());
-            if self.storage.exists(&manifest_key).await.unwrap_or(false) {
+            if self
+                .storage
+                .exists(&format!("manifests/{}", oid.to_hex()))
+                .await
+                .unwrap_or(false)
+            {
                 warn!(
-                    "Cannot remove corrupted object {}: it is a chunked-blob manifest. \
+                    "Cannot repair damaged object {}: it is a chunked-blob manifest. \
                      The damage is in its chunks — re-run fsck so they are reported \
                      individually, or re-fetch the object.",
                     oid
                 );
             } else {
                 warn!(
-                    "Cannot remove corrupted object {}: not present as a loose file \
-                     (likely packed); requires a repack, not a targeted delete",
+                    "Cannot repair damaged object {}: not present as a loose file \
+                     (likely packed); requires a repack",
                     oid
                 );
             }
-            return Ok(false);
+            return Ok(());
         }
+        let (Some(odb), Some(_root)) = (&self.odb, &self.repo_root) else {
+            warn!(
+                "Cannot repair damaged object {}: repair was built without an ODB or \
+                 repository root (use FsckRepair::with_odb and with_repo_root)",
+                oid
+            );
+            return Ok(());
+        };
+
+        let is_chunk = if missing {
+            files.iter().all(|f| f.blob != *oid)
+        } else {
+            pieces.iter().any(|(kind, _)| *kind != "loose")
+        };
+        let source = self.find_source(oid, is_chunk, files).await;
+        let unrestorable = |out: &mut RepairOutcome| {
+            if !missing {
+                out.quarantined.push(*oid);
+            }
+            out.lost
+                .extend(files.iter().map(|f| (*oid, f.path.clone())));
+        };
 
         if dry_run {
-            info!("[DRY RUN] Would remove corrupted object: {}", oid);
-            return Ok(true);
+            info!("[DRY RUN] Would repair damaged object {}", oid);
+            if source.is_some() {
+                out.restored.push(*oid);
+            } else {
+                unrestorable(out);
+            }
+            return Ok(());
         }
 
-        warn!("Removing corrupted object: {}", oid);
-        self.storage.delete(&key).await?;
-        Ok(true)
+        // Read and re-hash a working-file source BEFORE anything moves: if it
+        // changed since it was matched, stop with the object untouched.
+        let source = match source {
+            Some(Source::File { path, name }) => match tokio::fs::read(&path).await {
+                Ok(data) if Oid::hash(&data) == *oid => Some(Source::Loaded { data, name }),
+                _ => {
+                    out.errors.push(format!(
+                        "{oid}: the source file {} changed during repair, run repair again",
+                        path.display()
+                    ));
+                    out.lost
+                        .extend(files.iter().map(|f| (*oid, f.path.clone())));
+                    return Ok(());
+                }
+            },
+            other => other,
+        };
+
+        for (kind, key) in &pieces {
+            if let Err(e) = self.quarantine(kind, key, oid).await {
+                // Explicit, never silent. No restore is attempted: a piece
+                // that stayed in place would shadow or be overwritten by a
+                // rewrite, and its bytes are not safely kept.
+                warn!("Cannot quarantine damaged {kind} {oid}: {e}; left in place");
+                out.errors.push(format!(
+                    "{oid}: could not be moved to quarantine ({kind}): {e}; it is partly or wholly still in the store"
+                ));
+                out.lost
+                    .extend(files.iter().map(|f| (*oid, f.path.clone())));
+                return Ok(());
+            }
+        }
+        odb.invalidate_cache(oid).await;
+
+        let restored = match source {
+            Some(source) => self.restore(odb, oid, source, is_chunk).await,
+            None => false,
+        };
+        if restored {
+            out.restored.push(*oid);
+            return Ok(());
+        }
+        // A rewrite that failed its read-back must not stay behind live.
+        for (kind, key) in self.stored_pieces(oid).await {
+            if let Err(e) = self.quarantine(kind, &key, oid).await {
+                warn!("Cannot quarantine bad rewrite of {}: {}", oid, e);
+                out.errors.push(format!(
+                    "{oid}: a failed rewrite could not be moved to quarantine: {e}"
+                ));
+            }
+        }
+        unrestorable(out);
+        Ok(())
     }
 
-    /// Repair a broken reference by removing it
-    async fn repair_broken_reference(&self, ref_name: &str, dry_run: bool) -> anyhow::Result<bool> {
+    /// Write a ref's name and value to `.mediagit/quarantine/refs/<name>`
+    /// (never overwriting: a repeat gets `~n`).
+    async fn save_ref(&self, ref_name: &str, r: &Ref) -> anyhow::Result<PathBuf> {
+        use tokio::io::AsyncWriteExt;
+        let base = self
+            .quarantine_dir()
+            .ok_or_else(|| anyhow::anyhow!("no repository root"))?
+            .join("refs");
+        let value = match (&r.oid, &r.target) {
+            (Some(oid), _) => format!(
+                "{}
+",
+                oid.to_hex()
+            ),
+            (None, Some(t)) => format!(
+                "ref: {t}
+"
+            ),
+            (None, None) => String::new(),
+        };
+        let mut n = 0u32;
+        loop {
+            let name = if n == 0 {
+                ref_name.to_string()
+            } else {
+                format!("{ref_name}~{n}")
+            };
+            let path = base.join(&name);
+            if let Some(parent) = path.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            match tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .await
+            {
+                Ok(mut f) => {
+                    f.write_all(value.as_bytes()).await?;
+                    f.sync_all().await?;
+                    return Ok(path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Remove a broken reference through `RefDatabase` (refs are files, not
+    /// storage keys). `HEAD` is never removed: it names an unborn branch in
+    /// every fresh repository.
+    async fn repair_broken_reference(
+        &self,
+        ref_name: &str,
+        dry_run: bool,
+        saved: &mut Vec<(String, PathBuf)>,
+    ) -> anyhow::Result<bool> {
+        let Some(refdb) = &self.refdb else {
+            warn!(
+                "Cannot remove broken reference {}: repair was built without a RefDatabase \
+                 (use FsckRepair::with_refdb)",
+                ref_name
+            );
+            return Ok(false);
+        };
+        if ref_name == "HEAD" {
+            warn!("Not removing HEAD: it points at a branch that has no commits yet");
+            return Ok(false);
+        }
+        if ref_name.starts_with("refs/remotes/") {
+            warn!(
+                "Not removing {ref_name}: remote-tracking refs may point at objects not downloaded yet; run fetch"
+            );
+            return Ok(false);
+        }
+        // The report may be stale: look again, and act only on a clear "gone".
+        // A probe that fails is not "gone".
+        let Ok(current) = refdb.read(ref_name).await else {
+            return Ok(false);
+        };
+        let target_gone = match (&current.oid, &current.target) {
+            (Some(oid), _) => match &self.odb {
+                Some(odb) => matches!(odb.exists(oid).await, Ok(false)),
+                None => false,
+            },
+            (None, Some(target)) => matches!(refdb.exists(target).await, Ok(false)),
+            (None, None) => false,
+        };
+        if !target_gone {
+            warn!("Not removing {ref_name}: its target is present or could not be checked");
+            return Ok(false);
+        }
         if dry_run {
             info!("[DRY RUN] Would remove broken reference: {}", ref_name);
             return Ok(true);
         }
 
+        // The ref's value is the only pointer to a lost commit (and what a
+        // remote restore needs): keep it before the file goes.
+        match self.save_ref(ref_name, &current).await {
+            Ok(path) => saved.push((ref_name.to_string(), path)),
+            Err(e) => {
+                warn!("Not removing {ref_name}: its value could not be saved first: {e}");
+                return Ok(false);
+            }
+        }
         warn!("Removing broken reference: {}", ref_name);
-        self.storage.delete(ref_name).await?;
-        Ok(true)
-    }
-
-    /// Remove a dangling object
-    ///
-    /// Same packed-object honesty check as `repair_corrupted_object`: a
-    /// dangling packed object can't be removed with a bare loose delete, so
-    /// don't claim it was repaired.
-    async fn remove_dangling_object(&self, oid: &Oid, dry_run: bool) -> anyhow::Result<bool> {
-        // Use oid.to_hex() - LocalBackend handles "objects/" prefix and sharding
-        let key = oid.to_hex();
-
-        if !self.storage.exists(&key).await.unwrap_or(false) {
-            warn!(
-                "Cannot remove dangling object {}: not present as a loose file \
-                 (likely packed); requires a repack, not a targeted delete",
-                oid
-            );
+        if let Err(e) = refdb.delete(ref_name).await {
+            warn!("Cannot remove broken reference {}: {}", ref_name, e);
             return Ok(false);
         }
-
-        if dry_run {
-            info!("[DRY RUN] Would remove dangling object: {}", oid);
-            return Ok(true);
-        }
-
-        info!("Removing dangling object: {}", oid);
-        self.storage.delete(&key).await?;
         Ok(true)
     }
+}
+
+/// What reading an object back showed.
+enum Health {
+    Healthy,
+    Damaged,
+    Missing,
+    /// The read failed for a reason that is not an integrity failure.
+    Unknown(String),
+}
+
+/// What is left in `.mediagit/quarantine` after a sweep.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct QuarantineStatus {
+    /// Copies deleted by this sweep because their object is healthy again.
+    pub removed: u64,
+    /// Copies still held.
+    pub count: u64,
+    /// Total size of the copies still held.
+    pub bytes: u64,
+}
+
+/// One file in `.mediagit/quarantine`.
+#[derive(Debug, Clone)]
+pub struct QuarantineEntry {
+    pub path: PathBuf,
+    /// `loose`, `chunk`, `chunk-delta-meta` or `chunk-delta`.
+    pub kind: String,
+    /// `None` when the file name is not `<oid>[.n]`.
+    pub oid: Option<Oid>,
+    /// For `kind == "ref"`: the ref name that was removed (e.g. `refs/heads/x`).
+    pub ref_name: Option<String>,
+    pub bytes: u64,
+}
+
+/// Every file in `.mediagit/quarantine` (empty when the folder is absent).
+pub async fn list_quarantine(repo_root: &Path) -> anyhow::Result<Vec<QuarantineEntry>> {
+    let root = repo_root.join(".mediagit").join("quarantine");
+    let mut out = Vec::new();
+    let Ok(mut kinds) = tokio::fs::read_dir(&root).await else {
+        return Ok(out);
+    };
+    while let Some(kind_dir) = kinds.next_entry().await? {
+        if !kind_dir.file_type().await?.is_dir() {
+            continue;
+        }
+        let kind = kind_dir.file_name().to_string_lossy().into_owned();
+        if kind == "refs" {
+            // Saved ref values, nested like the ref names themselves.
+            let base = kind_dir.path();
+            let mut stack = vec![base.clone()];
+            while let Some(dir) = stack.pop() {
+                let mut it = tokio::fs::read_dir(&dir).await?;
+                while let Some(f) = it.next_entry().await? {
+                    if f.file_type().await?.is_dir() {
+                        stack.push(f.path());
+                        continue;
+                    }
+                    let rel = f.path().strip_prefix(&base).map(|p| {
+                        p.components()
+                            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                            .collect::<Vec<_>>()
+                            .join("/")
+                    });
+                    // `<name>` or `<name>~<n>`
+                    let name = rel
+                        .ok()
+                        .map(|r| r.split('~').next().unwrap_or("").to_string());
+                    out.push(QuarantineEntry {
+                        path: f.path(),
+                        kind: "ref".to_string(),
+                        oid: None,
+                        ref_name: name,
+                        bytes: f.metadata().await?.len(),
+                    });
+                }
+            }
+            continue;
+        }
+        let mut files = tokio::fs::read_dir(kind_dir.path()).await?;
+        while let Some(f) = files.next_entry().await? {
+            let name = f.file_name().to_string_lossy().into_owned();
+            // `<oid>` or `<oid>.<n>`
+            let oid = name.split('.').next().and_then(|h| Oid::from_hex(h).ok());
+            out.push(QuarantineEntry {
+                path: f.path(),
+                kind: kind.clone(),
+                oid,
+                ref_name: None,
+                bytes: f.metadata().await?.len(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Drop quarantined copies whose object now verifies in the store, and count
+/// what stays. This is the only automatic deletion from quarantine: a copy of
+/// an object that is still missing or still damaged is never touched.
+/// `delete = false` (dry run) only counts. `odb` should have a cold cache.
+pub async fn sweep_quarantine(
+    odb: &ObjectDatabase,
+    refdb: Option<&RefDatabase>,
+    repo_root: &Path,
+    delete: bool,
+) -> anyhow::Result<QuarantineStatus> {
+    let mut status = QuarantineStatus::default();
+    for entry in list_quarantine(repo_root).await? {
+        // A saved ref is obsolete once a ref of that name exists again.
+        if entry.kind == "ref" {
+            // Redundant only when the live ref of that name holds the SAME
+            // value and that commit reads: a different value would make the
+            // saved one the only record of the lost commit.
+            let mut back = false;
+            if let (Some(name), Some(db)) = (&entry.ref_name, refdb)
+                && let Ok(text) = tokio::fs::read_to_string(&entry.path).await
+                && let Ok(saved) = Oid::from_hex(text.trim())
+                && let Ok(live) = db.read(name).await
+                && live.oid == Some(saved)
+                && let Ok(bytes) = odb.read(&saved).await
+            {
+                back = crate::format::deserialize_exact::<Commit>(&bytes).is_ok();
+            }
+            if back && delete && tokio::fs::remove_file(&entry.path).await.is_ok() {
+                status.removed += 1;
+            } else {
+                status.count += 1;
+                status.bytes += entry.bytes;
+            }
+            continue;
+        }
+        let healthy = match entry.oid {
+            Some(oid) => {
+                odb.invalidate_cache(&oid).await;
+                if entry.kind == "loose" {
+                    odb.stream_object_to(&oid, &mut tokio::io::sink())
+                        .await
+                        .is_ok()
+                } else {
+                    matches!(odb.get_chunk(&oid).await, Ok(d) if Oid::hash(&d) == oid)
+                }
+            }
+            None => false,
+        };
+        // A file that cannot be removed (locked by a scanner) is kept and
+        // counted; it must not abort the sweep.
+        if healthy && delete && tokio::fs::remove_file(&entry.path).await.is_ok() {
+            status.removed += 1;
+        } else {
+            status.count += 1;
+            status.bytes += entry.bytes;
+        }
+    }
+    Ok(status)
+}
+
+/// Where a good copy of a damaged object comes from.
+enum Source {
+    /// The exact bytes of one chunk, cut from a working file.
+    Chunk(Vec<u8>),
+    /// An intact copy inside a pack file.
+    Pack,
+    /// A working file that hashed to the object id when it was found.
+    File { path: PathBuf, name: String },
+    /// That file's bytes, re-hashed just before the repair moves anything.
+    Loaded { data: Vec<u8>, name: String },
 }
 
 #[cfg(test)]
@@ -1820,7 +3166,10 @@ mod tests {
             .repair(&report, false)
             .await
             .unwrap();
-        assert!(repaired > 0, "repair must report at least one fix");
+        assert!(
+            repaired.repaired() > 0,
+            "repair must report at least one fix"
+        );
 
         // The chunk reads back, and byte-identically.
         let recovered = odb
@@ -1858,7 +3207,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            repaired, 0,
+            repaired.repaired(),
+            0,
             "without an ODB the flatten repair must report 0, not a false success"
         );
     }
@@ -1916,7 +3266,8 @@ mod tests {
 
         let quick = FsckOptions::quick();
         assert!(!quick.check_dangling);
-        assert!(!quick.check_connectivity);
+        // The existence walk is what sees deleted objects; quick keeps it.
+        assert!(quick.check_connectivity);
     }
 
     async fn write_ref(storage: &Arc<MockBackend>, name: &str, oid: Oid) {
@@ -2112,7 +3463,8 @@ mod tests {
             .collect();
 
         assert_eq!(
-            repaired, 0,
+            repaired.repaired(),
+            0,
             "a healthy repo has nothing to repair, got report: {:?}",
             report.issues
         );
@@ -2123,7 +3475,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_fsck_repair_removes_only_genuine_dangling_blob() {
+    async fn test_fsck_repair_leaves_dangling_blob_to_gc() {
         let storage = Arc::new(MockBackend::new());
         let (blob_oid, tree_oid, commit_oid) = write_referenced_chain(&storage).await;
 
@@ -2135,7 +3487,13 @@ mod tests {
             .await
             .unwrap();
 
-        let checker = FsckChecker::new(storage.clone());
+        // A repair-capable checker is one that knows its repo root: only then
+        // can it tell a genuine orphan from a staged/stashed/mid-rebase object
+        // and mark findings repairable. The directory is empty of repo state,
+        // so every working root resolves to nothing and this test's orphan is
+        // judged exactly as before.
+        let repo = tempfile::TempDir::new().unwrap();
+        let checker = FsckChecker::new(storage.clone()).with_repo_root(repo.path());
         let report = checker.check(FsckOptions::full()).await.unwrap();
 
         assert!(
@@ -2158,17 +3516,20 @@ mod tests {
             report.issues
         );
 
+        // Unreferenced objects belong to `gc`: repair neither plans nor
+        // performs anything for them.
         let repair = FsckRepair::new(storage.clone());
-        let repaired = repair.repair(&report, false).await.unwrap();
+        let outcome = repair.repair(&report, false).await.unwrap();
         assert_eq!(
-            repaired, 1,
-            "exactly the orphan must be repaired, got report: {:?}",
+            outcome.repaired(),
+            0,
+            "repair must leave dangling objects to gc, got report: {:?}",
             report.issues
         );
 
         assert!(
-            !storage.exists(&orphan_oid.to_hex()).await.unwrap(),
-            "orphan blob must be deleted"
+            storage.exists(&orphan_oid.to_hex()).await.unwrap(),
+            "orphan blob must survive repair"
         );
         assert!(
             storage.exists(&blob_oid.to_hex()).await.unwrap(),
@@ -2208,7 +3569,8 @@ mod tests {
         let repaired = repair.repair(&report, false).await.unwrap();
 
         assert_eq!(
-            repaired, 0,
+            repaired.repaired(),
+            0,
             "a packed (non-loose) object must never be reported as repaired"
         );
     }
@@ -2284,7 +3646,7 @@ mod tests {
     /// FS-2: detection is only half of it — the reported issue has to be one
     /// `repair` can actually act on, and the count it returns has to be real.
     #[tokio::test]
-    async fn fsck_repair_removes_the_corrupt_chunk_and_counts_it() {
+    async fn fsck_repair_quarantines_the_corrupt_chunk() {
         use crate::chunking::ChunkStrategy;
 
         let storage = Arc::new(MockBackend::new());
@@ -2322,18 +3684,93 @@ mod tests {
             .await
             .unwrap();
 
-        let repair = FsckRepair::new(storage.clone()).with_odb(checker.odb());
-        let repaired = repair.repair(&report, false).await.unwrap();
+        let repo = tempfile::TempDir::new().unwrap();
+        let repair = FsckRepair::new(storage.clone())
+            .with_odb(checker.odb())
+            .with_repo_root(repo.path());
+        let outcome = repair.repair(&report, false).await.unwrap();
 
-        assert!(
-            repaired > 0,
-            "a corrupt loose chunk is removable, so repair must not report 0; \
-             reporting 0 here is the '✅ repaired 0 issues' failure"
-        );
+        assert_eq!(outcome.quarantined, vec![victim_id]);
         assert!(
             !storage.exists(&chunk_key).await.unwrap(),
-            "the corrupt chunk must be gone so a later fetch can supply a good \
-             copy; leaving it means every future read fails identically"
+            "the corrupt chunk must leave the store so a later fetch can supply a \
+             good copy; leaving it means every future read fails identically"
+        );
+        let kept = repo
+            .path()
+            .join(".mediagit/quarantine/chunk")
+            .join(victim_id.to_hex());
+        assert_eq!(
+            std::fs::read(kept).unwrap(),
+            bytes,
+            "the damaged bytes must be kept, not deleted"
+        );
+    }
+
+    /// "Repaired" is only claimed for what a fresh check no longer reports.
+    #[test]
+    fn repair_outcome_keeps_only_confirmed_fixes() {
+        let (fixed, still_bad) = (Oid::hash(b"fixed"), Oid::hash(b"still bad"));
+        let mut outcome = RepairOutcome {
+            restored: vec![fixed, still_bad],
+            refs_removed: vec!["refs/heads/gone".into(), "refs/heads/stuck".into()],
+            quarantined: vec![still_bad],
+            ..RepairOutcome::default()
+        };
+        let mut recheck = FsckReport::new();
+        recheck.add_issue(
+            FsckIssue::new(
+                IssueSeverity::Error,
+                IssueCategory::MissingObject,
+                "still".to_string(),
+            )
+            .with_oid(still_bad),
+        );
+        recheck.add_issue(
+            FsckIssue::new(
+                IssueSeverity::Error,
+                IssueCategory::BrokenReference,
+                "stuck".to_string(),
+            )
+            .with_ref("refs/heads/stuck".to_string()),
+        );
+
+        outcome.confirm_against(&recheck);
+
+        assert_eq!(outcome.restored, vec![fixed]);
+        assert_eq!(outcome.refs_removed, vec!["refs/heads/gone".to_string()]);
+        assert_eq!(outcome.quarantined, vec![still_bad], "containment stands");
+        assert_eq!(outcome.repaired(), 2);
+    }
+
+    #[tokio::test]
+    async fn fsck_repair_without_repo_root_deletes_nothing() {
+        let storage = Arc::new(MockBackend::new());
+        let oid = Oid::hash(b"damaged");
+        storage
+            .put(&oid.to_hex(), b"not the real bytes")
+            .await
+            .unwrap();
+        let mut report = FsckReport::new();
+        report.add_issue(
+            FsckIssue::new(
+                IssueSeverity::Error,
+                IssueCategory::ChecksumMismatch,
+                "damaged".to_string(),
+            )
+            .with_oid(oid)
+            .repairable(),
+        );
+
+        let outcome = FsckRepair::new(storage.clone())
+            .repair(&report, false)
+            .await
+            .unwrap();
+
+        assert!(outcome.quarantined.is_empty() && outcome.restored.is_empty());
+        assert!(
+            storage.exists(&oid.to_hex()).await.unwrap(),
+            "with nowhere to quarantine, the object must stay where it is"
         );
     }
 
@@ -2398,5 +3835,755 @@ mod tests {
         })
         .await;
         assert!(report.has_errors(), "missing chunk went unreported");
+    }
+
+    /// Build a one-commit repo on a LocalBackend and return
+    /// (checker, blob_oid, tree_oid, commit_oid, storage).
+    async fn repo_with_one_commit(
+        tmp: &tempfile::TempDir,
+    ) -> (FsckChecker, Oid, Oid, Oid, Arc<dyn StorageBackend>) {
+        use crate::{Commit, FileMode, ObjectType, Signature, Tree, TreeEntry};
+        use mediagit_storage::LocalBackend;
+
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(LocalBackend::new(tmp.path()).await.unwrap());
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+
+        let blob = odb.write(ObjectType::Blob, b"payload bytes").await.unwrap();
+        let mut tree = Tree::new();
+        tree.add_entry(TreeEntry::new("a.txt".to_string(), FileMode::Regular, blob));
+        let tree_oid = tree.write(&odb).await.unwrap();
+        let sig = Signature::now("t".to_string(), "t@e".to_string());
+        let commit = Commit::new(tree_oid, sig.clone(), sig, "msg".to_string());
+        let commit_oid = commit.write(&odb).await.unwrap();
+
+        let refdb = RefDatabase::new(tmp.path());
+        refdb
+            .write(&Ref::new_direct("refs/heads/main".to_string(), commit_oid))
+            .await
+            .unwrap();
+
+        let checker =
+            FsckChecker::new_with_refdb(storage.clone(), Some(refdb)).with_repo_root(tmp.path());
+        (checker, blob, tree_oid, commit_oid, storage)
+    }
+
+    /// A blob deleted from storage must be reported as missing.
+    ///
+    /// `check_connectivity` walked commits -> parents and checked only that
+    /// `commit.tree` existed; it never walked the tree's entries. And
+    /// `check_objects` enumerates what IS in storage, so it can never see an
+    /// absence. Net effect: deleting every blob in the repo left `fsck`
+    /// reporting a clean bill of health.
+    #[tokio::test]
+    async fn test_fsck_detects_missing_blob_referenced_by_tree() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, blob, _tree, _commit, storage) = repo_with_one_commit(&tmp).await;
+
+        storage.delete(&blob.to_hex()).await.unwrap();
+        assert!(
+            !storage.exists(&blob.to_hex()).await.unwrap(),
+            "precondition: the blob must actually be gone from storage"
+        );
+
+        // Default options — NOT `full()`. The hole was reachable on the path
+        // `mediagit fsck` takes with no flags.
+        let report = checker.check(FsckOptions::default()).await.unwrap();
+
+        let missing: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::MissingObject)
+            .collect();
+        assert!(
+            !missing.is_empty(),
+            "a blob referenced by a reachable tree but absent from storage must \
+             be reported, got issues: {:?}",
+            report.issues
+        );
+        assert!(
+            missing.iter().any(|i| i.oid == Some(blob)),
+            "the report must name the missing blob {}, got: {:?}",
+            blob,
+            missing
+        );
+        assert!(report.has_errors());
+    }
+
+    /// BUG-008: a tree that already holds an absolute or `..` path (written
+    /// before the write-side guard existed) makes checkout fail for the whole
+    /// version. fsck must name the path; it cannot be repaired by fetching.
+    #[tokio::test]
+    async fn test_fsck_flags_unsafe_paths_in_trees() {
+        use crate::{Commit, FileMode, ObjectType, Signature, Tree, TreeEntry};
+        use mediagit_storage::LocalBackend;
+
+        for bad in ["//?/D:/work/repo/a.txt", "../escape.txt"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let storage: Arc<dyn StorageBackend> =
+                Arc::new(LocalBackend::new(tmp.path()).await.unwrap());
+            let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+            let blob = odb.write(ObjectType::Blob, b"payload").await.unwrap();
+            let mut tree = Tree::new();
+            tree.add_entry(TreeEntry::new(
+                "ok.txt".to_string(),
+                FileMode::Regular,
+                blob,
+            ));
+            tree.add_entry(TreeEntry::new(bad.to_string(), FileMode::Regular, blob));
+            // Bypass `Tree::serialize`, which now refuses these names.
+            let bytes = crate::format::serialize(&tree).unwrap();
+            let tree_oid = odb.write(ObjectType::Tree, &bytes).await.unwrap();
+            let sig = Signature::now("t".to_string(), "t@e".to_string());
+            let commit = Commit::new(tree_oid, sig.clone(), sig, "msg".to_string());
+            let commit_oid = commit.write(&odb).await.unwrap();
+            let refdb = RefDatabase::new(tmp.path());
+            refdb
+                .write(&Ref::new_direct("refs/heads/main".to_string(), commit_oid))
+                .await
+                .unwrap();
+            let checker = FsckChecker::new_with_refdb(storage.clone(), Some(refdb))
+                .with_repo_root(tmp.path());
+
+            let report = checker.check(FsckOptions::default()).await.unwrap();
+            let hits: Vec<_> = report
+                .issues
+                .iter()
+                .filter(|i| i.message.contains(bad))
+                .collect();
+            assert_eq!(
+                hits.len(),
+                1,
+                "exactly one issue naming {bad}: {:?}",
+                report.issues
+            );
+            assert_eq!(hits[0].severity, IssueSeverity::Error);
+            assert!(!hits[0].repairable, "an unsafe path is not repairable");
+            assert!(report.has_errors());
+        }
+    }
+
+    /// The healthy-repo half of the guard above: an intact repo must stay
+    /// clean. Without this, "report a missing object" could be satisfied by
+    /// reporting one unconditionally.
+    #[tokio::test]
+    async fn test_fsck_intact_repo_reports_no_missing_objects() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, _tree, _commit, _storage) = repo_with_one_commit(&tmp).await;
+
+        let report = checker.check(FsckOptions::default()).await.unwrap();
+
+        let missing: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::MissingObject)
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "an intact repo must report no missing objects, got: {:?}",
+            missing
+        );
+    }
+
+    /// `gc` protects staged (index) objects from collection; `fsck --full`
+    /// classifies them as dangling and marks them repairable, so
+    /// `fsck --full --repair` deletes the user's staged work.
+    ///
+    /// This is the QA-007 data-loss shape with a different root set: `gc`
+    /// roots from HEAD + branches + tags + reflog + remotes + stash +
+    /// in-progress state + the index, while `fsck` roots from refs alone.
+    #[tokio::test]
+    async fn test_fsck_dangling_does_not_condemn_staged_objects() {
+        use crate::ObjectType;
+        use crate::index::{Index, IndexEntry};
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, _tree, _commit, storage) = repo_with_one_commit(&tmp).await;
+
+        // Stage a NEW file: `mediagit add` writes the blob and records it in
+        // the index, but no commit references it yet.
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+        let staged = odb
+            .write(ObjectType::Blob, b"staged but uncommitted")
+            .await
+            .unwrap();
+        let mut index = Index::load(tmp.path()).unwrap_or_default();
+        index.add_entry(IndexEntry::new(
+            std::path::PathBuf::from("staged.txt"),
+            staged,
+            0o100644,
+            22,
+            None,
+        ));
+        index.save(tmp.path()).unwrap();
+
+        let report = checker.check(FsckOptions::full()).await.unwrap();
+
+        let condemned: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::DanglingObject)
+            .filter(|i| i.oid == Some(staged))
+            .collect();
+        assert!(
+            condemned.is_empty(),
+            "a staged-but-uncommitted object is protected work, not dangling: \
+             `gc` protects it too. Got: {:?}",
+            condemned
+        );
+    }
+
+    /// The other half of the guard above. Protecting the working roots must
+    /// not degenerate into protecting everything — a genuinely orphaned
+    /// object still has to be found and still has to be repairable, or
+    /// `fsck --full --repair` becomes a no-op and the previous test passes
+    /// vacuously.
+    #[tokio::test]
+    async fn test_fsck_still_condemns_genuinely_orphaned_objects() {
+        use crate::ObjectType;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, _tree, _commit, storage) = repo_with_one_commit(&tmp).await;
+
+        // Written straight to the ODB: no ref, no tree, no index entry, no
+        // stash, no reflog — garbage by every root set.
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+        let orphan = odb
+            .write(ObjectType::Blob, b"referenced by absolutely nothing")
+            .await
+            .unwrap();
+
+        let report = checker.check(FsckOptions::full()).await.unwrap();
+
+        let condemned: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::DanglingObject && i.oid == Some(orphan))
+            .collect();
+        assert!(
+            !condemned.is_empty(),
+            "a truly unreferenced object must still be reported dangling, else \
+             the working-root protection has swallowed the whole check"
+        );
+        assert!(
+            condemned.iter().all(|i| !i.repairable),
+            "dangling findings are for `gc`; `--repair` must never act on them, got: {:?}",
+            condemned
+        );
+    }
+
+    /// A checker built without a repo root cannot tell staged work from
+    /// garbage, so it must report dangling objects without marking them
+    /// repairable — `--repair` must not be able to act on a root set known
+    /// to be narrower than gc's.
+    #[tokio::test]
+    async fn test_fsck_without_repo_root_reports_but_never_condemns() {
+        use crate::ObjectType;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (_checker, _blob, _tree, _commit, storage) = repo_with_one_commit(&tmp).await;
+
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+        let orphan = odb.write(ObjectType::Blob, b"orphan").await.unwrap();
+
+        // Same repo, but the checker is given no repo root.
+        let refdb = RefDatabase::new(tmp.path());
+        let blind = FsckChecker::new_with_refdb(storage.clone(), Some(refdb));
+        let report = blind.check(FsckOptions::full()).await.unwrap();
+
+        let found: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::DanglingObject && i.oid == Some(orphan))
+            .collect();
+        assert!(
+            !found.is_empty(),
+            "the finding must still be reported — it is the deletion that is unsafe, \
+             not the observation"
+        );
+        assert!(
+            found.iter().all(|i| !i.repairable),
+            "without a repo root, staged/stashed objects are indistinguishable from \
+             garbage, so nothing may be marked repairable, got: {:?}",
+            found
+        );
+    }
+
+    fn missing_oids(report: &FsckReport) -> Vec<Oid> {
+        report
+            .issues
+            .iter()
+            .filter(|i| i.category == IssueCategory::MissingObject)
+            .filter_map(|i| i.oid)
+            .collect()
+    }
+
+    /// A reachable commit whose tree object is gone: `fsck` with default
+    /// options must name the tree's commit as having a missing tree.
+    #[tokio::test]
+    async fn test_fsck_detects_missing_tree_of_commit() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, tree, commit, storage) = repo_with_one_commit(&tmp).await;
+
+        storage.delete(&tree.to_hex()).await.unwrap();
+        assert!(!storage.exists(&tree.to_hex()).await.unwrap());
+
+        let report = checker.check(FsckOptions::default()).await.unwrap();
+
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.category == IssueCategory::MissingObject
+                    && i.oid == Some(commit)
+                    && i.message.contains(&tree.to_string())),
+            "a missing tree must be reported against its commit, got: {:?}",
+            report.issues
+        );
+        assert!(report.has_errors());
+    }
+
+    /// One-commit repo whose only file is a 2 MB chunked blob (manifest +
+    /// chunks). Returns (checker, blob_oid, first_chunk_key, storage).
+    async fn repo_with_chunked_blob(
+        tmp: &tempfile::TempDir,
+    ) -> (FsckChecker, Oid, String, Arc<dyn StorageBackend>) {
+        use crate::chunking::{ChunkManifest, ChunkStrategy};
+        use crate::{Commit, FileMode, Signature, Tree, TreeEntry};
+        use mediagit_storage::LocalBackend;
+
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(LocalBackend::new(tmp.path()).await.unwrap());
+        let odb = ObjectDatabase::with_optimizations(
+            storage.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let data: Vec<u8> = (0..2 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let blob = odb
+            .write_chunked(ObjectType::Blob, &data, "big.bin")
+            .await
+            .unwrap();
+        let manifest_bytes = storage
+            .get(&format!("manifests/{}", blob.to_hex()))
+            .await
+            .unwrap();
+        let manifest = ChunkManifest::from_bytes(&manifest_bytes).unwrap();
+        let chunk_key = format!("chunks/{}", manifest.chunks[0].id.to_hex());
+
+        let mut tree = Tree::new();
+        tree.add_entry(TreeEntry::new(
+            "big.bin".to_string(),
+            FileMode::Regular,
+            blob,
+        ));
+        let tree_oid = tree.write(&odb).await.unwrap();
+        let sig = Signature::now("t".to_string(), "t@e".to_string());
+        let commit = Commit::new(tree_oid, sig.clone(), sig, "msg".to_string());
+        let commit_oid = commit.write(&odb).await.unwrap();
+
+        let refdb = RefDatabase::new(tmp.path());
+        refdb
+            .write(&Ref::new_direct("refs/heads/main".to_string(), commit_oid))
+            .await
+            .unwrap();
+        let checker = FsckChecker::new_with_refdb(storage.clone(), Some(refdb));
+        (checker, blob, chunk_key, storage)
+    }
+
+    /// Intact chunked repo stays clean, so the two tests below cannot pass
+    /// by reporting unconditionally.
+    #[tokio::test]
+    async fn test_fsck_intact_chunked_repo_is_clean() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, _chunk, _storage) = repo_with_chunked_blob(&tmp).await;
+        let report = checker.check(FsckOptions::default()).await.unwrap();
+        assert!(!report.has_errors(), "got: {:?}", report.issues);
+    }
+
+    /// A chunked blob's manifest is its identity: delete it and the tree
+    /// entry points at nothing.
+    #[tokio::test]
+    async fn test_fsck_detects_missing_manifest_of_chunked_blob() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, blob, _chunk, storage) = repo_with_chunked_blob(&tmp).await;
+
+        storage
+            .delete(&format!("manifests/{}", blob.to_hex()))
+            .await
+            .unwrap();
+
+        let report = checker.check(FsckOptions::default()).await.unwrap();
+
+        assert!(
+            missing_oids(&report).contains(&blob),
+            "a chunked blob with no manifest must be reported missing, got: {:?}",
+            report.issues
+        );
+    }
+
+    /// Assert the report names `hex` as a missing object.
+    fn assert_names_missing(report: &FsckReport, hex: &str) {
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.category == IssueCategory::MissingObject
+                    && i.severity == IssueSeverity::Error
+                    && i.oid.is_some_and(|o| o.to_hex() == hex)
+                    && i.message.contains(hex)),
+            "expected a MissingObject error naming {hex}, got: {:?}",
+            report.issues
+        );
+    }
+
+    /// With the manifest intact but a chunk gone, the default `check` must
+    /// fail and name that chunk.
+    #[tokio::test]
+    async fn test_fsck_detects_missing_chunk_of_chunked_blob_end_to_end() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, chunk_key, storage) = repo_with_chunked_blob(&tmp).await;
+
+        storage.delete(&chunk_key).await.unwrap();
+        assert!(!storage.exists(&chunk_key).await.unwrap());
+
+        let report = checker.check(FsckOptions::default()).await.unwrap();
+
+        assert!(report.has_errors());
+        assert_names_missing(&report, chunk_key.strip_prefix("chunks/").unwrap());
+    }
+
+    /// The walk, not `check_objects`, owns chunk existence: with objects off
+    /// (and with a tiny `max_objects`) a missing chunk is still reported.
+    #[tokio::test]
+    async fn test_fsck_missing_chunk_found_without_check_objects() {
+        for (check_objects, max_objects) in [(false, 0), (true, 1)] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (checker, _blob, chunk_key, storage) = repo_with_chunked_blob(&tmp).await;
+            storage.delete(&chunk_key).await.unwrap();
+
+            let options = FsckOptions {
+                check_objects,
+                max_objects,
+                ..FsckOptions::default()
+            };
+            let report = checker.check(options).await.unwrap();
+            assert_names_missing(&report, chunk_key.strip_prefix("chunks/").unwrap());
+        }
+    }
+
+    /// `quick()` must see a deleted blob, tree and manifest: it used to turn
+    /// the walk off, so every one of these passed.
+    #[tokio::test]
+    async fn test_fsck_quick_detects_missing_blob() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, blob, _tree, _commit, storage) = repo_with_one_commit(&tmp).await;
+        storage.delete(&blob.to_hex()).await.unwrap();
+
+        let report = checker.check(FsckOptions::quick()).await.unwrap();
+        assert_names_missing(&report, &blob.to_hex());
+    }
+
+    #[tokio::test]
+    async fn test_fsck_quick_detects_missing_tree() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, tree, _commit, storage) = repo_with_one_commit(&tmp).await;
+        storage.delete(&tree.to_hex()).await.unwrap();
+
+        let report = checker.check(FsckOptions::quick()).await.unwrap();
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.category == IssueCategory::MissingObject
+                    && i.message.contains(&tree.to_string())),
+            "got: {:?}",
+            report.issues
+        );
+    }
+
+    #[tokio::test]
+    async fn test_fsck_quick_detects_missing_commit() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, _blob, _tree, commit, storage) = repo_with_one_commit(&tmp).await;
+        storage.delete(&commit.to_hex()).await.unwrap();
+
+        let report = checker.check(FsckOptions::quick()).await.unwrap();
+        assert!(report.has_errors(), "got: {:?}", report.issues);
+    }
+
+    #[tokio::test]
+    async fn test_fsck_quick_detects_missing_manifest() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (checker, blob, _chunk, storage) = repo_with_chunked_blob(&tmp).await;
+        storage
+            .delete(&format!("manifests/{}", blob.to_hex()))
+            .await
+            .unwrap();
+
+        let report = checker.check(FsckOptions::quick()).await.unwrap();
+        assert_names_missing(&report, &blob.to_hex());
+    }
+
+    /// Commit `entries` (path, blob) on `storage`, return a cold checker.
+    async fn commit_entries(
+        storage: &Arc<dyn StorageBackend>,
+        odb: &ObjectDatabase,
+        tmp: &tempfile::TempDir,
+        entries: &[(&str, Oid)],
+    ) -> FsckChecker {
+        use crate::{FileMode, Signature, TreeEntry};
+        let mut tree = Tree::new();
+        for (name, blob) in entries {
+            tree.add_entry(TreeEntry::new(name.to_string(), FileMode::Regular, *blob));
+        }
+        let tree_oid = tree.write(odb).await.unwrap();
+        let sig = Signature::now("t".to_string(), "t@e".to_string());
+        let commit = Commit::new(tree_oid, sig.clone(), sig, "m".to_string());
+        let commit_oid = commit.write(odb).await.unwrap();
+        let refdb = RefDatabase::new(tmp.path());
+        refdb
+            .write(&Ref::new_direct("refs/heads/main".to_string(), commit_oid))
+            .await
+            .unwrap();
+        FsckChecker::new_with_refdb(storage.clone(), Some(refdb))
+    }
+
+    fn assert_no_missing(report: &FsckReport) {
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|i| i.category == IssueCategory::MissingObject),
+            "false 'missing' on a present object: {:?}",
+            report.issues
+        );
+    }
+
+    /// A blob stored as `deltas/<oid>` + `.meta` has no bare key and no
+    /// manifest; `ObjectDatabase::exists` does not know it (core.rs `exists`
+    /// probes cache, loose key, manifest, packs only). The walk must still
+    /// find it.
+    #[tokio::test]
+    async fn test_fsck_walk_sees_delta_stored_blob() {
+        use mediagit_storage::LocalBackend;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(LocalBackend::new(tmp.path()).await.unwrap());
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+
+        let mut base = vec![b'a'; 10_000];
+        base.extend_from_slice(b"UNIQUE_TAIL_BASE");
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let mut target = vec![b'a'; 10_000];
+        target.extend_from_slice(b"UNIQUE_TAIL_TARG");
+        let delta_oid = odb
+            .write_delta_against_base(ObjectType::Blob, &target, "f.bin", base_oid)
+            .await
+            .unwrap()
+            .expect("fixture: delta must be accepted");
+        assert!(
+            storage
+                .exists(&format!("deltas/{}.meta", delta_oid.to_hex()))
+                .await
+                .unwrap()
+                && !storage.exists(&delta_oid.to_hex()).await.unwrap(),
+            "fixture: blob must be delta-stored only"
+        );
+
+        let checker = commit_entries(
+            &storage,
+            &odb,
+            &tmp,
+            &[("base.bin", base_oid), ("target.bin", delta_oid)],
+        )
+        .await;
+        for options in [FsckOptions::default(), FsckOptions::quick()] {
+            assert_no_missing(&checker.check(options).await.unwrap());
+        }
+    }
+
+    /// After `repack(remove_loose)` every blob, manifest-owned chunk and tree
+    /// lives only in a pack; a clean repository must stay clean.
+    #[tokio::test]
+    async fn test_fsck_walk_clean_on_packed_only_repo() {
+        use crate::chunking::ChunkStrategy;
+        use mediagit_storage::LocalBackend;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let storage: Arc<dyn StorageBackend> =
+            Arc::new(LocalBackend::new(tmp.path()).await.unwrap());
+        let odb = ObjectDatabase::with_optimizations(
+            storage.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let small = odb.write(ObjectType::Blob, b"small").await.unwrap();
+        let data: Vec<u8> = (0..2 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let big = odb
+            .write_chunked(ObjectType::Blob, &data, "big.bin")
+            .await
+            .unwrap();
+        let checker =
+            commit_entries(&storage, &odb, &tmp, &[("s.txt", small), ("big.bin", big)]).await;
+
+        odb.repack(10_000, true).await.unwrap();
+        let manifest = odb.get_chunk_manifest(&big).await.unwrap().unwrap();
+        assert!(
+            !storage
+                .exists(&format!("chunks/{}", manifest.chunks[0].id.to_hex()))
+                .await
+                .unwrap(),
+            "fixture: chunks must be packed-only"
+        );
+
+        for options in [FsckOptions::default(), FsckOptions::quick()] {
+            let report = checker.check(options).await.unwrap();
+            assert!(!report.has_errors(), "got: {:?}", report.issues);
+        }
+    }
+
+    /// Counts `exists` probes per key; everything else is the mock.
+    #[derive(Debug)]
+    struct CountingBackend {
+        inner: MockBackend,
+        exists_calls: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for CountingBackend {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.inner.get(key).await
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.inner.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            *self
+                .exists_calls
+                .lock()
+                .unwrap()
+                .entry(key.to_string())
+                .or_default() += 1;
+            self.inner.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.inner.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.inner.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.inner.head(key).await
+        }
+    }
+
+    /// Many commits that share the same files must cost one probe per
+    /// distinct blob and chunk, not one per commit.
+    #[tokio::test]
+    async fn test_fsck_walk_probes_each_blob_and_chunk_once() {
+        use crate::chunking::ChunkStrategy;
+        use crate::{FileMode, Signature, TreeEntry};
+        let backend = Arc::new(CountingBackend {
+            inner: MockBackend::new(),
+            exists_calls: Default::default(),
+        });
+        let storage: Arc<dyn StorageBackend> = backend.clone();
+        let odb = ObjectDatabase::with_optimizations(
+            storage.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let a = odb.write(ObjectType::Blob, b"shared a").await.unwrap();
+        let b = odb.write(ObjectType::Blob, b"shared b").await.unwrap();
+        let data: Vec<u8> = (0..2 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let big = odb
+            .write_chunked(ObjectType::Blob, &data, "big.bin")
+            .await
+            .unwrap();
+        // Shares every chunk but the last with `big`: chunk dedup must work
+        // across different blobs, not only across commits.
+        let mut data2 = data.clone();
+        *data2.last_mut().unwrap() ^= 0xFF;
+        let big2 = odb
+            .write_chunked(ObjectType::Blob, &data2, "big2.bin")
+            .await
+            .unwrap();
+        let chunk_ids: Vec<Oid> = odb
+            .get_chunk_manifest(&big)
+            .await
+            .unwrap()
+            .unwrap()
+            .chunks
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(chunk_ids.len() > 2, "fixture: file must be chunked");
+
+        let sig = Signature::now("t".to_string(), "t@e".to_string());
+        let mut parent: Vec<Oid> = Vec::new();
+        for i in 0..6 {
+            let unique = odb
+                .write(ObjectType::Blob, format!("unique {i}").as_bytes())
+                .await
+                .unwrap();
+            let mut tree = Tree::new();
+            for (name, oid) in [
+                ("a", a),
+                ("b", b),
+                ("big.bin", big),
+                ("big2.bin", big2),
+                ("u", unique),
+            ] {
+                tree.add_entry(TreeEntry::new(name.to_string(), FileMode::Regular, oid));
+            }
+            let tree_oid = tree.write(&odb).await.unwrap();
+            let commit = Commit::with_parents(
+                tree_oid,
+                parent.clone(),
+                sig.clone(),
+                sig.clone(),
+                "m".into(),
+            );
+            parent = vec![commit.write(&odb).await.unwrap()];
+        }
+        let tmp = tempfile::TempDir::new().unwrap();
+        let refdb = RefDatabase::new(tmp.path());
+        refdb
+            .write(&Ref::new_direct("refs/heads/main".to_string(), parent[0]))
+            .await
+            .unwrap();
+        let checker = FsckChecker::new_with_refdb(storage, Some(refdb));
+        backend.exists_calls.lock().unwrap().clear();
+
+        let report = checker
+            .check(FsckOptions {
+                check_objects: false,
+                check_refs: false,
+                check_dangling: false,
+                check_chunk_deltas: false,
+                check_connectivity: true,
+                ..FsckOptions::default()
+            })
+            .await
+            .unwrap();
+        assert!(!report.has_errors(), "got: {:?}", report.issues);
+
+        let calls = backend.exists_calls.lock().unwrap();
+        for blob in [a, b] {
+            assert_eq!(calls.get(&blob.to_hex()), Some(&1), "blob {blob}");
+        }
+        for chunk in chunk_ids {
+            assert_eq!(
+                calls.get(&format!("chunks/{}", chunk.to_hex())),
+                Some(&1),
+                "chunk {chunk}"
+            );
+        }
     }
 }

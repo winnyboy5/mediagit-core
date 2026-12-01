@@ -6,7 +6,80 @@ use crate::progress::{OperationStats, ProgressTracker};
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use mediagit_versioning::{LcaFinder, ObjectDatabase, Oid, Ref, RefDatabase, Reflog, ReflogEntry};
+use serde::Serialize;
 use std::time::Instant;
+
+/// `--machine` data for `branch list`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct BranchListReport {
+    /// Short name of the branch HEAD points at; `None` when detached.
+    pub current: Option<String>,
+    pub branches: Vec<BranchEntryReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct BranchEntryReport {
+    /// `main`, or `origin/main` for a remote-tracking branch.
+    pub name: String,
+    pub oid: Option<String>,
+    /// Remote-tracking branch (`--remote` / `--all`).
+    pub remote: bool,
+    /// e.g. `origin/main`; `None` when no upstream is configured.
+    pub upstream: Option<String>,
+    /// `None` when there is no upstream or it was never fetched.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub ahead: Option<u64>,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub behind: Option<u64>,
+    pub protected: bool,
+}
+
+/// `--machine` data for `branch create|switch|rename`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct BranchActionReport {
+    /// `create`, `switch` or `rename`.
+    pub action: String,
+    pub name: String,
+    pub oid: Option<String>,
+    /// `rename`: the previous name.
+    pub previous_name: Option<String>,
+    /// `switch`: working-tree files updated.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub files_updated: Option<u64>,
+}
+
+/// `--machine` data for `branch delete`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct BranchDeleteReport {
+    pub deleted: Vec<String>,
+}
+
+/// `--machine` data for `branch protect`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct BranchProtectReport {
+    pub name: String,
+    /// Protection in force after the command.
+    pub protected: bool,
+    /// `false` when `--unprotect` found nothing to remove.
+    pub changed: bool,
+}
+
+fn short_ref(name: &str) -> String {
+    name.replace('\\', "/")
+        .trim_start_matches("refs/heads/")
+        .trim_start_matches("refs/remotes/")
+        .to_string()
+}
 
 /// Manage branches
 ///
@@ -108,10 +181,6 @@ pub struct ListOpts {
     /// Quiet mode
     #[arg(short, long)]
     pub quiet: bool,
-
-    /// Sort branches
-    #[arg(long, value_name = "KEY")]
-    pub sort: Option<String>,
 }
 
 /// Create a new branch
@@ -164,13 +233,14 @@ pub struct SwitchOpts {
     #[arg(short = 'f', long)]
     pub force: bool,
 
-    /// Don't check out files
-    #[arg(long)]
-    pub no_guess: bool,
-
     /// Quiet mode
     #[arg(short, long)]
     pub quiet: bool,
+
+    /// Run as a step of another command (`rebase <upstream> <branch>`): the
+    /// caller owns the `--machine` envelope, so this one must not print its own.
+    #[arg(skip)]
+    pub embedded: bool,
 }
 
 /// Delete a branch
@@ -180,7 +250,7 @@ pub struct DeleteOpts {
     #[arg(value_name = "BRANCHES", required = true)]
     pub branches: Vec<String>,
 
-    /// Force delete (ignore merge status)
+    /// Force delete (ignore merge status; does not override branch protection)
     #[arg(short = 'D', long)]
     pub force: bool,
 
@@ -203,10 +273,6 @@ pub struct ProtectOpts {
     /// Branch name
     #[arg(value_name = "BRANCH")]
     pub branch: String,
-
-    /// Require pull request reviews before merge
-    #[arg(long)]
-    pub require_reviews: bool,
 
     /// Unprotect the branch
     #[arg(long)]
@@ -277,6 +343,48 @@ impl BranchCmd {
         // Get current branch for highlighting
         let head = refdb.read("HEAD").await.ok();
         let current_branch = head.and_then(|h| h.target);
+
+        if output::machine_mode() {
+            let storage = create_storage_backend(&repo_root).await?;
+            let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+            let config = mediagit_config::Config::load(&repo_root).await?;
+            let mut branches = Vec::new();
+            if !opts.remote {
+                for r in refdb.list("heads").await? {
+                    let name = short_ref(&r);
+                    let oid = refdb.read(&r).await.ok().and_then(|x| x.oid);
+                    let up =
+                        super::status::resolve_upstream(&config, &refdb, &odb, &name, oid).await;
+                    branches.push(BranchEntryReport {
+                        protected: config.get_branch_protection(&name).is_some(),
+                        oid: oid.map(|o| o.to_hex()),
+                        remote: false,
+                        upstream: up.as_ref().map(|u| u.name.clone()),
+                        ahead: up.as_ref().and_then(|u| u.ahead),
+                        behind: up.as_ref().and_then(|u| u.behind),
+                        name,
+                    });
+                }
+            }
+            if opts.remote || opts.all {
+                for r in refdb.list("remotes").await? {
+                    let oid = refdb.read(&r).await.ok().and_then(|x| x.oid);
+                    branches.push(BranchEntryReport {
+                        name: short_ref(&r),
+                        oid: oid.map(|o| o.to_hex()),
+                        remote: true,
+                        upstream: None,
+                        ahead: None,
+                        behind: None,
+                        protected: false,
+                    });
+                }
+            }
+            return output::emit_ok(&BranchListReport {
+                current: current_branch.as_deref().map(short_ref),
+                branches,
+            });
+        }
 
         let mut any_branches_found = false;
 
@@ -389,6 +497,7 @@ impl BranchCmd {
         if opts.name.contains("..") || opts.name.starts_with('/') || opts.name.ends_with('/') {
             anyhow::bail!("Invalid branch name: {}", opts.name);
         }
+        super::utils::reject_device_name(&opts.name)?;
 
         let branch_ref_name = format!("refs/heads/{}", opts.name);
 
@@ -489,7 +598,103 @@ impl BranchCmd {
             }
         }
 
+        if output::machine_mode() {
+            return output::emit_ok(&BranchActionReport {
+                action: "create".into(),
+                name: opts.name.clone(),
+                oid: Some(start_oid.to_hex()),
+                previous_name: None,
+                files_updated: None,
+            });
+        }
+
         Ok(())
+    }
+
+    /// `switch <name>` when there is no local branch `<name>` but a remote
+    /// has it: download its commit if needed. Returns `None` when the local
+    /// branch exists or no remote has the branch (the caller then reports
+    /// "not found").
+    ///
+    /// Writes no ref and no config: the caller runs its own safety checks
+    /// and then calls [`RemoteBranch::create`]. Only downloaded objects
+    /// remain if the switch is refused later. The dirty-tree check runs before
+    /// anything is downloaded.
+    async fn fetch_remote_branch(
+        repo_root: &std::path::Path,
+        refdb: &RefDatabase,
+        storage: std::sync::Arc<dyn mediagit_storage::StorageBackend>,
+        name: &str,
+        force: bool,
+        current: Option<&Oid>,
+    ) -> Result<Option<RemoteBranch>> {
+        if refdb.exists(&format!("refs/heads/{name}")).await? {
+            return Ok(None);
+        }
+        let mut remotes: Vec<String> = refdb
+            .list("remotes")
+            .await?
+            .iter()
+            .filter_map(|r| {
+                let rest = r.strip_prefix("refs/remotes/")?;
+                let (remote, branch) = rest.split_once('/')?;
+                (branch == name).then(|| remote.to_string())
+            })
+            .collect();
+        remotes.sort();
+        let remote = match remotes.as_slice() {
+            [] => return Ok(None),
+            [only] => only.clone(),
+            many if many.iter().any(|r| r == "origin") => "origin".to_string(),
+            many => anyhow::bail!(
+                "More than one remote has a branch called '{}' ({}). Create it yourself with 'branch create --track'.",
+                name,
+                many.join(", ")
+            ),
+        };
+        let tracking = format!("refs/remotes/{remote}/{name}");
+        let odb = mediagit_versioning::ObjectDatabase::with_smart_compression(storage, 1000);
+        let mut tip = refdb.resolve(&tracking).await?;
+
+        if !odb.exists(&tip).await.unwrap_or(false) {
+            const OFFLINE: &str =
+                "This branch is not downloaded yet. Connect to the server and try again.";
+            // Refuse a dirty tree before touching the network.
+            if !force {
+                crate::worktree_guard::AtRisk::check(repo_root, &odb, current, None)
+                    .await?
+                    .ensure_clean("branch switch")?;
+            }
+            let fetch = super::fetch::FetchCmd {
+                remote: Some(remote.clone()),
+                branch: Some(name.to_string()),
+                all: false,
+                prune: false,
+                quiet: true,
+                verbose: false,
+                embedded: true,
+            };
+            if let Err(e) = fetch.execute().await {
+                let chain = crate::output::scrub(&format!("{e:#}"));
+                tracing::debug!("download of branch {name} failed: {chain}");
+                if is_connection_error(&e) {
+                    anyhow::bail!(OFFLINE);
+                } else if chain.contains("not found on remote") {
+                    anyhow::bail!("This branch is no longer on the server.");
+                } else {
+                    anyhow::bail!(
+                        "Could not download this branch: {}",
+                        chain.lines().next().unwrap_or("unknown problem")
+                    );
+                }
+            }
+            // The server may have moved the branch on; use what fetch wrote.
+            tip = refdb.resolve(&tracking).await?;
+            if !odb.exists(&tip).await.unwrap_or(false) {
+                anyhow::bail!(OFFLINE);
+            }
+        }
+        Ok(Some(RemoteBranch { remote, tip }))
     }
 
     async fn switch(&self, opts: &SwitchOpts) -> Result<()> {
@@ -526,6 +731,8 @@ impl BranchCmd {
         // OPTIMIZATION: Get current commit BEFORE updating HEAD
         // This enables differential checkout (only update changed files)
         let current_commit_oid = refdb.resolve("HEAD").await.ok();
+
+        let mut pending: Option<RemoteBranch> = None;
 
         // If create flag is set, create the branch first
         if opts.create {
@@ -580,18 +787,35 @@ impl BranchCmd {
                 ));
             }
         } else {
-            // Verify branch exists
-            refdb
-                .read(&branch_ref_name)
-                .await
-                .context(format!("Branch '{}' not found", opts.branch))?;
+            // BUG-006: a branch that only exists as a tracking ref (the
+            // clone did not download it) is downloaded here; the local branch
+            // is created below, after the safety checks.
+            pending = Self::fetch_remote_branch(
+                &repo_root,
+                &refdb,
+                storage.clone(),
+                branch_name,
+                opts.force,
+                current_commit_oid.as_ref(),
+            )
+            .await?;
+            if pending.is_none() {
+                // Verify branch exists
+                refdb
+                    .read(&branch_ref_name)
+                    .await
+                    .context(format!("Branch '{}' not found", opts.branch))?;
+            }
         }
 
         // Get the commit that the target branch points to
-        let target_commit_oid = refdb.resolve(&branch_ref_name).await.context(format!(
-            "Failed to resolve branch '{}' to a commit",
-            opts.branch
-        ))?;
+        let target_commit_oid = match &pending {
+            Some(p) => p.tip,
+            None => refdb.resolve(&branch_ref_name).await.context(format!(
+                "Failed to resolve branch '{}' to a commit",
+                opts.branch
+            ))?,
+        };
 
         let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
 
@@ -599,7 +823,7 @@ impl BranchCmd {
         // in-place dirty-check only iterated the top level of the HEAD tree,
         // so a modified file in any subdirectory was silently overwritten).
         if !opts.force {
-            crate::worktree_guard::AtRisk::check(
+            crate::worktree_guard::AtRisk::check_exact(
                 &repo_root,
                 &odb,
                 current_commit_oid.as_ref(),
@@ -609,37 +833,58 @@ impl BranchCmd {
             .ensure_clean("branch switch")?;
         }
 
-        // Update HEAD to point to the branch
+        if let Some(p) = &pending {
+            p.create(&repo_root, &refdb, branch_name, opts.quiet)
+                .await?;
+        }
+
+        // Update HEAD to point to the branch. I5: the checkout below can still
+        // refuse (case pair, unsafe name), so the old HEAD is put back then.
+        let old_head = refdb.read("HEAD").await.ok();
         let head = Ref::new_symbolic("HEAD".to_string(), branch_ref_name.clone());
         refdb.write(&head).await?;
 
         // Update working directory to match the target branch's commit.
         // WT-1: the `checkout_commit` fallback below (no current commit) would
         // otherwise delete untracked files that merely happen not to be in the
-        // target tree. `checkout_diff` never cleans, so this only binds the
+        // target tree. `checkout_diff` deletes only files of the old tree, so this only binds the
         // initial-checkout path.
-        let tracked =
+        let old_tracked =
             crate::worktree_guard::tracked_paths(&repo_root, &odb, current_commit_oid.as_ref())
                 .await?;
-        let checkout_mgr = CheckoutManager::new(&odb, &repo_root).with_tracked_paths(tracked);
+        let checkout_mgr =
+            CheckoutManager::new(&odb, &repo_root).with_tracked_paths(old_tracked.clone());
 
         let checkout_pb = progress.spinner("Updating working directory");
 
         // OPTIMIZATION: Use differential checkout when we have a current commit
         // This only updates files that actually changed between commits
-        let files_updated = if let Some(ref current_oid) = current_commit_oid {
-            // Differential checkout: only update changed files
-            let checkout_stats = checkout_mgr
-                .checkout_diff(current_oid, &target_commit_oid)
-                .await
-                .context("Failed to update working directory")?;
-            checkout_stats.files_changed()
-        } else {
-            // No current commit (initial checkout) - do full checkout
-            checkout_mgr
-                .checkout_commit(&target_commit_oid)
-                .await
-                .context("Failed to update working directory")?
+        let checkout_result = async {
+            let n = if let Some(ref current_oid) = current_commit_oid {
+                // Differential checkout: only update changed files
+                let checkout_stats = checkout_mgr
+                    .checkout_diff(current_oid, &target_commit_oid)
+                    .await
+                    .context("Failed to update working directory")?;
+                checkout_stats.files_changed()
+            } else {
+                // No current commit (initial checkout) - do full checkout
+                checkout_mgr
+                    .checkout_commit(&target_commit_oid)
+                    .await
+                    .context("Failed to update working directory")?
+            };
+            anyhow::Ok(n)
+        }
+        .await;
+        let files_updated = match checkout_result {
+            Ok(n) => n,
+            Err(e) => {
+                if let Some(h) = &old_head {
+                    let _ = refdb.write(h).await;
+                }
+                return Err(e);
+            }
         };
 
         checkout_pb.finish_with_message("Working directory updated");
@@ -665,8 +910,20 @@ impl BranchCmd {
 
         // Clear the index (staging area) when switching branches
         // This ensures a clean state on the new branch
+        // A staged new file (in neither tree) is carried over, like git.
+        let target_files = CheckoutManager::new(&odb, &repo_root)
+            .tracked_files_at(&target_commit_oid)
+            .await?;
         let mut index = Index::load(&repo_root)?;
+        let carried: Vec<_> = index
+            .entries()
+            .filter(|e| !old_tracked.contains(&e.path) && !target_files.contains_key(&e.path))
+            .cloned()
+            .collect();
         index.clear();
+        for e in carried {
+            index.add_entry(e);
+        }
         index.save(&repo_root)?;
 
         if !opts.quiet {
@@ -681,13 +938,23 @@ impl BranchCmd {
 
         // Print operation summary
         stats.duration_ms = start_time.elapsed().as_millis() as u64;
-        if !opts.quiet && stats.files_updated > 0 {
+        if !opts.quiet && !output::machine_mode() && stats.files_updated > 0 {
             println!("\n📊 {}", stats.summary());
         }
 
         // Save stats for later retrieval by stats command
         if let Err(e) = stats.save(&storage_path) {
             tracing::warn!("Failed to save operation stats: {}", e);
+        }
+
+        if output::machine_mode() && !opts.embedded {
+            return output::emit_ok(&BranchActionReport {
+                action: "switch".into(),
+                name: branch_name.to_string(),
+                oid: Some(target_commit_oid.to_hex()),
+                previous_name: None,
+                files_updated: Some(files_updated as u64),
+            });
         }
 
         Ok(())
@@ -702,6 +969,9 @@ impl BranchCmd {
         let refdb = RefDatabase::new(&storage_path);
 
         let mut deleted_count = 0;
+        // `--machine`: warnings are silent, so skips become one error at the end.
+        let mut deleted_names: Vec<String> = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
 
         // Handle remote tracking branch deletion (e.g. origin/feature)
         if opts.remote {
@@ -710,6 +980,7 @@ impl BranchCmd {
                 let (remote_name, branch_part) = match branch_name.split_once('/') {
                     Some((r, b)) => (r, b),
                     None => {
+                        problems.push(format!("invalid remote branch name '{}'", branch_name));
                         if !opts.quiet {
                             output::warning(&format!(
                                 "Invalid remote branch name '{}' (expected format: remote/branch)",
@@ -726,7 +997,13 @@ impl BranchCmd {
                 match refdb.read(&remote_ref_name).await {
                     Ok(_) => {
                         refdb.delete(&remote_ref_name).await?;
+                        if let Err(e) =
+                            mediagit_versioning::lazy_refs::forget(&repo_root, &remote_ref_name)
+                        {
+                            tracing::warn!("lazy-refs not updated: {e}");
+                        }
                         deleted_count += 1;
+                        deleted_names.push(branch_name.clone());
 
                         if !opts.quiet {
                             output::success(&format!(
@@ -736,6 +1013,10 @@ impl BranchCmd {
                         }
                     }
                     Err(_) => {
+                        problems.push(format!(
+                            "remote-tracking branch '{}' not found",
+                            branch_name
+                        ));
                         if !opts.quiet {
                             output::warning(&format!(
                                 "Remote-tracking branch '{}' not found",
@@ -744,6 +1025,10 @@ impl BranchCmd {
                         }
                     }
                 }
+            }
+
+            if output::machine_mode() {
+                return Self::finish_delete_machine(deleted_names, problems);
             }
 
             if !opts.quiet && deleted_count == 0 {
@@ -775,12 +1060,16 @@ impl BranchCmd {
             None
         };
         let mut unmerged: Vec<String> = Vec::new();
+        let mut protected: Vec<String> = Vec::new();
+        let mut current: Vec<String> = Vec::new();
 
         for branch_name in &opts.branches {
             let branch_ref_name = format!("refs/heads/{}", branch_name);
 
             // Check if trying to delete current branch
             if Some(&branch_ref_name) == current_branch.as_ref() {
+                current.push(branch_name.clone());
+                problems.push(format!("cannot delete current branch '{}'", branch_name));
                 if !opts.quiet {
                     output::warning(&format!("Cannot delete current branch '{}'", branch_name));
                 }
@@ -790,11 +1079,12 @@ impl BranchCmd {
             // Check branch protection
             if let Some(protection) = config.get_branch_protection(branch_name)
                 && protection.prevent_deletion
-                && !opts.force
             {
+                protected.push(branch_name.clone());
+                problems.push(format!("branch '{}' is protected", branch_name));
                 if !opts.quiet {
                     output::warning(&format!(
-                        "Branch '{}' is protected (use --force to override)",
+                        "Branch '{}' is protected (unprotect it first; -D does not override protection)",
                         branch_name
                     ));
                 }
@@ -808,6 +1098,7 @@ impl BranchCmd {
                     .await?
             {
                 unmerged.push(branch_name.clone());
+                problems.push(format!("branch '{}' is not fully merged", branch_name));
                 if !opts.quiet {
                     output::warning(&format!(
                         "The branch '{}' is not fully merged (use -D to force delete)",
@@ -823,12 +1114,14 @@ impl BranchCmd {
                     // Delete the branch reference
                     refdb.delete(&branch_ref_name).await?;
                     deleted_count += 1;
+                    deleted_names.push(branch_name.clone());
 
                     if !opts.quiet {
                         output::success(&format!("Deleted branch '{}'", branch_name));
                     }
                 }
                 Err(_) => {
+                    problems.push(format!("branch '{}' not found", branch_name));
                     if !opts.quiet {
                         output::warning(&format!("Branch '{}' not found", branch_name));
                     }
@@ -836,8 +1129,28 @@ impl BranchCmd {
             }
         }
 
-        if !opts.quiet && deleted_count == 0 && unmerged.is_empty() {
+        if output::machine_mode() {
+            return Self::finish_delete_machine(deleted_names, problems);
+        }
+
+        if !opts.quiet
+            && deleted_count == 0
+            && unmerged.is_empty()
+            && protected.is_empty()
+            && current.is_empty()
+        {
             output::info("No branches were deleted");
+        }
+
+        if !current.is_empty() {
+            anyhow::bail!("Cannot delete the current branch {}", current.join(", "));
+        }
+
+        if !protected.is_empty() {
+            anyhow::bail!(
+                "The branch(es) {} are protected; unprotect them first",
+                protected.join(", ")
+            );
         }
 
         if !unmerged.is_empty() {
@@ -848,6 +1161,21 @@ impl BranchCmd {
         }
 
         Ok(())
+    }
+
+    fn finish_delete_machine(deleted: Vec<String>, problems: Vec<String>) -> Result<()> {
+        if !problems.is_empty() {
+            anyhow::bail!(
+                "{} (deleted: {})",
+                problems.join("; "),
+                if deleted.is_empty() {
+                    "none".to_string()
+                } else {
+                    deleted.join(", ")
+                }
+            );
+        }
+        crate::output::emit_ok(&BranchDeleteReport { deleted })
     }
 
     /// UX-1: a branch is merged when its tip is reachable from HEAD, or from
@@ -881,7 +1209,6 @@ impl BranchCmd {
 
     async fn protect(&self, opts: &ProtectOpts) -> Result<()> {
         use crate::output;
-        use mediagit_config::BranchProtection;
 
         let repo_root = find_repo_root()?;
         let mut config = mediagit_config::Config::load(&repo_root).await?;
@@ -895,7 +1222,18 @@ impl BranchCmd {
 
         if opts.unprotect {
             // Remove protection
-            if config.unprotect_branch(&branch_name).is_some() {
+            let removed = config.unprotect_branch(&branch_name).is_some();
+            if output::machine_mode() {
+                if removed {
+                    config.save(&repo_root)?;
+                }
+                return output::emit_ok(&BranchProtectReport {
+                    name: branch_name,
+                    protected: false,
+                    changed: removed,
+                });
+            }
+            if removed {
                 config.save(&repo_root)?;
                 if !opts.quiet {
                     output::success(&format!("Removed protection from branch '{}'", branch_name));
@@ -905,24 +1243,20 @@ impl BranchCmd {
             }
         } else {
             // Add protection
-            let protection = if opts.require_reviews {
-                BranchProtection::with_reviews(1)
-            } else {
-                BranchProtection::default_protection()
-            };
-
-            config.protect_branch_with(&branch_name, protection);
+            config.protect_branch(&branch_name);
             config.save(&repo_root)?;
+            if output::machine_mode() {
+                return output::emit_ok(&BranchProtectReport {
+                    name: branch_name,
+                    protected: true,
+                    changed: true,
+                });
+            }
 
             if !opts.quiet {
-                let mut rules = vec!["prevent force-push", "prevent deletion"];
-                if opts.require_reviews {
-                    rules.push("require reviews");
-                }
                 output::success(&format!(
-                    "Protected branch '{}' ({})",
-                    branch_name,
-                    rules.join(", ")
+                    "Protected branch '{}' (deleting and renaming are blocked)",
+                    branch_name
                 ));
             }
         }
@@ -963,12 +1297,25 @@ impl BranchCmd {
         if new_branch.contains("..") || new_branch.starts_with('/') || new_branch.ends_with('/') {
             anyhow::bail!("Invalid branch name: {}", new_branch);
         }
+        super::utils::reject_device_name(&new_branch)?;
 
         // Check if old branch exists
         let old_ref = refdb
             .read(&old_ref_name)
             .await
             .context(format!("Branch '{}' not found", old_branch))?;
+
+        // A protected branch can neither move away nor be overwritten.
+        let config = mediagit_config::Config::load(&repo_root).await?;
+        for name in [&old_branch, &new_branch] {
+            if config
+                .get_branch_protection(name)
+                .is_some_and(|p| p.prevent_deletion)
+                && (name == &old_branch || refdb.read(&new_ref_name).await.is_ok())
+            {
+                anyhow::bail!("Branch '{}' is protected; unprotect it first", name);
+            }
+        }
 
         // Check if new branch already exists (unless force)
         if !opts.force && refdb.read(&new_ref_name).await.is_ok() {
@@ -1002,6 +1349,16 @@ impl BranchCmd {
                 "Renamed branch '{}' to '{}'",
                 old_branch, new_branch
             ));
+        }
+
+        if output::machine_mode() {
+            return output::emit_ok(&BranchActionReport {
+                action: "rename".into(),
+                name: new_branch,
+                oid: Some(branch_oid.to_hex()),
+                previous_name: Some(old_branch),
+                files_updated: None,
+            });
         }
 
         Ok(())
@@ -1038,6 +1395,29 @@ impl BranchCmd {
             .await
             .context(format!("Branch '{}' not found", branch_name))?;
 
+        if output::machine_mode() {
+            let storage = create_storage_backend(&repo_root).await?;
+            let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+            let config = mediagit_config::Config::load(&repo_root).await?;
+            let up = super::status::resolve_upstream(
+                &config,
+                &refdb,
+                &odb,
+                &branch_name,
+                branch_ref.oid,
+            )
+            .await;
+            return output::emit_ok(&BranchEntryReport {
+                protected: config.get_branch_protection(&branch_name).is_some(),
+                oid: branch_ref.oid.map(|o| o.to_hex()),
+                remote: false,
+                upstream: up.as_ref().map(|u| u.name.clone()),
+                ahead: up.as_ref().and_then(|u| u.ahead),
+                behind: up.as_ref().and_then(|u| u.behind),
+                name: branch_name,
+            });
+        }
+
         output::header(&format!("Branch: {}", branch_name));
 
         if let Some(oid) = branch_ref.oid {
@@ -1047,5 +1427,129 @@ impl BranchCmd {
         }
 
         Ok(())
+    }
+}
+
+/// A branch that exists on a remote, downloaded but not yet created locally.
+struct RemoteBranch {
+    remote: String,
+    tip: Oid,
+}
+
+impl RemoteBranch {
+    /// Create the local branch and its upstream setting together.
+    async fn create(
+        &self,
+        repo_root: &std::path::Path,
+        refdb: &RefDatabase,
+        name: &str,
+        quiet: bool,
+    ) -> Result<()> {
+        // Upstream first: a failed save then leaves no branch without one.
+        let mut config = mediagit_config::Config::load(repo_root).await?;
+        config.set_branch_upstream(name, &self.remote, format!("refs/heads/{name}"));
+        config.save(repo_root)?;
+        if let Err(e) = refdb
+            .write(&Ref::new_direct(format!("refs/heads/{name}"), self.tip))
+            .await
+        {
+            // No branch was made, so no upstream entry may stay for it.
+            config.remove_branch_upstream(name);
+            let _ = config.save(repo_root);
+            return Err(e);
+        }
+        if !quiet {
+            crate::output::info(&format!(
+                "Downloaded branch '{name}' from '{}'",
+                self.remote
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// True when the server could not be reached at all (no route, refused,
+/// timed out), as opposed to answering with a refusal.
+///
+/// A TLS or certificate failure is not "offline": it is a refusal the user
+/// has to hear about. Some download paths flatten the error to text before it
+/// gets here, so the wording is checked as well as the type.
+fn is_connection_error(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}").to_lowercase();
+    if ["certificate", "tls", "ssl", "handshake"]
+        .iter()
+        .any(|k| text.contains(k))
+    {
+        return false;
+    }
+    e.chain().any(|c| {
+        c.downcast_ref::<reqwest::Error>()
+            .is_some_and(|r| r.is_connect() || r.is_timeout())
+    }) || [
+        "error sending request",
+        "connection refused",
+        "connection reset",
+        "connection closed",
+        "connection aborted",
+        "broken pipe",
+        "timed out",
+        "dns error",
+        "unreachable",
+    ]
+    .iter()
+    .any(|k| text.contains(k))
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::is_connection_error;
+
+    fn e(msg: &str) -> anyhow::Error {
+        anyhow::anyhow!("{msg}")
+    }
+
+    #[test]
+    fn dropped_connections_count_even_when_flattened_to_text() {
+        assert!(is_connection_error(&e(
+            "chunk 3 failed: error sending request for url (http://h/r)"
+        )));
+        assert!(is_connection_error(&e("Connection reset by peer")));
+        assert!(is_connection_error(&e("operation timed out")));
+    }
+
+    #[test]
+    fn tls_failures_and_refusals_do_not() {
+        assert!(!is_connection_error(&e(
+            "error sending request: invalid peer certificate: UnknownIssuer"
+        )));
+        assert!(!is_connection_error(&e("tls handshake eof")));
+        assert!(!is_connection_error(&e("401 Unauthorized")));
+        assert!(!is_connection_error(&e("Branch 'x' not found on remote")));
+    }
+}
+
+#[cfg(test)]
+mod remote_branch_create_tests {
+    use super::*;
+
+    /// SEC-4: a failed ref write must not leave an upstream entry behind for
+    /// a branch that does not exist.
+    #[tokio::test]
+    async fn failed_ref_write_leaves_no_upstream_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = tmp.path().join(".mediagit");
+        // A folder where the ref file belongs makes the write fail.
+        std::fs::create_dir_all(storage.join("refs/heads/feat")).unwrap();
+        let refdb = RefDatabase::new(&storage);
+        let rb = RemoteBranch {
+            remote: "origin".into(),
+            tip: Oid::hash(b"tip"),
+        };
+
+        let res = rb.create(tmp.path(), &refdb, "feat", true).await;
+
+        assert!(res.is_err(), "ref write should have failed");
+        let config = mediagit_config::Config::load(tmp.path()).await.unwrap();
+        assert!(config.get_branch_upstream("feat").is_none());
     }
 }

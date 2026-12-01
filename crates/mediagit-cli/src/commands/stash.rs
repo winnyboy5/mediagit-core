@@ -8,8 +8,78 @@ use console::style;
 use mediagit_versioning::{
     CheckoutManager, Commit, Index, ObjectDatabase, ObjectType, Oid, RefDatabase, Tree,
 };
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+
+use crate::output;
+
+/// `--machine` data for every `stash` subcommand.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct StashReport {
+    /// `save`, `apply`, `pop`, `drop`, `clear`, `list` or `show`.
+    pub action: String,
+    /// Stash entry acted on (`apply`, `pop`, `drop`, `show`).
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub index: Option<u64>,
+    /// Stash commit; `None` for `list`/`clear`, and for a `save` with nothing to stash.
+    pub oid: Option<String>,
+    pub message: Option<String>,
+    /// `apply`/`pop`: working-tree files updated.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub files_updated: Option<u64>,
+    /// `list` (all entries, newest first) and `show` (the one entry).
+    pub stashes: Vec<StashEntryReport>,
+    /// `save`: the paths that went into the stash, sorted.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct StashEntryReport {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub index: u64,
+    pub oid: String,
+    pub message: String,
+    pub branch: Option<String>,
+    /// RFC 3339.
+    pub timestamp: String,
+}
+
+/// `path` is `spec` itself or lies under it (both repo-relative, `/`-separated).
+fn selected_by(path: &Path, spec: &str) -> bool {
+    let p = path.to_string_lossy().replace('\\', "/");
+    p == spec || p.starts_with(&format!("{spec}/"))
+}
+
+fn stash_report(action: &str) -> StashReport {
+    StashReport {
+        action: action.into(),
+        index: None,
+        oid: None,
+        message: None,
+        files_updated: None,
+        stashes: Vec::new(),
+        paths: Vec::new(),
+    }
+}
+
+fn entry_report(index: usize, e: &StashEntry) -> StashEntryReport {
+    StashEntryReport {
+        index: index as u64,
+        oid: e.commit_oid.clone(),
+        message: e.message.clone(),
+        branch: e.branch.clone(),
+        timestamp: e.timestamp.clone(),
+    }
+}
+
+fn quiet(flag: bool) -> bool {
+    flag || output::machine_mode()
+}
 
 /// Stash changes in working directory
 #[derive(Parser, Debug)]
@@ -20,8 +90,8 @@ pub struct StashCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum StashSubcommand {
-    /// Save changes to stash (git-compatible alias for `save`)
-    Push(SaveOpts),
+    /// Save changes to stash, optionally only for the given paths
+    Push(PushOpts),
 
     /// Save changes to stash
     Save(SaveOpts),
@@ -45,6 +115,26 @@ pub enum StashSubcommand {
     Clear(ClearOpts),
 }
 
+/// `stash push`: git's shape, where every positional is a path.
+#[derive(Parser, Debug)]
+pub struct PushOpts {
+    /// Stash message
+    #[arg(short = 'm', long = "message", value_name = "MESSAGE")]
+    pub message: Option<String>,
+
+    /// Accepted for compatibility. New files are always stashed, with or without it
+    #[arg(short = 'u', long)]
+    pub include_untracked: bool,
+
+    /// Stash only these paths (files or directories); everything else is left alone
+    #[arg(value_name = "PATHS")]
+    pub paths: Vec<PathBuf>,
+
+    /// Quiet mode
+    #[arg(short, long)]
+    pub quiet: bool,
+}
+
 #[derive(Parser, Debug)]
 pub struct SaveOpts {
     /// Stash message (flag form, e.g. -m "WIP")
@@ -55,11 +145,11 @@ pub struct SaveOpts {
     #[arg(value_name = "MESSAGE")]
     pub message_positional: Option<String>,
 
-    /// Include untracked files
+    /// Accepted for compatibility. New files are always stashed, with or without it
     #[arg(short = 'u', long)]
     pub include_untracked: bool,
 
-    /// Stash only specific paths
+    /// Stash only these paths (files or directories); everything else is left alone
     #[arg(value_name = "PATHS")]
     pub paths: Vec<PathBuf>,
 
@@ -102,7 +192,7 @@ pub struct ShowOpts {
     #[arg(value_name = "STASH")]
     pub stash: Option<usize>,
 
-    /// Show patch
+    /// Show the stash as a patch. Not supported yet: refused with an error
     #[arg(short = 'p', long)]
     pub patch: bool,
 }
@@ -160,7 +250,16 @@ fn hash_worktree_file(path: &Path) -> Option<Oid> {
 impl StashCmd {
     pub async fn execute(&self) -> Result<()> {
         match &self.command {
-            StashSubcommand::Push(opts) => self.save(opts).await,
+            StashSubcommand::Push(opts) => {
+                self.save(&SaveOpts {
+                    message_flag: opts.message.clone(),
+                    message_positional: None,
+                    include_untracked: opts.include_untracked,
+                    paths: opts.paths.clone(),
+                    quiet: opts.quiet,
+                })
+                .await
+            }
             StashSubcommand::Save(opts) => self.save(opts).await,
             StashSubcommand::Apply(opts) => self.apply(opts).await,
             StashSubcommand::List(opts) => self.list(opts).await,
@@ -187,6 +286,8 @@ impl StashCmd {
             .await
             .context("Failed to resolve HEAD")?;
 
+        crate::repo::ensure_no_unsafe_paths(&odb, &repo_root, &[current_oid]).await?;
+
         // Load HEAD commit tree to detect working-tree modifications
         let head_data = odb
             .read(&current_oid)
@@ -202,9 +303,33 @@ impl StashCmd {
 
         // Build HEAD file map (path -> oid)
         let mut head_files: HashMap<PathBuf, Oid> = HashMap::new();
+        let mut head_modes: HashMap<PathBuf, mediagit_versioning::FileMode> = HashMap::new();
         for entry in head_tree.iter() {
             head_files.insert(PathBuf::from(&entry.name), entry.oid);
+            head_modes.insert(PathBuf::from(&entry.name), entry.mode);
         }
+
+        // `stash push <paths>`: only these (files or directories) are stashed.
+        let specs: Vec<String> = opts
+            .paths
+            .iter()
+            .map(|p| {
+                p.to_string_lossy()
+                    .replace('\\', "/")
+                    .trim_start_matches("./")
+                    .trim_end_matches('/')
+                    .to_string()
+            })
+            .collect();
+        let whole_tree = specs.is_empty() || specs.iter().any(|s| s.is_empty() || s == ".");
+        let selected = |p: &Path| {
+            whole_tree || {
+                let p = p.to_string_lossy().replace('\\', "/");
+                specs
+                    .iter()
+                    .any(|s| p == *s || p.starts_with(&format!("{s}/")))
+            }
+        };
 
         // Scan working directory for modifications against HEAD
         let working_files = self.scan_working_directory(&repo_root)?;
@@ -239,10 +364,33 @@ impl StashCmd {
             }
         }
 
+        // A path that names nothing mediagit knows is a typo, not "no changes".
+        if !whole_tree {
+            for s in &specs {
+                let known = head_files.keys().any(|p| selected_by(p, s))
+                    || working_files.iter().any(|p| selected_by(p, s))
+                    || index.entries().any(|e| selected_by(&e.path, s));
+                if !known {
+                    return Err(output::CodedError::new(
+                        "invalid_args",
+                        format!("pathspec '{s}' did not match any file known to mediagit"),
+                    )
+                    .into());
+                }
+            }
+        }
+        working_tree_changes.retain(|(p, _)| selected(p));
+        untracked_changes.retain(|(p, _)| selected(p));
+        let staged: Vec<&mediagit_versioning::IndexEntry> =
+            index.entries().filter(|e| selected(&e.path)).collect();
+
         // BUG-3 fix: Check index, working-tree changes, AND untracked files
-        if index.is_empty() && working_tree_changes.is_empty() && untracked_changes.is_empty() {
-            if !opts.quiet {
+        if staged.is_empty() && working_tree_changes.is_empty() && untracked_changes.is_empty() {
+            if !quiet(opts.quiet) {
                 println!("{} No changes to stash", style("ℹ").blue());
+            }
+            if output::machine_mode() {
+                return output::emit_ok(&stash_report("save"));
             }
             return Ok(());
         }
@@ -291,13 +439,27 @@ impl StashCmd {
         }
 
         // 3. Override with index entries (staged changes take priority)
-        for entry in index.entries() {
+        for entry in &staged {
             tree.add_entry(mediagit_versioning::TreeEntry::new(
                 entry.path.to_string_lossy().to_string(),
                 mediagit_versioning::FileMode::Regular,
                 entry.oid,
             ));
         }
+
+        // What went into the stash, for the report and for the partial cleanup.
+        let mut stashed: Vec<PathBuf> = working_tree_changes
+            .iter()
+            .map(|(p, _)| p.clone())
+            .chain(untracked_changes.iter().map(|(p, _)| p.clone()))
+            .chain(
+                staged
+                    .iter()
+                    .map(|e| PathBuf::from(e.path.to_string_lossy().replace('\\', "/"))),
+            )
+            .collect();
+        stashed.sort();
+        stashed.dedup();
 
         let tree_oid = tree.write(&odb).await?;
 
@@ -331,20 +493,41 @@ impl StashCmd {
             message: message.clone(),
             timestamp: chrono::Utc::now().to_rfc3339(),
             branch: self.get_current_branch(&refdb).await?,
+            staged: staged
+                .iter()
+                .map(|e| e.path.to_string_lossy().replace('\\', "/"))
+                .collect(),
         };
 
         self.save_stash_entry(&mediagit_dir, stash_entry)?;
 
         // Clean working directory
         let mut index = Index::load(&repo_root)?;
-        index.clear();
-        index.save(&repo_root)?;
-
-        // Restore to HEAD state
         let checkout_mgr = CheckoutManager::new(&odb, &repo_root);
-        checkout_mgr.checkout_commit(&current_oid).await?;
+        if whole_tree {
+            index.clear();
+            index.save(&repo_root)?;
 
-        if !opts.quiet {
+            // Restore to HEAD state
+            checkout_mgr.checkout_commit(&current_oid).await?;
+        } else {
+            // Only the stashed paths go back to HEAD; every other change stays.
+            for path in &stashed {
+                match (head_files.get(path), head_modes.get(path)) {
+                    (Some(oid), Some(mode)) => {
+                        checkout_mgr.materialize_file(path, oid, *mode).await?;
+                    }
+                    // New file: it exists only in the stash now.
+                    _ => {
+                        let _ = std::fs::remove_file(repo_root.join(path));
+                    }
+                }
+                index.remove_entry(path);
+            }
+            index.save(&repo_root)?;
+        }
+
+        if !quiet(opts.quiet) {
             println!(
                 "{} Saved working directory and index state",
                 style("✓").green()
@@ -352,10 +535,38 @@ impl StashCmd {
             println!("  WIP on: {}", message);
         }
 
+        if output::machine_mode() {
+            return output::emit_ok(&StashReport {
+                index: Some(0),
+                oid: Some(commit_oid.to_hex()),
+                message: Some(message),
+                paths: stashed
+                    .iter()
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .collect(),
+                ..stash_report("save")
+            });
+        }
+
         Ok(())
     }
 
     async fn apply(&self, opts: &ApplyOpts) -> Result<()> {
+        let (index, files_updated, entry) = self.apply_inner(opts).await?;
+        if output::machine_mode() {
+            return output::emit_ok(&StashReport {
+                index: Some(index as u64),
+                oid: Some(entry.commit_oid),
+                message: Some(entry.message),
+                files_updated: Some(files_updated as u64),
+                ..stash_report("apply")
+            });
+        }
+        Ok(())
+    }
+
+    /// Apply without emitting, so `pop` can report once for apply+drop.
+    async fn apply_inner(&self, opts: &ApplyOpts) -> Result<(usize, usize, StashEntry)> {
         let repo_root = find_repo_root()?;
         let mediagit_dir = repo_root.join(".mediagit");
         let storage = create_storage_backend(&repo_root).await?;
@@ -395,17 +606,65 @@ impl StashCmd {
 
         // Apply stash tree on top of current working directory (overlay, not replace).
         // checkout_commit would wipe files not in the stash tree.
+        // Only paths the stash changed relative to where it was taken: a
+        // partial stash's tree also carries every untouched file at its HEAD
+        // content, and writing those back would destroy later edits to them.
         let checkout_mgr = CheckoutManager::new(&odb, &repo_root);
-        let files_updated = checkout_mgr.apply_tree_overlay(&stash_oid).await?;
+        let changed = Self::stash_changes(&repo_root, &odb, &stash_oid).await?;
+        // --index: restage what was staged at save time (only paths the stash changed).
+        let restage: Vec<(PathBuf, Oid, u32)> = if opts.index {
+            let staged: HashSet<PathBuf> = stash_entry.staged.iter().map(PathBuf::from).collect();
+            changed
+                .iter()
+                .filter(|(p, _)| staged.contains(*p))
+                .map(|(p, (oid, mode))| (p.clone(), *oid, mode.as_u32()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let files_updated = checkout_mgr
+            .write_entries(
+                changed
+                    .into_iter()
+                    .map(|(path, (oid, mode))| (path, oid, mode))
+                    .collect(),
+            )
+            .await?;
+        if !restage.is_empty() {
+            let mut index = Index::load(&repo_root)?;
+            for (path, oid, mode) in restage {
+                index.add_entry(mediagit_versioning::IndexEntry::new(
+                    path, oid, mode, 0, None,
+                ));
+            }
+            index.save(&repo_root)?;
+        }
 
-        if !opts.quiet {
+        if !quiet(opts.quiet) {
             println!("{} Applied stash entry {}", style("✓").green(), stash_index);
             if files_updated > 0 {
                 println!("  Updated {} file(s)", files_updated);
             }
         }
 
-        Ok(())
+        Ok((stash_index, files_updated as usize, stash_entry))
+    }
+
+    /// Files whose content in the stash differs from the commit it was taken on.
+    async fn stash_changes(
+        repo_root: &Path,
+        odb: &ObjectDatabase,
+        stash_oid: &Oid,
+    ) -> Result<HashMap<PathBuf, (Oid, mediagit_versioning::FileMode)>> {
+        let mgr = CheckoutManager::new(odb, repo_root);
+        let mut files = mgr.tracked_files_at(stash_oid).await?;
+        let stash_commit = Commit::read(odb, stash_oid).await?;
+        if let Some(parent) = stash_commit.parents.first()
+            && let Ok(base) = mgr.tracked_files_at(parent).await
+        {
+            files.retain(|path, (oid, _)| base.get(path).map(|(o, _)| o) != Some(oid));
+        }
+        Ok(files)
     }
 
     /// WT-7: stashed paths whose working copy holds unsaved work that the
@@ -427,9 +686,7 @@ impl StashCmd {
         stash_oid: &Oid,
     ) -> Result<Vec<PathBuf>> {
         let stash_commit = Commit::read(odb, stash_oid).await?;
-        let stash_files = CheckoutManager::new(odb, repo_root)
-            .tracked_files_at(stash_oid)
-            .await?;
+        let stash_files = Self::stash_changes(repo_root, odb, stash_oid).await?;
 
         // HEAD content for the same paths, to tell "unsaved work" from "clean".
         let refdb = RefDatabase::new(repo_root.join(".mediagit"));
@@ -467,6 +724,17 @@ impl StashCmd {
 
         let stash_list = self.load_all_stashes(&mediagit_dir)?;
 
+        if output::machine_mode() {
+            return output::emit_ok(&StashReport {
+                stashes: stash_list
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| entry_report(i, e))
+                    .collect(),
+                ..stash_report("list")
+            });
+        }
+
         if stash_list.is_empty() {
             println!("No stashes found");
             return Ok(());
@@ -496,11 +764,25 @@ impl StashCmd {
     }
 
     async fn show(&self, opts: &ShowOpts) -> Result<()> {
+        // Refuse rather than print a "coming soon" note and exit 0.
+        if opts.patch {
+            anyhow::bail!("stash show --patch is not supported yet");
+        }
         let repo_root = find_repo_root()?;
         let mediagit_dir = repo_root.join(".mediagit");
 
         let stash_index = opts.stash.unwrap_or(0);
         let stash_entry = self.load_stash_entry(&mediagit_dir, stash_index)?;
+
+        if output::machine_mode() {
+            return output::emit_ok(&StashReport {
+                index: Some(stash_index as u64),
+                oid: Some(stash_entry.commit_oid.clone()),
+                message: Some(stash_entry.message.clone()),
+                stashes: vec![entry_report(stash_index, &stash_entry)],
+                ..stash_report("show")
+            });
+        }
 
         println!(
             "{}",
@@ -514,15 +796,24 @@ impl StashCmd {
         println!("Commit:   {}", stash_entry.commit_oid);
         println!("Date:     {}", stash_entry.timestamp);
 
-        if opts.patch {
-            // Future enhancement: integrate diff display here
-            println!("\n{} Patch display feature coming soon", style("ℹ").blue());
-        }
-
         Ok(())
     }
 
     async fn drop(&self, opts: &DropOpts) -> Result<()> {
+        let (index, removed) = self.drop_inner(opts).await?;
+        if output::machine_mode() {
+            return output::emit_ok(&StashReport {
+                index: Some(index as u64),
+                oid: Some(removed.commit_oid),
+                message: Some(removed.message),
+                ..stash_report("drop")
+            });
+        }
+        Ok(())
+    }
+
+    /// Drop without emitting, so `pop` can report once for apply+drop.
+    async fn drop_inner(&self, opts: &DropOpts) -> Result<(usize, StashEntry)> {
         let repo_root = find_repo_root()?;
         let mediagit_dir = repo_root.join(".mediagit");
 
@@ -541,7 +832,7 @@ impl StashCmd {
         // Save updated list
         self.save_all_stashes(&mediagit_dir, &stash_list)?;
 
-        if !opts.quiet {
+        if !quiet(opts.quiet) {
             println!(
                 "{} Dropped stash@{{{}}} ({})",
                 style("✓").green(),
@@ -550,7 +841,7 @@ impl StashCmd {
             );
         }
 
-        Ok(())
+        Ok((stash_index, removed))
     }
 
     async fn pop(&self, opts: &PopOpts) -> Result<()> {
@@ -563,14 +854,24 @@ impl StashCmd {
             force: opts.force,
             quiet: opts.quiet,
         };
-        self.apply(&apply_opts).await?;
+        let (index, files_updated, entry) = self.apply_inner(&apply_opts).await?;
 
         // Drop stash after successful apply
         let drop_opts = DropOpts {
             stash: opts.stash,
             quiet: opts.quiet,
         };
-        self.drop(&drop_opts).await?;
+        self.drop_inner(&drop_opts).await?;
+
+        if output::machine_mode() {
+            return output::emit_ok(&StashReport {
+                index: Some(index as u64),
+                oid: Some(entry.commit_oid),
+                message: Some(entry.message),
+                files_updated: Some(files_updated as u64),
+                ..stash_report("pop")
+            });
+        }
 
         Ok(())
     }
@@ -580,21 +881,18 @@ impl StashCmd {
         let mediagit_dir = repo_root.join(".mediagit");
 
         if !opts.force {
-            // Prompt for confirmation — fall back gracefully when stdin is not a terminal
+            // Prompt for confirmation; off a terminal, refuse and name --force
             use dialoguer::Confirm;
-            let confirmed = match Confirm::new()
+            crate::output::ensure_interactive("stash clear confirmation")?;
+            if !crate::output::can_prompt() {
+                anyhow::bail!(
+                    "not a terminal. Use 'mediagit stash clear --force' to clear without confirmation."
+                );
+            }
+            let confirmed = Confirm::new()
                 .with_prompt("Clear all stash entries?")
                 .default(false)
-                .interact()
-            {
-                Ok(answer) => answer,
-                Err(_) => {
-                    // Non-interactive context (pipe, script, CI) — require --force to proceed
-                    anyhow::bail!(
-                        "stdin is not a terminal. Use 'mediagit stash clear --force' to clear without confirmation."
-                    );
-                }
-            };
+                .interact()?;
 
             if !confirmed {
                 println!("Cancelled");
@@ -608,6 +906,9 @@ impl StashCmd {
             std::fs::remove_file(&stash_path)?;
         }
 
+        if output::machine_mode() {
+            return output::emit_ok(&stash_report("clear"));
+        }
         println!("{} Cleared all stash entries", style("✓").green());
 
         Ok(())
@@ -704,6 +1005,9 @@ struct StashEntry {
     message: String,
     timestamp: String,
     branch: Option<String>,
+    /// Paths that were staged when stashed, so `apply --index` can restage them.
+    #[serde(default)]
+    staged: Vec<String>,
 }
 
 #[cfg(test)]
@@ -733,11 +1037,12 @@ mod tests {
     }
 
     #[test]
-    fn parse_push_alias_with_positional_message() {
-        let cmd = parse(&["push", "WIP message", "-u"]).unwrap();
+    fn parse_push_positionals_are_paths() {
+        let cmd = parse(&["push", "-m", "WIP", "a.txt", "dir", "-u"]).unwrap();
         match cmd.command {
             StashSubcommand::Push(opts) => {
-                assert_eq!(opts.message_positional.as_deref(), Some("WIP message"));
+                assert_eq!(opts.message.as_deref(), Some("WIP"));
+                assert_eq!(opts.paths, [PathBuf::from("a.txt"), PathBuf::from("dir")]);
                 assert!(opts.include_untracked);
             }
             _ => panic!("expected Push"),
@@ -854,6 +1159,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn show_patch_is_refused_not_stubbed() {
+        let temp = TempDir::new().unwrap();
+        init_repo_with_commit(temp.path()).await;
+
+        let cmd = parse(&["show", "-p"]).unwrap();
+        let err = execute_in(temp.path(), &cmd).await.unwrap_err();
+        assert!(err.to_string().contains("not supported yet"));
+    }
+
+    #[tokio::test]
     async fn show_out_of_range_is_error() {
         let temp = TempDir::new().unwrap();
         init_repo_with_commit(temp.path()).await;
@@ -861,6 +1176,84 @@ mod tests {
         let cmd = parse(&["show", "0"]).unwrap();
         let err = execute_in(temp.path(), &cmd).await.unwrap_err();
         assert!(err.to_string().contains("Stash entry 0 not found"));
+    }
+
+    /// Commit `m.txt`, then stage a modification of it and a new `n.txt`.
+    async fn stage_modified_and_new(root: &Path) {
+        use mediagit_versioning::{FileMode, IndexEntry, Ref, Signature, TreeEntry};
+        let storage = create_storage_backend(root).await.unwrap();
+        let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+        let refdb = RefDatabase::new(root.join(".mediagit"));
+        let base = odb.write(ObjectType::Blob, b"one").await.unwrap();
+        let mut tree = Tree::new();
+        tree.add_entry(TreeEntry::new("m.txt".into(), FileMode::Regular, base));
+        let tree_oid = tree.write(&odb).await.unwrap();
+        let sig = Signature::now("T".to_string(), "t@example.com".to_string());
+        let parent = refdb.resolve("refs/heads/main").await.unwrap();
+        let mut commit = Commit::new(tree_oid, sig.clone(), sig, "add m".to_string());
+        commit.parents = vec![parent];
+        let oid = commit.write(&odb).await.unwrap();
+        refdb
+            .write(&Ref::new_direct("refs/heads/main".to_string(), oid))
+            .await
+            .unwrap();
+        std::fs::write(root.join("m.txt"), "two").unwrap();
+        std::fs::write(root.join("n.txt"), "new").unwrap();
+        let mut index = Index::new();
+        for (name, body) in [("m.txt", "two"), ("n.txt", "new")] {
+            let blob = odb.write(ObjectType::Blob, body.as_bytes()).await.unwrap();
+            index.add_entry(IndexEntry::new(
+                PathBuf::from(name),
+                blob,
+                0o100644,
+                3,
+                None,
+            ));
+        }
+        index.save(root).unwrap();
+    }
+
+    fn staged_paths(root: &Path) -> Vec<String> {
+        let mut v: Vec<String> = Index::load(root)
+            .unwrap()
+            .entries()
+            .map(|e| e.path.to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[tokio::test]
+    async fn apply_and_pop_index_restage_only_with_flag() {
+        for sub in ["apply", "pop"] {
+            for with_index in [true, false] {
+                let temp = TempDir::new().unwrap();
+                init_repo_with_commit(temp.path()).await;
+                stage_modified_and_new(temp.path()).await;
+                execute_in(temp.path(), &parse(&["save", "-m", "s"]).unwrap())
+                    .await
+                    .unwrap();
+                assert!(staged_paths(temp.path()).is_empty());
+
+                let mut args = vec![sub];
+                if with_index {
+                    args.push("--index");
+                }
+                execute_in(temp.path(), &parse(&args).unwrap())
+                    .await
+                    .unwrap();
+                let want: Vec<String> = if with_index {
+                    vec!["m.txt".into(), "n.txt".into()]
+                } else {
+                    vec![]
+                };
+                assert_eq!(staged_paths(temp.path()), want, "{sub} index={with_index}");
+                assert_eq!(
+                    std::fs::read_to_string(temp.path().join("m.txt")).unwrap(),
+                    "two"
+                );
+            }
+        }
     }
 
     /// A worktree file at or above the streaming threshold must be chunked

@@ -16,6 +16,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::info;
 
+/// `--machine` data for `init`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct InitReport {
+    pub path: String,
+    pub branch: String,
+}
+
 /// Initialize a new MediaGit repository
 ///
 /// Creates a new MediaGit repository with the required directory structure,
@@ -60,16 +69,26 @@ impl InitCmd {
         // Determine repository path
         let repo_path = self.get_repo_path()?;
 
+        // Check before any banner: a refused init must not look like it started.
+        if repo_path.join(".mediagit").exists() {
+            anyhow::bail!("Repository already initialized at {}", repo_path.display());
+        }
+
         if !self.quiet {
             output::header(&format!(
                 "Initializing MediaGit repository in {}",
                 repo_path.display()
             ));
-        }
-
-        // Check if already initialized
-        if repo_path.join(".mediagit").exists() {
-            anyhow::bail!("Repository already initialized at {}", repo_path.display());
+            // IMP-006: a repository inside a repository is rarely intended.
+            if let Some(outer) = repo_path
+                .parent()
+                .and_then(|p| crate::repo::find_repo_root_from(p).ok())
+            {
+                output::warning(&format!(
+                    "This folder is inside the repository at {}. A second repository will be created here.",
+                    outer.display()
+                ));
+            }
         }
 
         // Create repository structure
@@ -111,6 +130,13 @@ impl InitCmd {
         crate::repo::create_storage_backend(&repo_path)
             .await
             .context("Failed to write LAYOUT marker")?;
+
+        if output::machine_mode() {
+            return output::emit_ok(&InitReport {
+                path: repo_path.display().to_string(),
+                branch: initial_branch.to_string(),
+            });
+        }
 
         if !self.quiet {
             output::success(&format!(
@@ -233,6 +259,7 @@ fn validate_branch_name(name: &str) -> Result<()> {
             name
         );
     }
+    super::utils::reject_device_name(name)?;
     const FORBIDDEN: &[char] = &['~', '^', ':', '?', '*', '[', '`'];
     if name.chars().any(|c| FORBIDDEN.contains(&c)) {
         anyhow::bail!(

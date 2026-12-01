@@ -33,6 +33,7 @@ pub struct AdminUserInfo {
     pub id: String,
     pub username: String,
     pub role: Role,
+    pub disabled: bool,
 }
 
 impl From<User> for AdminUserInfo {
@@ -41,6 +42,7 @@ impl From<User> for AdminUserInfo {
             id: u.id,
             username: u.username,
             role: u.role,
+            disabled: u.disabled,
         }
     }
 }
@@ -92,6 +94,39 @@ pub async fn list_users(
     let auth_service = state.auth_service().ok_or(StatusCode::NOT_FOUND)?;
     let users = auth_service.credentials_store.list_users().await;
     Ok(Json(users.into_iter().map(AdminUserInfo::from).collect()))
+}
+
+#[derive(Serialize)]
+pub struct UserGrantInfo {
+    pub repo: String,
+    pub level: GrantLevel,
+}
+
+/// GET /auth/users/{id}/grants - that user's per-repo grants, sorted by repo.
+pub async fn list_user_grants(
+    Path(id): Path<String>,
+    State(state): State<Arc<AppState>>,
+    auth_user: Option<Extension<AuthUser>>,
+) -> Result<Json<Vec<UserGrantInfo>>, StatusCode> {
+    check_permission(
+        auth_user.as_deref(),
+        "user:manage",
+        state.is_auth_enabled(),
+        &state.grants,
+        "",
+    )?;
+    let auth_service = state.auth_service().ok_or(StatusCode::NOT_FOUND)?;
+    if auth_service.credentials_store.get_user(&id).await.is_err() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mut out: Vec<_> = state
+        .grants
+        .list_for_user(&id)
+        .into_iter()
+        .map(|(repo, level)| UserGrantInfo { repo, level })
+        .collect();
+    out.sort_by(|a, b| a.repo.cmp(&b.repo));
+    Ok(Json(out))
 }
 
 /// DELETE /auth/users/{id} — remove a user account and any grants they held.
@@ -412,7 +447,7 @@ pub async fn set_role(
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     Json(req): Json<SetRoleRequest>,
-) -> Result<Json<SetRoleResponse>, StatusCode> {
+) -> Result<Json<SetRoleResponse>, ApiError> {
     check_permission(
         auth_user.as_deref(),
         "user:manage",
@@ -433,7 +468,10 @@ pub async fn set_role(
             .count_by_role(Role::Admin)
             .await;
         if admin_count <= 1 {
-            return Err(StatusCode::CONFLICT);
+            return Err(ApiError::conflict(
+                "last_admin",
+                "There must be at least one admin. Make someone else an admin first.",
+            ));
         }
     }
 
@@ -465,7 +503,7 @@ pub async fn set_disabled(
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     Json(req): Json<SetDisabledRequest>,
-) -> Result<Json<SetDisabledResponse>, StatusCode> {
+) -> Result<Json<SetDisabledResponse>, ApiError> {
     check_permission(
         auth_user.as_deref(),
         "user:manage",
@@ -487,7 +525,10 @@ pub async fn set_disabled(
             .count_by_role(Role::Admin)
             .await;
         if admin_count <= 1 {
-            return Err(StatusCode::CONFLICT);
+            return Err(ApiError::conflict(
+                "last_admin",
+                "There must be at least one admin. Make someone else an admin first.",
+            ));
         }
     }
 
@@ -527,11 +568,12 @@ pub async fn change_password(
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     Json(req): Json<ChangePasswordRequest>,
-) -> Result<Json<ChangePasswordResponse>, StatusCode> {
+) -> Result<Json<ChangePasswordResponse>, ApiError> {
     let caller = auth_user.as_deref().ok_or(StatusCode::UNAUTHORIZED)?;
     let auth_service = state.auth_service().ok_or(StatusCode::NOT_FOUND)?;
 
-    validate_password_strength(&req.new_password).map_err(|_| StatusCode::BAD_REQUEST)?;
+    validate_password_strength(&req.new_password)
+        .map_err(|m| ApiError::bad_request("password_invalid", m))?;
 
     let verified = auth_service
         .credentials_store
@@ -539,7 +581,7 @@ pub async fn change_password(
         .await
         .map_err(|_| StatusCode::NOT_FOUND)?;
     if !verified {
-        return Err(StatusCode::UNAUTHORIZED);
+        return Err(StatusCode::UNAUTHORIZED.into());
     }
 
     auth_service
@@ -565,7 +607,7 @@ pub async fn reset_password(
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     Json(req): Json<ResetPasswordRequest>,
-) -> Result<StatusCode, StatusCode> {
+) -> Result<StatusCode, ApiError> {
     check_permission(
         auth_user.as_deref(),
         "user:manage",
@@ -573,7 +615,8 @@ pub async fn reset_password(
         &state.grants,
         "",
     )?;
-    validate_password_strength(&req.new_password).map_err(|_| StatusCode::BAD_REQUEST)?;
+    validate_password_strength(&req.new_password)
+        .map_err(|m| ApiError::bad_request("password_invalid", m))?;
 
     let auth_service = state.auth_service().ok_or(StatusCode::NOT_FOUND)?;
     auth_service
@@ -599,7 +642,7 @@ pub async fn create_user(
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     Json(req): Json<CreateUserRequest>,
-) -> Result<(StatusCode, Json<AdminUserInfo>), StatusCode> {
+) -> Result<(StatusCode, Json<AdminUserInfo>), ApiError> {
     check_permission(
         auth_user.as_deref(),
         "user:manage",
@@ -608,7 +651,7 @@ pub async fn create_user(
         "",
     )?;
     validate_registration_input(&req.username, &req.email, &req.password)
-        .map_err(|_| StatusCode::BAD_REQUEST)?;
+        .map_err(|m| ApiError::bad_request("registration_invalid", m))?;
 
     let auth_service = state.auth_service().ok_or(StatusCode::NOT_FOUND)?;
     let user_id = uuid::Uuid::new_v4().to_string();
@@ -616,7 +659,12 @@ pub async fn create_user(
         .credentials_store
         .create_user_with_role(user_id, req.username, req.email, &req.password, req.role)
         .await
-        .map_err(|_| StatusCode::CONFLICT)?;
+        .map_err(|_| {
+            ApiError::conflict(
+                "user_exists",
+                "That username or email is already in use. Choose another.",
+            )
+        })?;
 
     Ok((StatusCode::CREATED, Json(AdminUserInfo::from(creds.user))))
 }

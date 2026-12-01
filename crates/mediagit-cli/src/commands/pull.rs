@@ -3,14 +3,35 @@
 
 use super::super::repo::{collect_local_have, create_storage_backend, find_repo_root};
 use super::rebase::RebaseCmd;
+use crate::output;
 use crate::progress::{OperationStats, ProgressTracker};
 use anyhow::{Context, Result};
-use chrono::Utc;
 use clap::Parser;
 use console::style;
-use mediagit_versioning::{CheckoutManager, Commit, MergeStrategy, RefDatabase, Signature};
+use mediagit_versioning::{CheckoutManager, Commit, MergeStrategy, RefDatabase};
+use serde::Serialize;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// `pull --machine` data. `result` is one of `up_to_date`, `fast_forward`,
+/// `merged`, `rebased`, `fetched_branch` (a non-current branch was pulled) or
+/// `dry_run`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct PullReport {
+    pub remote: String,
+    /// Full ref pulled, e.g. `refs/heads/main`.
+    pub branch: String,
+    pub result: String,
+    pub old_head: Option<String>,
+    pub new_head: Option<String>,
+    pub tracking_refs_updated: usize,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub bytes_downloaded: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub objects_received: u64,
+}
 
 /// Fetch and integrate remote changes
 ///
@@ -57,14 +78,6 @@ pub struct PullCmd {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Quit if conflicts occur (not yet implemented)
-    #[arg(long, hide = true)]
-    pub no_commit: bool,
-
-    /// Abort pull (not yet implemented; use `mediagit merge --abort`)
-    #[arg(long, hide = true)]
-    pub abort: bool,
-
     /// Continue after resolving conflicts
     #[arg(long = "continue", alias = "continue-pull", hide = true)]
     pub continue_pull: bool,
@@ -79,18 +92,16 @@ pub struct PullCmd {
 }
 
 impl PullCmd {
+    /// Human chatter is silent under `--machine` (stdout is the envelope only).
+    fn quiet(&self) -> bool {
+        self.quiet || output::machine_mode()
+    }
+
+    fn verbose(&self) -> bool {
+        self.verbose && !output::machine_mode()
+    }
+
     pub async fn execute(&self) -> Result<()> {
-        // UX-5: both declared, neither read — `--abort` in particular looked
-        // like a way out of a bad pull and did nothing at all.
-        if self.abort {
-            anyhow::bail!(
-                "pull --abort is not yet implemented. A pull that stopped in \
-                    conflict left a merge in progress: use `mediagit merge --abort`."
-            );
-        }
-        if self.no_commit {
-            anyhow::bail!("pull --no-commit is not yet implemented.");
-        }
         reject_dead_pull_flags(
             self.continue_pull,
             self.strategy.as_deref(),
@@ -98,7 +109,7 @@ impl PullCmd {
         )?;
         let start_time = Instant::now();
         let mut stats = OperationStats::for_operation("pull");
-        let progress = ProgressTracker::new(self.quiet);
+        let progress = ProgressTracker::new(self.quiet());
 
         let remote = self.remote.as_deref().unwrap_or("origin");
 
@@ -108,11 +119,11 @@ impl PullCmd {
         let storage = create_storage_backend(&repo_root).await?;
         let refdb = RefDatabase::new(&storage_path);
 
-        if self.dry_run && !self.quiet {
+        if self.dry_run && !self.quiet() {
             println!("{} Running in dry-run mode", style("ℹ").blue());
         }
 
-        if !self.quiet {
+        if !self.quiet() {
             println!(
                 "{} Preparing to pull from {}...",
                 style("📥").cyan().bold(),
@@ -123,7 +134,7 @@ impl PullCmd {
         // Validate local repository state and read HEAD once
         let head = refdb.read("HEAD").await.context("Failed to read HEAD")?;
 
-        if self.verbose {
+        if self.verbose() {
             println!("  Remote: {}", remote);
             if let Some(branch) = &self.branch {
                 println!("  Branch: {}", branch);
@@ -141,7 +152,7 @@ impl PullCmd {
             .resolve_remote_url(remote)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
 
-        if self.verbose {
+        if self.verbose() {
             println!("  Remote URL: {}", remote_url);
         }
 
@@ -189,7 +200,7 @@ impl PullCmd {
                 .ok_or_else(|| anyhow::anyhow!("HEAD is detached, please specify a branch"))?
         };
 
-        if self.verbose {
+        if self.verbose() {
             println!("  Pulling ref: {}", remote_ref);
         }
 
@@ -228,12 +239,12 @@ impl PullCmd {
             .find(|r| r.name == remote_ref)
             .map(|r| r.oid.clone());
 
+        let mut tracking_refs_updated = 0;
         if !self.dry_run {
             // Create remotes directory for tracking refs
             let remotes_dir = storage_path.join("refs").join("remotes").join(remote);
             std::fs::create_dir_all(&remotes_dir)?;
 
-            let mut tracking_refs_updated = 0;
             for branch_ref in &remote_branches {
                 let branch_name = branch_ref
                     .name
@@ -270,7 +281,7 @@ impl PullCmd {
                     refdb.write(&tracking_ref).await?;
                     tracking_refs_updated += 1;
 
-                    if self.verbose {
+                    if self.verbose() {
                         println!(
                             "  {} {} -> {}",
                             style("→").cyan(),
@@ -281,7 +292,7 @@ impl PullCmd {
                 }
             }
 
-            if !self.quiet && tracking_refs_updated > 0 {
+            if !self.quiet() && tracking_refs_updated > 0 {
                 println!(
                     "{} Fetched {} remote tracking refs",
                     style("✓").green(),
@@ -318,10 +329,23 @@ impl PullCmd {
                             storage_path.join("refs").join("remotes").join(remote),
                         )?;
                         refdb.write(&tracking_ref).await?;
+                        tracking_refs_updated += 1;
                     }
-                    if !self.quiet {
+                    if !self.quiet() {
                         println!("{} Already up to date", style("✓").green());
                         println!("  {} {}", style("→").cyan(), &remote_oid_hex[..8]);
+                    }
+                    if output::machine_mode() {
+                        return output::emit_ok(&PullReport {
+                            remote: remote.to_string(),
+                            branch: remote_ref,
+                            result: "up_to_date".to_string(),
+                            old_head: Some(local_oid_str.clone()),
+                            new_head: Some(local_oid_str),
+                            tracking_refs_updated,
+                            bytes_downloaded: 0,
+                            objects_received: 0,
+                        });
                     }
                     return Ok(());
                 }
@@ -329,6 +353,13 @@ impl PullCmd {
                 // object, so we need to download it.
             }
         }
+
+        let old_head = local_ref
+            .as_ref()
+            .and_then(|r| r.oid.as_ref())
+            .map(|o| o.to_hex());
+        let mut result = "dry_run";
+        let mut new_head: Option<String> = None;
 
         if !self.dry_run {
             // ================================================================
@@ -348,7 +379,7 @@ impl PullCmd {
             // Use streaming pull - objects are written directly to ODB as they're received
             let chunked_oids = client.pull_streaming(&odb, &remote_ref, local_have).await?;
 
-            if !self.quiet {
+            if !self.quiet() {
                 if chunked_oids.is_empty() {
                     println!(
                         "{} Received and unpacked objects (streaming)",
@@ -402,7 +433,7 @@ impl PullCmd {
                 // pull that moved gigabytes reported no transfer at all.
                 stats.bytes_downloaded += chunk_bytes;
 
-                if !self.quiet {
+                if !self.quiet() {
                     println!(
                         "{} Downloaded {} chunks for {} large files",
                         style("✓").green(),
@@ -439,8 +470,10 @@ impl PullCmd {
                     remote_oid_parsed,
                 );
                 refdb.write(&tracking_ref).await?;
+                // The branch is downloaded now: fsck is strict about it again.
+                crate::repo::prune_lazy_refs(&repo_root, &odb).await;
 
-                if self.verbose {
+                if self.verbose() {
                     println!(
                         "  Updated tracking ref: {} -> {}",
                         tracking_ref_name,
@@ -465,8 +498,10 @@ impl PullCmd {
                 let ref_update =
                     mediagit_versioning::Ref::new_direct(remote_ref.clone(), remote_oid_parsed);
                 refdb.write(&ref_update).await?;
+                result = "fetched_branch";
+                new_head = Some(remote_oid.clone());
 
-                if !self.quiet {
+                if !self.quiet() {
                     println!(
                         "{} Updated {} to {}",
                         style("✓").green(),
@@ -479,7 +514,7 @@ impl PullCmd {
                 let branch_short = remote_ref
                     .strip_prefix("refs/heads/")
                     .unwrap_or(&remote_ref);
-                if !self.quiet {
+                if !self.quiet() {
                     println!(
                         "{} Fetched branch '{}' (use: mediagit branch switch {})",
                         style("✓").green(),
@@ -513,10 +548,12 @@ impl PullCmd {
                         &head,
                         &remote_oid_parsed,
                         &remote_oid,
-                        self.quiet,
-                        self.verbose,
+                        self.quiet(),
+                        self.verbose(),
                     )
                     .await?;
+                    result = "fast_forward";
+                    new_head = Some(remote_oid.clone());
                 } else {
                     // Get upstream ref name (e.g., "origin/main" or just "main")
                     let upstream_name = if remote_ref.starts_with("refs/heads/") {
@@ -529,7 +566,7 @@ impl PullCmd {
                         remote_oid.clone()
                     };
 
-                    if self.verbose {
+                    if self.verbose() {
                         let head_hex = head_oid.to_hex();
                         println!("  Rebasing {} onto {}", &head_hex[..8], &remote_oid[..8]);
                     }
@@ -538,19 +575,19 @@ impl PullCmd {
                     let rebase_cmd = RebaseCmd {
                         upstream: Some(upstream_name),
                         branch: None, // Rebase current branch
-                        rebase_merges: false,
                         keep_empty: false,
-                        autosquash: false,
                         abort: false,
                         continue_rebase: false,
                         skip: false,
-                        quiet: self.quiet,
-                        verbose: self.verbose,
+                        quiet: self.quiet(),
+                        verbose: self.verbose(),
                     };
 
-                    rebase_cmd.execute().await?;
+                    rebase_cmd.apply().await?;
+                    result = "rebased";
+                    new_head = refdb.resolve("HEAD").await.ok().map(|o| o.to_hex());
 
-                    if !self.quiet {
+                    if !self.quiet() {
                         println!("{} Rebased successfully", style("✓").green().bold());
                     }
                 }
@@ -577,22 +614,35 @@ impl PullCmd {
                         &head,
                         &remote_oid_parsed,
                         &remote_oid,
-                        self.quiet,
-                        self.verbose,
+                        self.quiet(),
+                        self.verbose(),
                     )
                     .await?;
+                    result = "fast_forward";
+                    new_head = Some(remote_oid.clone());
                 } else {
-                    // WT-3: refuse before the merge writes anything. The merge
-                    // tree does not exist yet, so collisions cannot be checked
-                    // here — `target: None` limits this to uncommitted edits to
-                    // tracked files, which is the hazard a merge introduces.
-                    crate::worktree_guard::AtRisk::check(&repo_root, &odb, Some(&head_oid), None)
-                        .await?
-                        .ensure_clean("merge")?;
+                    // WT-3: refuse before the merge writes anything. The remote
+                    // tip is the target: a conflict writes its added paths, so
+                    // untracked files there must be checked, as `merge` does.
+                    crate::worktree_guard::AtRisk::check(
+                        &repo_root,
+                        &odb,
+                        Some(&head_oid),
+                        Some(&remote_oid_parsed),
+                    )
+                    .await?
+                    .ensure_clean("merge")?;
+                    crate::worktree_guard::ensure_index_clean(
+                        &repo_root,
+                        &odb,
+                        Some(&head_oid),
+                        "merge",
+                    )
+                    .await?;
 
                     let merge_engine = mediagit_versioning::MergeEngine::new(Arc::clone(&odb));
 
-                    if self.verbose {
+                    if self.verbose() {
                         let head_hex = head_oid.to_hex();
                         println!("  Merging {} into {}", &remote_oid[..8], &head_hex[..8]);
                     }
@@ -601,21 +651,38 @@ impl PullCmd {
                         .merge(&head_oid, &remote_oid_parsed, MergeStrategy::Recursive)
                         .await?;
 
+                    let merge_message = format!(
+                        "Merge branch '{}' into {}",
+                        remote_ref
+                            .strip_prefix("refs/heads/")
+                            .unwrap_or(&remote_ref),
+                        super::merge::short_branch(&head.target)
+                    );
+
+                    // Conflicts stop here exactly as `merge` does.
+                    if !merge_result.conflicts.is_empty() {
+                        return super::merge::stop_for_conflicts(
+                            &merge_result,
+                            &odb,
+                            &repo_root,
+                            head_oid,
+                            remote_oid_parsed,
+                            &merge_message,
+                            self.verbose(),
+                        )
+                        .await;
+                    }
+
                     // Create merge commit
                     if let Some(tree_oid) = merge_result.tree_oid {
-                        let author = Signature::new(
-                            "MediaGit User".to_string(),
-                            "user@mediagit.local".to_string(),
-                            Utc::now(),
-                        );
+                        let author = super::merge::merge_signature(&repo_root).await;
                         // Create merge commit with both parents (local HEAD and remote)
-                        let branch_name = head.target.as_deref().unwrap_or("HEAD");
                         let merge_commit = Commit::with_parents(
                             tree_oid,
                             vec![head_oid, remote_oid_parsed],
                             author.clone(),
                             author,
-                            format!("Merge remote branch into {}", branch_name),
+                            merge_message,
                         );
                         let commit_oid = merge_commit.write(&odb).await?;
 
@@ -643,11 +710,13 @@ impl PullCmd {
                         let checkout_mgr =
                             CheckoutManager::new(&odb, &repo_root).with_tracked_paths(tracked);
                         let files_count = checkout_mgr.checkout_commit(&commit_oid).await?;
-                        if self.verbose {
+                        if self.verbose() {
                             println!("  Checked out {} files", files_count);
                         }
+                        result = "merged";
+                        new_head = Some(commit_oid.to_hex());
 
-                        if !self.quiet {
+                        if !self.quiet() {
                             let commit_hex = commit_oid.to_hex();
                             println!(
                                 "{} Merged successfully to {}",
@@ -660,13 +729,13 @@ impl PullCmd {
                     }
                 }
             }
-        } else if !self.quiet {
+        } else if !self.quiet() {
             println!("{} Dry run complete (no changes made)", style("ℹ").blue());
         }
 
         // Print operation summary
         stats.duration_ms = start_time.elapsed().as_millis() as u64;
-        if !self.quiet && !self.dry_run {
+        if !self.quiet() && !self.dry_run {
             println!("\n{} {}", style("📊").cyan(), stats.summary());
         }
 
@@ -684,6 +753,18 @@ impl PullCmd {
                 crate::auto_gc::maybe_run(&repo_root, crate::auto_gc::TriggerMode::PostPull).await;
         }
 
+        if output::machine_mode() {
+            return output::emit_ok(&PullReport {
+                remote: remote.to_string(),
+                branch: remote_ref,
+                result: result.to_string(),
+                old_head,
+                new_head,
+                tracking_refs_updated,
+                bytes_downloaded: stats.bytes_downloaded,
+                objects_received: stats.objects_received,
+            });
+        }
         Ok(())
     }
 }
@@ -706,7 +787,7 @@ async fn fast_forward_to(
     // outcome of a routine `pull` — so it was the most reachable path by which
     // uncommitted edits were overwritten and untracked files deleted.
     let head_oid = refdb.resolve("HEAD").await.ok();
-    crate::worktree_guard::AtRisk::check(repo_root, odb, head_oid.as_ref(), Some(oid))
+    crate::worktree_guard::AtRisk::check_exact(repo_root, odb, head_oid.as_ref(), Some(oid))
         .await?
         .ensure_clean("pull")?;
 
@@ -743,14 +824,12 @@ async fn fast_forward_to(
 
 /// Refuse `--continue`, `-s` and `-X` rather than accepting and ignoring them.
 ///
-/// UX-5 already caught `--abort` and `--no-commit` here: declared, never read,
-/// and bailing now. These three survived that pass because they are `hide =
-/// true` and so appear in no `--help` output anyone reads - `continue_pull`,
-/// `strategy` and `strategy_option` are each read exactly zero times in this
-/// file.
+/// These three are `hide = true` and so appear in no `--help` output anyone
+/// reads - `continue_pull`, `strategy` and `strategy_option` are each read
+/// exactly zero times in this file. (`--abort` and `--no-commit` were the same
+/// kind of stub and have been removed outright.)
 ///
-/// `--continue` is the dangerous one. `--abort` at least did nothing visible;
-/// `pull --continue` after a conflicted pull performed an ordinary *new* pull
+/// `--continue` is the dangerous one: `pull --continue` after a conflicted pull performed an ordinary *new* pull
 /// and reported success, so the user believes they resumed the operation they
 /// were in the middle of. The failure is silent and the state is wrong.
 ///
@@ -759,8 +838,7 @@ async fn fast_forward_to(
 ///
 /// Extracted from `execute` so it is assertable - `execute` needs a real
 /// repository, and the one behaviour worth pinning is that these REFUSE rather
-/// than silently do nothing. Same reason `merge::reject_strategy_option`
-/// exists.
+/// than silently do nothing.
 fn reject_dead_pull_flags(
     continue_pull: bool,
     strategy: Option<&str>,

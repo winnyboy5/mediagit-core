@@ -105,6 +105,22 @@ fn bcrypt_cost() -> u32 {
         .unwrap_or(DEFAULT_COST)
 }
 
+/// Pay the same bcrypt cost as a wrong password for an unknown identifier, so
+/// response time does not reveal which identifiers exist.
+fn verify_dummy(password: &str) {
+    static DUMMY_HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    #[cfg(test)]
+    DUMMY_VERIFIES.with(|c| c.set(c.get() + 1));
+    let dummy = DUMMY_HASH
+        .get_or_init(|| hash("dummy", bcrypt_cost()).expect("bcrypt hash of a fixed string"));
+    let _ = verify(password, dummy);
+}
+
+#[cfg(test)]
+thread_local! {
+    static DUMMY_VERIFIES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// AU-7: consecutive failures and when the account was locked.
 #[derive(Debug, Default, Clone)]
 struct FailureState {
@@ -264,8 +280,10 @@ impl CredentialsStore {
             }
         };
 
-        let user_id =
-            user_id.ok_or_else(|| AuthError::Unauthorized("Invalid credentials".to_string()))?;
+        let Some(user_id) = user_id else {
+            verify_dummy(password);
+            return Err(AuthError::Unauthorized("Invalid credentials".to_string()));
+        };
 
         // Get credentials and verify password
         let credentials = self.credentials.read().await;
@@ -542,6 +560,33 @@ impl Default for CredentialsStore {
 mod tests {
     use super::*;
     use crate::auth::user::Role;
+
+    #[tokio::test]
+    async fn qa_s03_unknown_user_runs_the_dummy_verify() {
+        let store = store_with_user("u9").await;
+        let count = || DUMMY_VERIFIES.with(|c| c.get());
+        let before = count();
+        let e = store
+            .authenticate("nobody@example.com", "wrong password here")
+            .await
+            .unwrap_err();
+        assert!(matches!(&e, AuthError::Unauthorized(m) if m == "Invalid credentials"));
+        assert_eq!(
+            count(),
+            before + 1,
+            "unknown user must pay one dummy verify"
+        );
+        let e = store
+            .authenticate("u9@example.com", "wrong password here")
+            .await
+            .unwrap_err();
+        assert!(matches!(&e, AuthError::Unauthorized(m) if m == "Invalid credentials"));
+        assert_eq!(
+            count(),
+            before + 1,
+            "known user pays its real verify, not the dummy"
+        );
+    }
 
     async fn store_with_user(id: &str) -> CredentialsStore {
         let store = CredentialsStore::new();

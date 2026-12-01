@@ -7,13 +7,13 @@ Create, list, rename, protect, and delete branches.
 ```bash
 mediagit branch <subcommand> [options]
 
-mediagit branch list [-r|--remote] [-a|--all] [-v|--verbose] [--sort <key>]
+mediagit branch list [-r|--remote] [-a|--all] [-v|--verbose]
 mediagit branch create <name> [<start-point>] [-u <upstream>] [--track|--no-track]
-mediagit branch switch <branch> [-c|--create] [--track] [-f|--force] [--no-guess]
+mediagit branch switch <branch> [-c|--create] [--track] [-f|--force]
 mediagit branch delete <branches>... [-D|--force] [-d|--delete-merged] [-r|--remote]
 mediagit branch rename [<old-name>] <new-name> [-f|--force]
 mediagit branch show [<branch>] [-v|--verbose]
-mediagit branch protect <branch> [--require-reviews] [--unprotect]
+mediagit branch protect <branch> [--unprotect]
 ```
 
 ## Description
@@ -21,11 +21,10 @@ mediagit branch protect <branch> [--require-reviews] [--unprotect]
 Branches are lightweight references to commits stored under `refs/heads/`,
 enabling parallel development workflows.
 
-`branch` requires a subcommand. As git-style sugar, bare invocations are
-translated automatically: `mediagit branch` runs `branch list`, and
-`mediagit branch <name>` runs `branch create <name>`. The `mediagit
-checkout <name>` / `mediagit co <name>` shims translate to `branch switch
-<name>`.
+`branch` requires a subcommand. As git-style sugar, a bare `mediagit branch`
+runs `branch list`. `mediagit branch <name>` is not accepted; use
+`branch create <name>`. The `mediagit checkout <name>` / `mediagit co <name>`
+shims translate to `branch switch <name>`.
 
 ## Subcommands
 
@@ -39,7 +38,6 @@ List branches. This is the default when `branch` is run with no arguments.
 | `-a`, `--all` | List all branches (local and remote) |
 | `-v`, `--verbose` | Show verbose output |
 | `-q`, `--quiet` | Quiet mode |
-| `--sort <key>` | Sort branches |
 
 ### `create <name> [<start-point>]`
 
@@ -55,15 +53,21 @@ Create a new branch at `<start-point>` (defaults to HEAD).
 
 Switch to a branch, updating the working tree.
 
+If the branch exists only on a remote, for example after a clone (a clone
+downloads the main branch only), `switch` downloads it, creates the local branch
+and sets its upstream. Without a connection it stops and changes nothing:
+"This branch is not downloaded yet. Connect to the server and try again."
+
 | Option | Description |
 |--------|-------------|
 | `-c`, `--create` | Create and switch to a new branch |
 | `--track` | With `--create` and a `<remote>/<name>` argument, create local `<name>` from the tracking ref and set it to track the remote branch |
 | `-f`, `--force` | Switch even with local changes |
-| `--no-guess` | Don't check out files |
 | `-q`, `--quiet` | Quiet mode |
 
-### `delete <branches>...`
+`switch` carries a staged new file over to the target. It refuses, naming the file, only when the target has a different file at that path; `-f` overrides. A refused switch leaves HEAD where it was.
+
+### `delete <branches>...` (alias: `rm`)
 
 Delete one or more branches.
 
@@ -74,7 +78,7 @@ Delete one or more branches.
 | `-r`, `--remote` | Delete remote-tracking branches (e.g. `origin/feature`) |
 | `-q`, `--quiet` | Quiet mode |
 
-### `rename [<old-name>] <new-name>`
+### `rename [<old-name>] <new-name>` (aliases: `move`, `mv`)
 
 With one argument, renames the current branch; with two, renames `<old-name>`
 to `<new-name>`. `-f`/`--force` overwrites an existing name.
@@ -86,9 +90,8 @@ verbose output.
 
 ### `protect <branch>`
 
-Protect a branch against force-push and deletion (see
+Protect a branch against deletion and rename (see
 `[protected_branches]` in the [Configuration Reference](../reference/config.md)).
-`--require-reviews` additionally requires pull-request reviews before merge;
 `--unprotect` removes protection.
 
 ## Examples
@@ -118,7 +121,7 @@ $ mediagit branch delete -d feature-done
 $ mediagit branch delete -D feature-abandoned
 
 # Protect main
-$ mediagit branch protect main --require-reviews
+$ mediagit branch protect main
 ```
 
 

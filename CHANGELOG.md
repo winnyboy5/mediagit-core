@@ -5,6 +5,576 @@ All notable changes to MediaGit will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.8.0-rc.1] - 2026-12-01
+
+Validated by two consecutive SCALE QA campaigns on the same binaries
+(`20261201-ga-080rc1-12` and `-13`: 330 gates each, 329 pass, 0 failures, 1 skip)
+and the live desktop campaign `qalive-080rc1-2` (85 cases, all pass). A later
+security patch bump (`url` 2.5.9, `cookie` 0.18.3) was re-checked on rebuilt
+binaries: the workspace tests, GA phases 01, 06 and 07 on every backend
+(`reclear-080rc1-1`: 119 gates, 118 pass, 0 failures, 1 skip), the remote and
+robustness live cases (`reclear-qalive-1`: 13 of 13) and the real-app e2e suite.
+
+The headline is the **MediaGit desktop app** (preview). It drives the same
+`mediagit` program as the command line, so nothing it does is different from the
+CLI. Release candidates are not code-signed; see
+[the Desktop App guide](book/src/guides/desktop-app.md) for the first-run warnings
+on each OS. The CLI and the server changed along the way, and a few of those
+changes fix real bugs.
+
+### Security
+
+- **The server reads S3 credentials from the environment.** Set
+  `MEDIAGIT_S3_ACCESS_KEY_ID` and `MEDIAGIT_S3_SECRET_ACCESS_KEY` to keep the
+  secret out of the config file; they win over the file. Missing credentials now
+  fail with a message naming both options instead of an "access key cannot be
+  empty" error. `mediagit-server init` makes its config owner-only on Unix.
+
+### Added
+
+#### Desktop app
+
+- **Four areas plus Settings.** Files, History, Branches and Team, with Settings
+  for the rest, replace a 15-item sidebar. Every old page address still works and
+  opens its new place. The look is "Grey Card + Marigold": grey chrome, a marigold
+  accent, eight lanes in the history graph with the current branch always in ink.
+- **File explorer.** Files, All files lists every file in the working folder with
+  its status and stays fast with 100,000 files. A file watcher refreshes it when
+  files change outside the app (idle cost is effectively zero).
+- **Include checkboxes.** One Changes list with an Include checkbox on each row
+  replaces separate staged and not-staged lists. While files are added the app
+  shows files done, bytes, transfer rate and time left.
+- **History with thumbnails**, compare with a before/after media slider, tags,
+  merge with per-file conflict choices, stash (all or chosen files), undo menu,
+  rebase, cherry-pick, bisect and reflog, remote file browser and file locks.
+- **More options everywhere.** Each operation has a "More options" disclosure
+  that exposes the rest of the CLI flags in plain words, with the flag name as
+  small text and risky options behind a confirmation. A contract test
+  (`ui/parity.toml`) fails the build if a CLI command or flag is neither shown in
+  the app, marked as planned, nor excluded with a reason.
+- **Server panel.** Team, Server sets up, starts and stops a MediaGit server on
+  the same computer, on this computer only unless you opt in to your network.
+  Pick the server folder (empty or already a server, never inside a project, only
+  while stopped), create the first admin, and choose where repositories are
+  stored: the computer's folder, Amazon S3 or MinIO, Google Cloud, or Azure
+  (preview). **Test connection** writes, reads and deletes a probe object to prove
+  the credentials. Tabs for people, access, API keys and repositories; deleting a
+  repository needs its name typed and says up front when bucket data is kept.
+  The same panel can administer a server someone else runs.
+- **Single instance, window state and logs.** A second launch focuses the first
+  window; the window remembers its size and place; a log file (including crashes)
+  is written to the app's log folder.
+- **Keychain remote token.** A token for a remote is kept in the OS keychain, not
+  in the repository (see the CLI note below).
+- **Installers for three systems.** Windows NSIS, macOS dmg, Linux deb and
+  AppImage, built by the `desktop-v*` release workflow and CI on all three
+  systems. The app uses only the bundled `mediagit` and never searches `PATH`; a
+  missing one fails with `cli_not_found` and an explanation.
+- **Developer overrides.** `MEDIAGIT_DESKTOP_CLI`, `MEDIAGIT_DESKTOP_SERVER` and
+  `MEDIAGIT_DESKTOP_SERVER_DIR` (see `env-knobs.md`).
+- **Cancel pull.** Pull can be cancelled like clone, fetch and push.
+
+#### CLI
+
+- **`--machine` on every command.** Every subcommand except `completions` answers
+  with one JSON result on stdout and progress on stderr (previously several,
+  including `branch protect`, `remote rename`, `tag show`, `reflog` and most of
+  `auth`, replied `json_unsupported`). Destructive actions need `--yes` in this
+  mode. `--secret-stdin` (requires `--machine`) reads passphrases and passwords
+  from stdin, never from arguments or the environment.
+- **`mediagit ls-files`** lists every working-folder file with its status
+  (`unchanged`, `modified`, `new`, `deleted`, `ignored`) and whether it is staged,
+  using the same walk and ignore rules as `status`. `--ignored` includes ignored
+  files.
+- **`mediagit config schema`, `set`, `unset`.** The command now edits any of 18
+  documented keys (author, performance, storage, remotes), checks the value
+  against the real configuration, keeps comments and unknown keys, and replaces
+  the file atomically. `config schema` lists every key with its type, default and
+  limits. Secret keys are set with `--secret-stdin` (or a prompt) and never
+  printed.
+- **`mediagit remote repos list|create|delete`** administers repositories on a
+  server (admin only), with `--remote` or `--server` to choose it. `delete` asks
+  for confirmation or `--yes`, `--force` allows a non-empty repository, and the
+  command warns when the data stays in a cloud bucket.
+- **`remote add --token-stdin`** reads a token from stdin
+  (`--machine --secret-stdin`). `remote ls-tree` lists a remote directory without
+  cloning; `tag create` and `tag delete` support `--machine`.
+- **`auth admin disable-user|enable-user|list-grants|repo-access`.**
+
+#### Server
+
+- **Admin routes for hosted repositories.** `GET`, `POST` and `DELETE` on
+  `/admin/repos` list, create and delete repositories (admin only; names are
+  validated before any file is touched; delete needs `?confirm=<name>`, refuses a
+  non-empty repository without `force`, and reports `storage_retained`).
+  `GET /auth/users/:id/grants` and `GET /admin/repos/:name/grants` show who can
+  reach what, and `GET /auth/users` reports disabled accounts.
+- **`default_storage`.** A new server config setting: repositories created through
+  the admin API use it (filesystem, S3/MinIO, GCS or Azure) unless the request names
+  its own storage.
+- **`mediagit-server init --storage ...`.** `--storage`, `--storage-bucket`,
+  `--storage-region`, `--storage-endpoint`, `--storage-prefix`,
+  `--storage-container`, `--storage-account`, `--storage-project` and
+  `--storage-secret-stdin` write `default_storage`. Credentials are read from
+  stdin only, as `name=value` lines. `--admin-password-stdin` (with
+  `--non-interactive`) takes the first admin's password from stdin instead of
+  `MEDIAGIT_ADMIN_PASSWORD`.
+- **`mediagit-server storage-test`** checks storage credentials by writing,
+  reading back and deleting a probe object, and prints `{"ok":true}` or
+  `{"ok":false,"error":...}`.
+- **`--exit-on-stdin-eof`** lets a parent program stop the server gracefully by
+  closing its stdin, on every OS.
+
+### Changed
+
+- **Desktop app wording and labels** (IMP-009 to 105): sizes use decimal units (1 GB =
+  1,000,000,000 bytes; the command line keeps GiB); rate and time left appear only after
+  2 seconds and 1% of the bytes; New repository on a folder that already is one opens it;
+  toasts sit under the header; Ctrl+F finds files and `*.png` works; ignored files carry an
+  "Ignored" label; the Save button says Preview in preview mode; Discard speaks of the
+  latest version, not HEAD; merge results say what to do next; Reflog offers "Put files
+  back"; a cancelled send says so; the Files list says when a project is a partial copy.
+
+- **`remote add --token` now stores the token in the OS keychain**, keyed by the
+  server address, and `config.toml` keeps no copy. If no keychain can be used
+  (none available, or `MEDIAGIT_NO_KEYRING` is set) the command is refused with
+  `keychain_unavailable` instead of writing the token in plain text; use
+  `MEDIAGIT_TOKEN` there. `config set remotes.<name>.token` still writes plain
+  text and says so.
+- **`auth logout` honours `MEDIAGIT_NO_KEYRING`.**
+- **Removed flags that were accepted but did nothing, or always failed.** clap now
+  rejects them with exit code 2: `pull --abort` (use `merge --abort`) and
+  `--no-commit`; `rebase --autosquash` and `--rebase-merges`; `gc --aggressive`;
+  `diff --word-diff` and `--unified`; `log --patch`; `show --stat`, `--patch`,
+  `--pretty` and `--unified`; `verify --file-integrity` (a duplicate of
+  `--checksums`); `branch list --sort`; `branch switch --no-guess`;
+  `merge -X`; `cherry-pick --edit`. `init --bare` stays as a documented alias.
+- **`diff PATHS` is a real path filter** in every mode.
+- **`stash push` takes paths, as in git;** put the message in `-m`.
+  `stash save MSG PATHS` is unchanged.
+- **The desktop app shows errors in plain words.** One map turns every engine error
+  code into a sentence with a next step; raw codes and HTTP status lines never show,
+  and the engine's own text sits under a collapsed "Details". A wrong password at
+  sign-in keeps the server's reason and now says to sign in again. New repository,
+  person and password names are checked in the form (BUG-031), and "Test connection"
+  asks for a missing bucket before calling the server (BUG-044).
+- **Small command-line clean-ups (IMP-001 to IMP-099).** `status` always names the
+  branch. `init` inside a repository warns about the nested one, and a refused
+  `init` prints no "Initializing" line first. An empty `.mediagit` folder is
+  reported as damaged instead of passing as a new repository. `--help` shows one
+  line for `--log-format`. `mediagit-server --version` and
+  `mediagit-desktop --version` print the version. `fsck --path` and
+  `verify --path` are hidden (use `-C`). `gc` counts "kept" objects out of the
+  ones it scanned, `stats` no longer calls a size increase "compression", the app
+  marks leftover-object lines in a check as "Note" instead of "Error", and
+  `bisect replay` accepts the output of `bisect log`.
+
+### Fixed
+
+- **Desktop: unlocking an encrypted repository opened through a subfolder or a short (8.3) path now unlocks the repository.** The app kept the passphrase under the folder you opened, not the repository, so the sidebar never showed "Encrypted, unlocked" with its Lock button, a repository opened through a subfolder asked for the passphrase again on the next action, and Lock did not forget a passphrase given through a subfolder. The passphrase is now kept per repository root, found the same way the CLI finds it.
+- **A fresh push no longer fails with "the server is missing the base chunk".** When a chunk delta's base chunk had just landed in a cloud pack (the default push path), the server only looked for the base as a loose chunk and answered "not stored yet" forever, so the push stopped. The server now finds the base in the pack, checks that its bytes match its id, and stores the delta; a pack entry whose bytes do not match is removed and the upload fails instead of storing a delta that could never be read. Whether a push hit this depended on which chunks were packed, so the same push could pass one day and fail the next.
+- **Confirmations without a terminal name the flag to use.** `restore`, `fsck --purge-quarantine`, `remote repos delete`, `gc` (over 100 unreachable objects) and `stash clear` failed with a bare "IO error: not a terminal" when the output was redirected but the input was a console; they now refuse before showing anything and say to pass `--yes` (`--force` for `stash clear`). `restore` no longer prints "Your edits to these files are lost" before refusing.
+- **Staged new files are carried, not deleted or overwritten, by every checkout.** Branch switch, a fast-forward merge or pull, and bisect keep a file you added but did not commit, also when the target version lacks it. A merge, pull merge, rebase, cherry-pick or revert that can stop part-way refuses to start while any change is staged (see the next entry). The only refusal is when the target has a *different* file at that path: the command then stops with the error code `would_overwrite`, names the files and writes nothing. The app shows plain words with no Retry button. `reset --hard` stays destructive and discards such a file. A refused branch switch also leaves HEAD where it was.
+- **`commit` no longer builds on the wrong parent during a stopped operation.** While a merge, rebase, cherry-pick or revert waits on a conflict, or a bisect is running, `commit` refuses and names the next command (`--continue` / `--abort`, or `bisect reset`). After `merge --no-commit`, finish with `merge --continue`. The app disables Save while a step is stopped.
+- **`bisect` no longer overwrites your edits, and `bisect reset` puts the folder back.** `start`, `good`, `bad`, `skip` and `reset` refuse, and name the files, when you edited a tracked file or the next version would replace a staged file. `bisect reset` removes files that only existed in a version it tested and keeps your untracked files. To leave, undo the edits (restore the files) or copy them elsewhere, then `bisect reset`.
+- **A merge, rebase, cherry-pick or revert refuses to start while changes are staged.** Abort, skip and continue rebuild the index, so a file you had staged before the operation could be deleted or committed into it. The command now stops first, names the staged files and asks you to commit them or unstage them (`mediagit reset <path>`); error code `staged_changes`. A fast-forward merge or pull still carries them. An uncommitted edit that equals the other side's bytes is no longer treated as safe for merge, revert, rebase or cherry-pick, because they write a merged tree; and a staged copy that differs from the target now blocks a switch even when the working file equals the target.
+- **`reset --soft` keeps what you had staged.** It used to replace the staging area with the old tip, so a staged edit, a staged new file or a staged delete was dropped and the staged copy was left unreferenced. Now those stay staged and the undone commits' changes fill in the rest.
+- **`config.toml` stays owner-only.** Every save keeps it private: mode 0600 on Unix, an owner-only ACL on Windows.
+- **`add` no longer skips a changed file on size and mtime alone.** A same-size edit with a restored modification time within the same second used to be missed; the stat cache now decides.
+
+- **`reset` and revisions.** `reset` refuses `HEAD^^`, `HEAD^2` and a bare
+  `HEAD~`; the old `reset` silently took the first parent.
+- **Small leftovers.** `revert HEAD^` works like `reset` and `show`. A stopped
+  `revert`, `cherry-pick` or `rebase` saves its own message in `MERGE_MSG`, not
+  "Merge branch 'theirs'". `commit` with no message after `merge --squash` uses
+  the saved message, then removes it. `add -u` and `commit -a` skip tracked
+  files outside the sparse selection. Names like `CON ` (trailing space) are
+  refused as Windows device names. When a rebase fails and its state cannot be
+  put back, the first error is shown first.
+- **`merge` of a branch with nothing new made an empty merge version.** It now
+  says "Already up to date." and changes nothing, also with `--ff-only`. `--machine`
+  reports status `up_to_date`.
+- **`merge --no-commit` did nothing.** It now writes and stages the merged files and
+  leaves the merge waiting, so `merge --continue` saves it and `merge --abort`
+  drops it.
+- **Merge versions were named "into HEAD" or "Merge branch 'theirs'", with a
+  placeholder author.** They now read "Merge branch 'x' into main" and carry your
+  author name and email, also after `merge --continue` and after a clean `pull`.
+  A staged `merge --squash --no-commit` says to save it with `commit`.
+- **Sparse checkout: `add --all` / `add -u` deleted the excluded files from the
+  next version.** Files outside the sparse set are absent by design, but the add
+  scan staged them as deleted, so the following commit dropped them from history.
+  They are now skipped, and `diff` no longer lists them as deleted either.
+- **`stash push PATHS` stashed everything.** The paths were accepted and ignored,
+  so stashing one file stashed the whole working copy. It now stashes only tracked,
+  staged and untracked changes under the given paths and leaves the rest alone.
+- **Applying a stash overwrote later edits.** `stash apply` and `pop` rewrote every
+  unchanged file from the stash, destroying edits made since and blocking the pop.
+  They now touch only files that differ from the stash's parent.
+- **A tag could be read as an empty tree, hiding what it points to (about one tag
+  in 256).** Objects are found by trying commit, then tree, then tag, and the
+  decoder accepted trailing bytes, so a tag whose target started with a zero byte
+  looked like an empty tree. `gc` could then delete a commit reachable only through
+  that tag and `push` could leave it out. Each object type now rejects leftover
+  bytes, so only its own type decodes.
+- **Credentials from `MEDIAGIT_TOKEN` or `MEDIAGIT_API_KEY` were copied into the OS
+  keychain.** A script or CI job using an API key silently replaced your own saved
+  sign-in for that server, and once the key was revoked you were locked out. Values
+  taken from the environment are never cached now.
+- **`add --machine` showed no progress.** The progress tracker was dropped as soon
+  as its bar was built. It now streams a bytes bar and a files bar.
+- **`config` could not hold large numbers.** Values above the signed 64-bit range,
+  such as `cdc_seed`, which about half of all repositories have, are carried
+  through the editor unchanged.
+- **The server logged its JWT secret at startup.** The startup config line now goes
+  through the redaction that hides secrets, including the JWT secret and any
+  `default_storage` credentials.
+- **A multi-commit cherry-pick that hit an empty commit mid-way** now saves its
+  state so `--skip` can continue.
+- **`reset` now takes every revision `log` and `checkout` take**, such as
+  `origin/main`, a tag, or `HEAD^`. `reset --hard origin/main` no longer says
+  "Unknown revision".
+- **`log <revision> <paths>` filtered only with `--machine`.** The plain, `--oneline`,
+  `--stat`, `--graph` and `--format` outputs now show only versions that changed
+  those paths.
+- **`add <missing path>` exited 0.** It now exits non-zero and names the path; the
+  other paths you named are still added. A tracked file you deleted is still staged
+  as a deletion.
+- **`commit --all` always failed.** It now stages every changed or deleted tracked
+  file (new files are not added; files outside a sparse checkout are left alone),
+  then commits.
+- **`status --ignored` and `ls-files --ignored` showed nothing for an ignored folder.**
+  They now list it once, with a trailing slash, like `Temp/`.
+- **`media info` reported MP4 and MOV width and height 65,536 times too large.**
+- **Branch, tag and remote names that Windows reserves (`CON`, `PRN`, `AUX`, `NUL`,
+  `COM1-9`, `LPT1-9`, any case, with or without an extension) are refused**, in the
+  CLI and in the app.
+- **`clone` into an existing empty folder works.** A folder with files in it is still
+  refused. A failed clone removes what it made and keeps the folder.
+- **`download` showed no progress.** It now streams a bytes bar sized from the
+  server's Content-Length (`--machine` emits it on stderr), so the app shows real
+  bytes, speed and time left.
+- **`remote remove` keeps the saved sign-in for that server.** It is kept in the
+  system keychain by server, so other projects and `auth login` share it. Use
+  `auth logout` (or the app's sign-out) to remove it. The Add remote hint and the
+  remove dialog now say so.
+- **`stash -u` is accepted but does nothing: new files are always stashed.** The
+  help text and the book now say so, and the app no longer offers a checkbox for it.
+- **Desktop app.** Create and Clone from the repository switcher open in place, and
+  Cancel returns to the open repository. A failed Open says why. Error toasts no
+  longer vanish at once. Author, date, sign-off, message file and the other
+  one-time save options clear after each real save. "Discard all unsaved changes"
+  lists the files and names the new files it deletes. "Turn on encryption" is
+  replaced by one sentence once a version exists. Staging can be cancelled. A
+  sound-only `.ogv` shows the "cannot display" note instead of an empty player. An
+  ignored folder is a folder row in Changes.
+
+### Fixed — `fsck`, `verify`, `gc` and `tag` no longer invent a repository (BUG-003)
+
+- They find the repository from a subfolder, like `status` does. In a folder that is
+  not a repository they now fail with "Not a mediagit repository" and write nothing.
+  Before, they said "PERFECT" and left a hidden `.mediagit` folder behind.
+
+### Fixed — a typo in the bucket name no longer creates a new bucket (BUG-043)
+
+- Opening S3, S3-compatible and Azure storage never creates the bucket or container.
+  A missing one is refused ("That bucket does not exist"), and "Test connection" in the
+  server set-up changes nothing in your storage account. Create the bucket first.
+  Scripts that relied on the old auto-create must create their bucket themselves.
+
+### Fixed — "Get latest" failed when both sides changed the same file (BUG-033)
+
+- `pull` now stops with the same conflict as `merge`: markers in the file,
+  `MERGE_HEAD` written, the file listed by `status`. Finish with
+  `merge --continue`. Before, it ended with "Merge failed: no tree result" and
+  left nothing to resolve.
+- `merge --continue` refuses while a conflicted file is not yet added, and names
+  the files.
+- `merge --abort` and `merge --continue` refuse during a rebase, cherry-pick or
+  revert, and name the command to use instead.
+
+### Fixed — `merge --ff-only` made a merge commit on diverged branches (BUG-024)
+
+- `merge --ff-only` now stops with "Not possible to fast-forward" when the branches
+  have diverged, and changes nothing. Before, it made a merge commit anyway.
+
+### Fixed — a file with a very long path made the whole version impossible to check out (BUG-008, BUG-009)
+
+On Windows a path over 260 characters, a reserved name such as `aux.txt`, or a
+name ending in a dot was stored in the version as an absolute `//?/D:/...` path.
+`add` and `commit` said nothing, but `reset --hard`, checkout and clone of that
+version then failed for every file in it, and the version carried the user's
+local folder name. These files are now stored under their repo-relative path and
+come back on checkout. The index and trees refuse any absolute or `..` path when
+they are written. A file `add` still cannot store (a name ending in a dot on
+Windows, or a symlink that leaves the repository) is named in a warning, with the
+reason, and `add` exits 1 after staging the rest; `status` lists it as untracked
+instead of hiding it. `fsck` now reports an absolute or `..` path inside an
+existing version as an error. Versions already holding such a path are not
+rewritten, but there is a way out: `commit`, `merge`, `rebase`, `cherry-pick`,
+`revert` and `stash` refuse to build on them before changing anything and name
+the path, and `mediagit add --all` removes the bad entry and re-adds the file
+under its repo-relative path. `add` names what it
+repaired even with `--quiet`. A linked folder that leaves the repository is
+reported once. A name like `v:take1.psd` stays trackable on Linux and macOS.
+
+### Fixed — renaming a file by letter case only saved a version that could not be checked out (BUG-011)
+
+Renaming `art/Hero.txt` to `art/hero.txt` (or a folder `art` to `Art`) on
+Windows or macOS left both names in the next version, because `add --all` asked
+the filesystem whether the old name still existed and it said yes. `reset --hard`
+and checkout of that version then failed, and `fsck` said PERFECT. `add` now
+decides "deleted" by the exact name stored in the folder, so the old name is
+staged for deletion. A version holding two names that differ only by letter case
+is refused at save time, naming both paths and saying to rename one. Only a pair
+the new version adds is refused: a repository that already holds such a pair (for
+example `Makefile` and `makefile` made on Linux) keeps working, and `fsck` lists
+the pair as a warning instead of an error. A repository that already holds both
+names on Windows or macOS has a way out: `mediagit add --all` stages the deletion
+of the name that is not on disk, then save again. Switching branches, `reset
+--hard`, merge and rebase between two spellings used to delete the file just
+written; the old spelling is now renamed to the new one before the files are
+written, and a checkout that is refused or fails part-way no longer leaves tracked
+files deleted. `add` now stops with an error naming a folder it cannot read,
+instead of staging every file in it as deleted.
+
+### Fixed — a fresh clone of a repository with several branches failed `fsck` (BUG-006)
+
+A clone downloads the main branch only but wrote a tracking ref for every
+branch, so `fsck` (and the checks built on it) reported those branches as
+broken and `branch switch` could not open them. The clone now records the
+branches it left on the server in `.mediagit/lazy-refs`. `fsck` prints a
+"not downloaded yet" note for a listed branch and passes; a missing commit that
+is not listed, or whose value differs, is still an error. `branch switch
+<name>` downloads the branch, creates it with its upstream set and switches. Without a connection it
+stops with "This branch is not downloaded yet. Connect to the server and try
+again." and changes nothing. If the branch was deleted on the server, or the
+server refuses the request, it says that instead. A switch refused because of
+unsaved changes creates no branch and changes no setting. Whenever a branch's
+commit arrives (`clone` with a tag, `fetch`, `pull`, `switch`, or an `fsck` run)
+it is removed from the list, so a commit lost later is an error again; `branch
+delete -r` removes its entry too. The new file is optional; repositories without it behave as before.
+
+### Fixed — cancelling a rebase left conflict text in your files (BUG-026)
+
+`rebase --abort` put the branch back but left the clashing file full of
+conflict markers, kept the conflict flagged, and blocked a new rebase. It now
+puts every tracked file back to how it was before the rebase and clears the
+conflict. Files that are not tracked are left alone. While a rebase is stopped,
+your files now show the new base with the clashing commit on top; before, files
+changed only on the new base still showed your branch's old copy.
+
+### Fixed — `cherry-pick` copied every earlier version of the source branch too (BUG-028)
+
+`cherry-pick` compared against where the two branches split, so picking the
+second version of a branch also brought the first, and could report false
+conflicts. It now copies only the change the picked version made, also when
+the pick stops on a conflict: the files that did not clash get the same result
+a clean pick would, so earlier versions are not copied and changes made on
+your branch are kept. With `--no-commit` the result is staged, deletions
+included. `--no-commit` (for `cherry-pick` and `revert`) now takes one version
+at a time and refuses several, changing nothing: a stop on a later version
+used to save all of them as one version on `--continue`, or throw the earlier
+ones away on `--skip`. A pick that is refused for another reason (a file not tracked is in the
+way, or the version is the first one) now changes nothing and leaves no
+"cherry-pick in progress". `cherry-pick --continue` also works now when the
+pick was given as a branch name or a short id.
+
+### Fixed — keeping HEAD's file in a stopped rebase, pick or undo did not count as a decision (BUG-029)
+
+When a rebase, cherry-pick or undo stopped on a clash and you kept the version
+that is already in HEAD, `add` saw "nothing changed" and left the file marked
+unresolved, so `--continue` refused. Naming a clashing file in `add` now always
+settles it. Adding a folder or `.` does not: it never decides a clash you did
+not name. Deleting a clashing file and staging the deletion (`add -A`) also
+settles it. During a rebase, `add` now compares your files with the commit the
+rebase builds on, not HEAD, so an edit back to your branch's version is no
+longer skipped and lost. `status --machine` also reports `operation.ours_commit`, the commit
+that holds your side (during a rebase that is the branch being built on, not
+HEAD), and the app uses it to take your side. In the app, the keep buttons now name the
+branches ("Keep main"), and the "in progress" banner on Changes uses app words
+and links to where the files are decided.
+
+### Fixed — undoing, cherry-picking or rebasing through a conflict left a phantom "merge in progress", and the app could not open the repository (BUG-020, BUG-021)
+
+After `revert`, `cherry-pick` or `rebase` stopped on a conflict, leaving it
+with `--abort`, `--continue` or `--skip` kept the merge files, so `status`
+kept saying "Merge in progress" on a clean folder. Every way out of a conflict
+now removes them, and `merge --continue` also removes `ORIG_HEAD`.
+`cherry-pick --continue` now refuses while a path still needs a decision, like
+`rebase` and `revert` do. `rebase --skip` now drops the skipped commit's
+conflict. `revert --skip`, `cherry-pick --skip` and `cherry-pick --abort` do the
+same: the files go back to the last version and nothing stays flagged. A skip
+only puts back the files the skipped step touched; other edits you made are
+kept. `revert --skip` and `revert --continue` now go on with the rest of the
+versions you asked to undo. If the rest is refused (for example a file you
+edited is in the way), `cherry-pick` and `revert` keep the versions not yet
+applied listed: fix the cause and run `--continue` again. `--continue` always saves the last version with
+your resolution on top, and refuses to save a version with no files. `status`
+now lists unresolved paths even when no operation is in progress. Separately, `status --machine` printed hint lines before its JSON
+during a conflict, which the app rejected ("more than one line on stdout"), so
+the repository would not open. It now prints one JSON line only, and the data
+has two new fields: `operation` (`kind`, `ours`, `theirs`) and `unresolved`.
+The Changes view shows a banner while an operation is stopped.
+
+### Fixed — `push --force-with-lease` overwrote work pushed by someone else (BUG-032)
+
+The lease was the server's own fresh answer, so it always matched and the push
+behaved like `--force`. It is now this clone's remote-tracking ref
+(`refs/remotes/<remote>/<branch>`). If someone pushed since your last fetch the
+push is refused and the server is unchanged; with no tracking ref it asks you to
+fetch first. The server now enforces the lease atomically (one lock per
+repository over the compare and the write) and also refuses a lease that
+expects a branch to be absent when it exists, or present when it was deleted.
+Leases apply to branches only. A push of several branches is now all or
+nothing on the server: every check (stale lease, fast-forward, file locks,
+protected current branch, missing branch on delete) runs before the first
+write, and if any ref is rejected nothing is written and the reason is shown.
+Only a disk error during the write itself can leave a push partly applied; the
+response then lists which refs were applied and `push` updates their tracking refs.
+
+### Fixed — `fsck` could not detect a missing object
+
+`mediagit fsck` is documented as detecting "corruption or missing objects", and
+every QA campaign uses "fsck reports PERFECT" as its pass criterion. Deleting
+the only blob in a repository produced no issues at all.
+
+Two checks were involved and neither could see it. `check_objects` enumerates
+what is present in storage and verifies each object's BLAKE3 — enumeration is
+structurally unable to notice something that is *gone*. `check_connectivity`
+walked commits to their parents and confirmed that `commit.tree` *existed*, but
+never opened the tree, so no blob and no subtree was checked at all. The walk
+stopped exactly one level above the data.
+
+`traverse_commit` now walks the tree's entries and reports any that are absent.
+Existence is tested with `ObjectDatabase::exists` (loose | manifest | pack) and
+deliberately never with `read`: reading a chunked blob reassembles the whole
+file, which would turn a default-on connectivity check into a full-repo
+download on the multi-GB media repositories this VCS exists for. Whether the
+bytes are *correct* remains `check_objects`' job.
+
+### Fixed — `fsck --full --repair` deleted staged, stashed and mid-rebase work
+
+`gc` roots reachability from eight places: HEAD, branches, tags, the reflog,
+remote-tracking refs, stashes, in-progress operation state and the staging
+index. Each was added in response to a separate data-loss report.
+`check_dangling` rooted from refs alone, and `FsckChecker` held no repository
+root, so it could not read the index or `STASH_LIST` even in principle.
+
+Anything staged but not yet committed was therefore "not referenced by any
+commit" — true, and precisely the wrong conclusion, because dangling objects
+are marked repairable and `--repair` deletes them. A `mediagit add` followed by
+`mediagit fsck --full --repair` destroyed the staged content, and the same
+applied to stashes and to commits held by an interrupted rebase, cherry-pick,
+revert, merge or bisect.
+
+`fsck` now protects the same roots, and is deliberately more conservative than
+`gc` on the reflog: it honours no expiry horizon, because protecting something
+`gc` would collect merely leaves it for the next `gc`, while condemning
+something `gc` protects destroys work the user can still reach. A checker
+constructed without a repository root still reports dangling objects but never
+marks them repairable, so `--repair` cannot act on a root set known to be
+narrower than the collector's.
+
+The hex-OID scanner both walkers use to read operation state now lives in one
+place (`mediagit_versioning::scan_hex_oids`) rather than in a private copy
+each. The two having drifted apart on which objects count as rooted is what
+caused this.
+
+### Changed — errors say what went wrong, with a code (BUG-031, BUG-044)
+
+Every failed request now becomes a typed error, and the CLI turns the common ones
+into a short plain sentence with one next action and a stable code. Before, people
+saw lines like `POST /admin/repos failed with status: 400 Bad Request` or
+`request failed with status 409`.
+
+- **New `--machine` error codes:** `server_unreachable`, `server_timeout`,
+  `not_signed_in`, `no_access`, `remote_not_found`, `conflict`, `request_rejected`,
+  `server_error`, `request_failed`, `permission_denied`, `file_in_use`,
+  `already_exists`, `disk_full`. The envelope keeps `{code, message}` and adds an
+  optional `details` with the raw error chain (URL credentials and query strings
+  removed). Errors that already had a code keep it.
+- **The server says why it refused.** Creating a repository or person, changing a
+  password or role, and deleting a repository answer 400 and 409 with
+  `{"code","message"}` (for example `repo_name_invalid`, `repo_exists`,
+  `repo_not_empty`, `registration_invalid`, `user_exists`, `last_admin`).
+- **"Test connection" names the cause.** A wrong address, nothing listening, a host
+  that does not answer within 3 seconds, and refused keys each get their own
+  sentence, and a dead endpoint no longer takes 38 seconds. The test also stops
+  leaving a `LAYOUT` object in the bucket (IMP-101).
+- **A pull no longer blames the server for a local problem.** A full disk, a
+  permission error, or a chunk whose base this download never included is reported
+  as that, not as "the server sent a bad delta".
+
+### Fixed — an S3 refusal was reported as a missing file
+
+On S3 and S3-compatible storage, `get`, `exists` and `head` read any server error
+as "the object is not there". A refused or failing request (403, 500, 503) could
+therefore make a stored file look deleted. Now only a real "not found" answer
+(404, `NoSuchKey`, `NotFound`) means missing; every other error is reported as
+what it is, with its status and code. S3 answers 403 instead of 404 for a missing
+key when the credentials lack `s3:ListBucket`, so give the credentials that
+permission (see [CONFIGURATION.md](CONFIGURATION.md)); the error text now says so.
+
+### Fixed — `fsck --repair` deleted damaged objects and could not remove a broken ref
+
+`--repair` removed a damaged object (a loose blob, a chunk, a delta sidecar).
+With missing-object detection absent, `fsck` and `verify` then reported the
+repository clean while the saved version was gone for good, even when an intact
+copy sat in the working folder. A broken reference was "repaired" through the
+object store, but references are files managed by `RefDatabase`, so nothing
+happened and the output still said "Successfully repaired 1 issue(s)".
+
+- A damaged object is now restored from the working file when that file still
+  hashes to the id in the tree (a chunk is cut from the file at its manifest
+  offset and checked against its own id). The result is read back before it
+  counts.
+- Otherwise the damaged bytes are **moved** to `.mediagit/quarantine/<kind>/<id>`
+  (kind is `loose`, `chunk`, `chunk-delta-meta` or `chunk-delta`). Nothing is
+  deleted. `fsck` then reports the object as missing and exits non-zero, and the
+  output lists the files that can no longer be restored.
+- Broken references are removed through `RefDatabase`. `HEAD` is never removed.
+- After a repair `fsck` checks again and reports only what that check confirms.
+  The exit code and the issue list describe the repository as it is afterwards.
+- Dangling objects are no longer a repair action; `gc` owns them. They are still
+  reported.
+- `fsck --repair --machine` adds `restored`, `quarantined`, `refs_removed` and
+  `unrestorable_files`; existing fields are unchanged.
+- `--dry-run` prints the same plan and changes nothing on disk.
+- Repair order: the working file, then an intact copy in a pack, then the
+  remote (`origin`, or the only remote), then quarantine. If the remote cannot
+  help, one plain line says why (no remote, server not reachable, login
+  refused, object not on the server). Missing files are repaired the same way.
+- **Repair never deletes.** The quarantine folder `.mediagit/quarantine` holds
+  every damaged copy that could not be replaced. `gc` never touches it.
+- Every `fsck` run deletes a quarantined copy once its object is healthy again,
+  and prints the number and size of the copies it holds
+  (`quarantine_count`, `quarantine_bytes` with `--machine`).
+- New `fsck --purge-quarantine` deletes every quarantined copy. It asks first,
+  needs `--yes` without a terminal and with `--machine`, runs no repair, and
+  repeats which files can no longer be restored.
+- A new repository (`HEAD` names a branch with no commit yet) is no longer
+  reported as having a broken reference.
+- Repair is careful with references. A read error is never read as "missing":
+  an unreadable commit is reported and not repairable. Repair checks again
+  before it removes a reference, saves the reference's value under
+  `.mediagit/quarantine/refs/`, and never removes `refs/remotes/*` (a lazy
+  clone has tracking references for branches it has not downloaded).
+- Repair checks an object again right before it moves it, and reports a failed
+  move to quarantine in `repair_errors` instead of dropping it from the result.
+- The list of files names saved versions that cannot be restored; the working
+  copy may be fine. With a bucket as the object store, quarantined bytes are
+  kept on the local disk.
+- `fsck` no longer reads a delta-stored blob in full just to see that it exists.
+- The remote is tried for every object repair could not restore locally,
+  including commits and trees. A removed reference comes back when the remote
+  delivers its commit. `--purge-quarantine --dry-run` only lists. Purge deletes
+  only the files it listed. A saved reference is dropped only when the live
+  reference holds the same commit and that commit reads. A failed read is no
+  longer taken for damage: that object stays where it is and shows up in
+  `repair_errors`. A `HEAD` with no branch is healthy only in a repository with
+  no references and no commit in the object store (staged files alone do not count). If saved versions exist but no branch points to them, `fsck` reports an error. Reading an object no longer costs an extra existence probe when it is simply not stored loose, and an unreadable loose file with an intact pack copy still reads.
+
 ## [v0.7.0-rc.1] - 2026-11-03
 
 ### Security
@@ -136,6 +706,191 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   google-cloud-storage 1.20.0 (with opentelemetry 0.33), keyring 4.2.0,
   sha2 0.11.1, proptest 1.12.0. Verified against live MinIO, AWS S3, GCS
   and Azure, and the Windows keychain.
+- **`status` no longer re-reads unchanged files** (#94). It used to hash every
+  committed file on every run, so its cost grew with the size of the working
+  tree (a 500 GB repository re-read 500 GB per `status`). A stat cache
+  (`.mediagit/stat-cache`, local only, never transferred) remembers each
+  tracked file's size, modification time, file id, change time and content
+  hash, and `status` re-hashes a file only when one of those changed or the
+  entry is too recent to trust. Measured on a release build: a second
+  `status` over 4 x 1 GB files takes 25 ms instead of 706 ms; building the
+  cache costs under 3% on the first run. Only `status` uses the cache; the
+  checks that stop switch, merge, rebase, reset and pull from overwriting
+  local edits still hash every file. Known limit, as in Git: on Windows an
+  in-place rewrite that keeps both size and modification time is not seen.
+  `MEDIAGIT_STAT_CACHE=0` turns the cache off.
+
+### Desktop app (preview, targets v0.8.0)
+
+- **New `mediagit-desktop` crate and `ui/` frontend.** A Tauri 2 + Vue 3 app
+  that drives the bundled `mediagit` CLI as a child process (one process per
+  operation, `-C <repo> --machine <cmd>`). No second implementation of
+  repository logic. Views in W1:
+  - **Welcome**: open a folder, create a repository (`init`), or clone a URL
+    with progress and cancel.
+  - **Changes**: working-tree status, stage files (`add`), save a version
+    (`commit`).
+  - **History**: commit list with a commit graph and ref pills; selecting a
+    version lists its changed files and, with `show --tree`, every file at
+    that commit.
+  - **Inspector previews**: image, video and audio preview of a selected
+    file or a file from any version (extracted to a per-session temp
+    folder), media metadata (`media info`), and per-file lock state.
+  - **Branches**: list with ahead/behind, create, switch, rename, delete,
+    plus tags.
+  - **Locks**: list, lock, and release (`--force` for someone else's lock).
+  - **Sync**: remotes (list, add, remove) and fetch, pull ("Get latest") and
+    push ("Send") with live progress and cancel.
+  - **Activity bar and drawer**: running and finished operations with their
+    progress bars.
+- **W2 views.**
+  - **Merge & conflicts**: merge a branch (strategy `recursive`, `ours` or
+    `theirs`, optional always-create-merge-version), resolve each conflicted
+    file with our or their side, then finish or cancel the merge.
+  - **Compare**: changed files and media property differences between two
+    versions, or the working folder against the latest version, with a
+    before/after preview.
+  - **Tags & Stash**: create and delete tags; stash save, apply, pop, drop and
+    remove-all.
+  - **Undo menu** (History): revert a version (with continue, abort, skip when
+    it conflicts), move the branch back with `reset` soft, mixed or hard, and
+    restore one file from a version.
+  - **Remote Browser**: browse a remote's folders at a ref, preview a remote
+    file, or download one file without cloning (cancellable).
+- **`--machine` now also covers** `merge`, `diff`, `stash`, `reset`, `revert`,
+  `download` and `tag create`/`tag delete`, plus the new
+  `mediagit remote ls-tree <remote> [path] [--ref <ref>]` (one remote
+  directory level).
+- **CLI `--machine` contract (version 1).** A global `--machine` flag makes a
+  command print exactly one JSON envelope on stdout
+  (`{"v":1,"ok":true,"data":...}` or `{"v":1,"ok":false,"error":{"code","message"}}`)
+  and stream progress as NDJSON lines on stderr. Supported commands: `status`,
+  `version`, `log`, `show`, `branch`, `tag`, `add`, `commit`, `init`, `media`,
+  `remote`, `lock`, `fetch`, `pull`, `push`, `clone`. Any other command exits
+  2 with error code `json_unsupported`; a prompt reached in machine mode
+  fails with `needs_input` instead of blocking. Report types are exported to
+  TypeScript (`ui/src/api/generated`) by `cargo test -p mediagit-cli`.
+- **W3 views.**
+  - **Storage** (stats), **Maintenance** (garbage collection behind a
+    confirmation, integrity check, verify, each with a report and progress),
+    **Security** (sign in and out, encryption keys, unlock), **Advanced**
+    (rebase and cherry-pick with per-file conflict resolution, a bisect
+    wizard, and reflog with "restore to here") and **Settings** (theme,
+    density, author identity, config, sparse patterns).
+  - **Session unlock for encrypted repositories.** When a command fails with
+    `needs_input` on an encrypted repository, the app asks for the passphrase
+    once and retries; concurrent failures share one dialog. The passphrase is
+    kept in memory for that repository for the session and sent on the
+    child's stdin only to commands that read objects (never to key, auth,
+    config, version, init or clone). **Lock** in the sidebar or Security view
+    forgets it; closing or switching the repository does too.
+  - Locks are marked "mine" by matching the signed-in account or author name.
+  - **Windows installer.** `desktop-v*` tags build an NSIS installer with the
+    `mediagit` CLI bundled as a sidecar (`.github/workflows/desktop-release.yml`).
+    It is not code-signed yet. CI gains a Windows desktop job.
+- **`--machine` now also covers** `stats`, `gc`, `fsck`, `verify`, `auth`,
+  `key`, `config`, `sparse-checkout`, `rebase`, `cherry-pick`, `bisect` and
+  `reflog`. New global **`--secret-stdin`** (requires `--machine`) reads each
+  secret prompt (key passphrase, recovery, login password) as one line from
+  stdin; secrets are never accepted from argv or the environment in machine
+  mode. See [CLI_REFERENCE.md](CLI_REFERENCE.md#machine-readable-output---machine).
+- **`show <rev> --tree`** lists every file in a commit's tree (size and path,
+  sorted by path), and **`show <rev>:<path> --output <file>`** writes a blob
+  to a file; both have `--machine` reports.
+- **Tests and QA.** Vitest unit tests, mocked Playwright, real-app Playwright
+  over WebView2 (`pnpm --dir ui e2e:real`), and opt-in QA phases
+  `17_desktop` (contract, engine, UI, spawn and status latency gates) and
+  `17_desktop_killsafety` (kills push, fetch, pull and clone mid-run and
+  checks the repository).
+
+### Security
+
+- **Cleared the six `cargo audit` advisories blocking the release (#92).**
+  `zstd` 0.13 to 0.14.3 (with zstd-safe 8.2.0 and zstd-sys 2.1.2) fixes
+  RUSTSEC-2026-0391, -0398, -0403 and -0410; `ctutils` 0.4.2 to 0.4.6 fixes
+  RUSTSEC-2026-0385. The zstd frame format is unchanged, so existing objects
+  still decode. RUSTSEC-2026-0387 (`crypto-bigint` 0.5, timing) is ignored
+  until 2026-12-01: no `jsonwebtoken` release moves off it yet, and we only
+  use HS256, so the affected p256/p384 code never runs.
+
+### Fixed
+
+- **`cherry-pick` and `revert` no longer create empty commits.** When the
+  result matches HEAD's tree they stop with error code `empty_commit`, a
+  non-zero exit and no new commit (`revert --no-commit` is exempt). `rebase`
+  drops a replayed commit that adds nothing, as git does, unless
+  `--keep-empty` is given.
+- **A passphrase-protected repository asked for the passphrase twice per
+  process**, so `push`, `fetch` and `pull` failed with a single
+  `--secret-stdin` line. The unwrapped key is now read once per process.
+  `cherry-pick --continue`, `--abort` and `--skip` also no longer demand the
+  commits argument.
+- **`status` listed unchanged files as staged after `reset --soft` or
+  `merge --continue`.** Both leave the whole tree in the index; `status` now
+  reports an index entry as staged only when it differs from HEAD.
+- **gc could delete data a concurrent push or `add` was still writing.** The
+  prune grace period (`MEDIAGIT_GC_GRACE_SECS`, default 3600 s) covered only
+  loose objects, and only on the local backend. Orphan chunks, chunk
+  manifests and blob/chunk deltas were deleted the moment they looked
+  unreachable on every backend, and on S3, MinIO, B2/Spaces, GCS and Azure
+  objects of unknown age were deleted too. A push writes chunks before the
+  commit that reaches them, so gc running at that moment could leave the
+  commit pointing at missing chunks. Now every delete list honours the grace
+  period, a recent manifest keeps alive every chunk it names (a push may
+  reuse an old unreferenced chunk instead of uploading it), unknown age keeps
+  the object, and every cloud backend reports object age.
+- **gc could delete an old object that a new commit or tree reused.** A writer
+  that dedups against an existing unreachable object (a new tree naming an old
+  blob, a new commit naming an old tree) only writes the new object. gc kept
+  the new one under the grace period but deleted the old one it named, so the
+  commit could not be checked out. Objects kept by the grace period now act as
+  roots: everything they name is kept, including chunked files' manifests and
+  chunks.
+- **gc could delete the base of a file stored as a delta.** `add` stores a new
+  version of a file as a delta against an earlier version, and that earlier
+  version is named only by the delta's metadata. Once the earlier version was
+  no longer reachable (it was replaced before commit, or history was
+  rewritten) and older than the grace period, gc deleted it, and the newer
+  version could no longer be read. gc now keeps every base on the delta chain
+  of every live file, and of every delta written within the grace period (an
+  `add` still in progress), and aborts without deleting anything if a delta's
+  metadata cannot be read.
+- **A temporary read error during gc could delete files.** While walking
+  history, gc treated any commit or tree it failed to read as absent and went
+  on, so everything under it looked unreachable. On a cloud backend one
+  network blip during gc was enough. gc now tells a missing object (skipped,
+  as before) from one that is present but unreadable, and aborts without
+  deleting anything in the second case.
+- **Two `gc --repack` runs in the same second could lose objects.** Packs of
+  loose objects were named by a unix-second timestamp, so the second repack
+  overwrote the first pack after the first had already deleted its loose
+  copies. Packs are now named by their content hash.
+- **An interrupted `pull` left a ref to a missing commit** (#93). `pull`
+  wrote `refs/remotes/<remote>/<branch>` before downloading the commit it
+  named, so a crash, power loss or cancel in between left `fsck` reporting a
+  ref to a missing commit until the next successful pull. The tracking ref of
+  the branch being pulled is now written only after its objects are stored.
+- **An interrupted `pull` could make every later pull fail** (#95). A pull
+  stopped after the commit and tree were stored but before a large file's
+  manifest was written left the repository unable to pull: on retry the
+  client told the server it already had that commit, the server sent no
+  large files, and checkout failed with "object not found" every time. The
+  tracking ref is no longer written early on retry either, so the next pull
+  downloads what is missing.
+- **On a server without auth, nobody could release their own lock.** `lock
+  create` recorded the owner name the client sent, but `lock unlock` had no
+  identity to compare, so every unlock without `--force` was refused (403),
+  including the desktop app's Unlock button. `unlock` now sends the same
+  identity `create` uses, and a no-auth server compares it with the lock's
+  owner. Servers with auth still use the authenticated user and ignore the
+  supplied name, so a writer cannot release someone else's lock by naming
+  them.
+- **`status` printed modified, deleted and untracked paths in a random order**
+  on every run. All lists are now sorted by path, so `--porcelain` output is
+  stable for scripts.
+
+### Changed
+
 - **`status` no longer re-reads unchanged files** (#94). It used to hash every
   committed file on every run, so its cost grew with the size of the working
   tree (a 500 GB repository re-read 500 GB per `status`). A stat cache
@@ -2289,6 +3044,7 @@ throughput improvements, pack negotiation fixes, and several cloud-backend bug f
   `on_progress: Option<Arc<dyn Fn(u64) + Send + Sync>>` callback for incremental byte
   reporting. Pass `None` to retain previous behaviour.
 
+
 ### Security
 - Upgraded `quinn-proto` from 0.11.13 → 0.11.14 (RUSTSEC-2026-0037, CVSS 8.7 — DoS in
   Quinn QUIC endpoints). Transitive dependency via `reqwest → quinn → quinn-proto`.
@@ -2380,12 +3136,15 @@ throughput improvements, pack negotiation fixes, and several cloud-backend bug f
 - Documentation and user guide
 - Multi-platform binaries (Linux, macOS, Windows on x86_64 and ARM64)
 
+
 ### Security
 - AGPL-3.0 license enforcement
 - Dependency security audits in CI
 - Encryption at rest with Argon2 key derivation
 
-[Unreleased]: https://github.com/winnyboy5/mediagit-core/compare/v0.6.0-rc.1...HEAD
+[Unreleased]: https://github.com/winnyboy5/mediagit-core/compare/v0.8.0-rc.1...HEAD
+[v0.8.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.7.0-rc.1...v0.8.0-rc.1
+[v0.7.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.6.0-rc.1...v0.7.0-rc.1
 [v0.6.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.5.0-rc.1...v0.6.0-rc.1
 [v0.5.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.4.0-rc.1...v0.5.0-rc.1
 [v0.4.0-rc.1]: https://github.com/winnyboy5/mediagit-core/compare/v0.3.0-rc.5...v0.4.0-rc.1

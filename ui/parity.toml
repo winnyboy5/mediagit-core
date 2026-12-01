@@ -1,0 +1,1331 @@
+# GUI parity contract. crates/mediagit-cli/tests/parity_contract_test.rs fails on any CLI
+# command or argument missing here, and on any entry here the CLI no longer has.
+#
+# [cmd."<path>"]       gui = "<View>"            where the command is surfaced
+# [arg."<path> <arg>"] gui = "<View>[/part]"     where the argument is surfaced
+#                      gui = "TODO:<View>"       not exposed yet (counted by the test)
+#                      excluded = "<reason>"     deliberately never in the GUI
+# Global flags are keyed without a command path: [arg."--machine"].
+# Positionals are keyed by their help name: [arg."push REMOTE"].
+
+# ---- global flags ----
+[arg."--color"]
+excluded = "--machine disables colour"
+
+[arg."--log-format"]
+excluded = "diagnostic log rendering for terminals; the GUI uses --machine"
+
+[arg."--machine"]
+excluded = "the engine always passes it; it is the transport, not a feature"
+
+[arg."--quiet"]
+excluded = "the GUI drives output through --machine, which is already silent"
+
+[arg."--repository"]
+excluded = "the engine sets the working directory (-C) for every call"
+
+[arg."--secret-stdin"]
+excluded = "the engine passes it whenever a secret is entered; it is the transport, not a feature"
+
+[arg."--verbose"]
+excluded = "the GUI has no terminal log to make verbose"
+
+[cmd."init"]
+gui = "WelcomeView"
+
+[arg."init PATH"]
+gui = "WelcomeView"
+
+[arg."init --initial-branch"]
+gui = "WelcomeView/more"
+
+[arg."init --bare"]
+excluded = "documented compat alias for git users; the GUI always creates a normal repository"
+
+[cmd."clone"]
+gui = "WelcomeView"
+
+[arg."clone URL"]
+gui = "WelcomeView"
+
+[arg."clone DIRECTORY"]
+gui = "WelcomeView"
+
+[arg."clone --branch"]
+gui = "WelcomeView/more"
+
+[cmd."add"]
+gui = "ChangesView"
+
+[arg."add PATHS"]
+gui = "ChangesView"
+
+[arg."add --all"]
+gui = "ChangesView/more"
+
+[arg."add --dry-run"]
+gui = "ChangesView/more"
+
+[arg."add --force"]
+gui = "ChangesView/more"
+
+[arg."add --ignore-removal"]
+gui = "ChangesView/more"
+
+[arg."add --update"]
+gui = "ChangesView/more"
+
+[arg."add --no-chunking"]
+excluded = "tuning knob for benchmarks; the GUI always uses the repo defaults"
+
+[arg."add --no-delta"]
+excluded = "tuning knob for benchmarks; the GUI always uses the repo defaults"
+
+[arg."add --no-parallel"]
+excluded = "tuning knob for benchmarks; the GUI always uses the repo defaults"
+
+[arg."add --jobs"]
+excluded = "tuning knob; the CLI picks a worker count from the machine"
+
+[cmd."commit"]
+gui = "ChangesView"
+
+[arg."commit --message"]
+gui = "ChangesView"
+
+[arg."commit --edit"]
+excluded = "opens $EDITOR; the GUI has its own message box"
+
+[arg."commit --file"]
+gui = "ChangesView/more"
+
+[arg."commit --all"]
+gui = "ChangesView/more"
+
+[arg."commit --include"]
+gui = "ChangesView/more"
+
+[arg."commit --author"]
+gui = "ChangesView/more"
+
+[arg."commit --date"]
+gui = "ChangesView/more"
+
+[arg."commit --allow-empty"]
+gui = "ChangesView/more"
+
+[arg."commit --signoff"]
+gui = "ChangesView/more"
+
+[arg."commit --dry-run"]
+gui = "ChangesView/more"
+
+[cmd."config"]
+gui = "SettingsView"
+
+[cmd."config get"]
+gui = "SettingsView"
+
+[arg."config get KEY"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."config schema"]
+gui = "SettingsView"
+
+[cmd."config set"]
+gui = "SettingsView"
+
+[arg."config set KEY"]
+gui = "SettingsView"
+
+[arg."config set VALUE"]
+gui = "SettingsView"
+
+[cmd."config unset"]
+gui = "SettingsView"
+
+[arg."config unset KEY"]
+gui = "SettingsView"
+
+[cmd."config list"]
+gui = "SettingsView"
+
+[cmd."push"]
+gui = "SyncView"
+
+[arg."push REMOTE"]
+gui = "SyncView"
+
+[arg."push REFSPEC"]
+gui = "SyncView/more"
+
+[arg."push --all"]
+gui = "SyncView/more"
+
+[arg."push --tags"]
+gui = "SyncView/more"
+
+[arg."push --follow-tags"]
+gui = "SyncView/more"
+
+[arg."push --dry-run"]
+gui = "SyncView/more"
+
+[arg."push --force"]
+gui = "SyncView/more"
+
+[arg."push --force-with-lease"]
+gui = "SyncView/more"
+
+[arg."push --delete"]
+gui = "SyncView/more"
+
+[arg."push --set-upstream"]
+gui = "SyncView/more"
+
+[arg."push --no-track"]
+gui = "SyncView/more"
+
+[arg."push --repair"]
+gui = "SyncView/more"
+
+[cmd."pull"]
+gui = "SyncView"
+
+[arg."pull REMOTE"]
+gui = "SyncView"
+
+[arg."pull BRANCH"]
+gui = "SyncView/more"
+
+[arg."pull --rebase"]
+gui = "SyncView/more"
+
+[arg."pull --dry-run"]
+gui = "SyncView/more"
+
+[arg."pull --continue"]
+excluded = "the CLI refuses it (never implemented); resolving a conflicted pull goes through Merge"
+
+[arg."pull --strategy"]
+excluded = "the CLI refuses it (never applied); the Merge view offers the real strategies"
+
+[arg."pull --strategy-option"]
+excluded = "the CLI refuses it (never applied)"
+
+[cmd."fetch"]
+gui = "SyncView"
+
+[arg."fetch REMOTE"]
+gui = "SyncView"
+
+[arg."fetch BRANCH"]
+gui = "SyncView/more"
+
+[arg."fetch --all"]
+gui = "SyncView/more"
+
+[arg."fetch --prune"]
+gui = "SyncView/more"
+
+[cmd."download"]
+gui = "SyncView"
+
+[arg."download REMOTE_PATH"]
+gui = "RemoteView"
+
+[arg."download --ref"]
+gui = "RemoteView"
+
+[arg."download --output"]
+gui = "RemoteView"
+
+[cmd."media"]
+gui = "HistoryView"
+
+[cmd."media info"]
+gui = "HistoryView"
+
+[arg."media info PATH"]
+gui = "HistoryView"
+
+[arg."media info --json"]
+excluded = "legacy per-command JSON; the GUI uses the global --machine envelope"
+
+[cmd."remote"]
+gui = "RemoteView"
+
+[cmd."remote add"]
+gui = "RemoteView"
+
+[arg."remote add NAME"]
+gui = "RemoteView"
+
+[arg."remote add URL"]
+gui = "RemoteView"
+
+[arg."remote add --fetch"]
+gui = "SyncView/more"
+
+[arg."remote add --token"]
+excluded = "puts a secret on argv; the GUI sends the token with --token-stdin"
+
+[arg."remote add --token-stdin"]
+gui = "SyncView/more"
+
+[cmd."remote remove"]
+gui = "RemoteView"
+
+[arg."remote remove NAME"]
+gui = "RemoteView"
+
+[cmd."remote list"]
+gui = "RemoteView"
+
+[cmd."remote rename"]
+gui = "RemoteView"
+
+[arg."remote rename OLD_NAME"]
+gui = "SyncView"
+
+[arg."remote rename NEW_NAME"]
+gui = "SyncView"
+
+[cmd."remote show"]
+gui = "RemoteView"
+
+[arg."remote show NAME"]
+gui = "SyncView"
+
+[cmd."remote set-url"]
+gui = "RemoteView"
+
+[arg."remote set-url NAME"]
+gui = "SyncView"
+
+[arg."remote set-url URL"]
+gui = "SyncView"
+
+[arg."remote set-url --push"]
+gui = "SyncView/more"
+
+[cmd."branch"]
+gui = "BranchesView"
+
+[cmd."branch list"]
+gui = "BranchesView"
+
+[arg."branch list --remote"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."branch list --all"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."branch create"]
+gui = "BranchesView"
+
+[arg."branch create NAME"]
+gui = "BranchesView"
+
+[arg."branch create START_POINT"]
+gui = "BranchesView/more"
+
+[arg."branch create --set-upstream"]
+gui = "BranchesView/more"
+
+[arg."branch create --track"]
+gui = "BranchesView/more"
+
+[arg."branch create --no-track"]
+gui = "BranchesView/more"
+
+[cmd."branch switch"]
+gui = "BranchesView"
+
+[arg."branch switch BRANCH"]
+gui = "BranchesView"
+
+[arg."branch switch --create"]
+gui = "BranchesView"
+
+[arg."branch switch --track"]
+gui = "BranchesView"
+
+[arg."branch switch --force"]
+gui = "BranchesView"
+
+[cmd."branch delete"]
+gui = "BranchesView"
+
+[arg."branch delete BRANCHES"]
+gui = "BranchesView"
+
+[arg."branch delete --force"]
+gui = "BranchesView"
+
+[arg."branch delete --delete-merged"]
+gui = "BranchesView"
+
+[arg."branch delete --remote"]
+gui = "BranchesView"
+
+[cmd."branch protect"]
+gui = "BranchesView"
+
+[arg."branch protect BRANCH"]
+gui = "BranchesView"
+
+[arg."branch protect --unprotect"]
+gui = "BranchesView"
+
+[cmd."branch rename"]
+gui = "BranchesView"
+
+[arg."branch rename OLD_OR_NEW"]
+gui = "BranchesView"
+
+[arg."branch rename NEW_NAME"]
+gui = "BranchesView"
+
+[arg."branch rename --force"]
+gui = "BranchesView/more"
+
+[cmd."branch show"]
+gui = "BranchesView"
+
+[arg."branch show BRANCH"]
+gui = "BranchesView"
+
+[cmd."tag"]
+gui = "TagsStashView"
+
+[cmd."tag create"]
+gui = "TagsStashView"
+
+[arg."tag create NAME"]
+gui = "TagsStashView"
+
+[arg."tag create COMMIT"]
+gui = "TagsStashView/more"
+
+[arg."tag create --annotated"]
+gui = "TagsStashView"
+
+[arg."tag create --message"]
+gui = "TagsStashView"
+
+[arg."tag create --tagger"]
+gui = "TagsStashView/more"
+
+[arg."tag create --email"]
+gui = "TagsStashView/more"
+
+[arg."tag create --force"]
+gui = "TagsStashView/more"
+
+[cmd."tag list"]
+gui = "TagsStashView"
+
+[arg."tag list PATTERN"]
+gui = "TagsStashView"
+
+[arg."tag list --info"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."tag list --sort"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."tag list --reverse"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."tag delete"]
+gui = "TagsStashView"
+
+[arg."tag delete NAME"]
+gui = "TagsStashView"
+
+[arg."tag delete --force"]
+gui = "TagsStashView"
+
+[cmd."tag show"]
+gui = "TagsStashView"
+
+[arg."tag show NAME"]
+gui = "TagsStashView"
+
+[arg."tag show --full"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."tag verify"]
+gui = "TagsStashView"
+
+[arg."tag verify NAME"]
+gui = "TagsStashView"
+
+[cmd."lock"]
+gui = "LocksView"
+
+[cmd."lock create"]
+gui = "LocksView"
+
+[arg."lock create PATH"]
+gui = "LocksView"
+
+[arg."lock create --owner"]
+gui = "LocksView/more"
+
+[arg."lock create --remote"]
+gui = "LocksView"
+
+[cmd."lock unlock"]
+gui = "LocksView"
+
+[arg."lock unlock PATH"]
+gui = "LocksView"
+
+[arg."lock unlock --id"]
+gui = "LocksView"
+
+[arg."lock unlock --force"]
+gui = "LocksView"
+
+[arg."lock unlock --remote"]
+gui = "LocksView"
+
+[cmd."lock list"]
+gui = "LocksView"
+
+[arg."lock list --json"]
+excluded = "legacy per-command JSON; the GUI uses the global --machine envelope"
+
+[arg."lock list --remote"]
+gui = "LocksView"
+
+[cmd."auth"]
+gui = "SecurityView"
+
+[cmd."auth login"]
+gui = "SecurityView"
+
+[arg."auth login --server"]
+gui = "ServerView"
+
+[arg."auth login --username"]
+gui = "ServerView"
+
+[arg."auth login --token"]
+excluded = "puts a secret in argv, which the CLI refuses under --machine; the GUI signs in with a password on stdin or with an API key made in the Server view"
+
+[arg."auth login --api-key"]
+excluded = "puts a secret in argv, which the CLI refuses under --machine; the GUI signs in with a password on stdin"
+
+[cmd."auth register"]
+gui = "SecurityView"
+
+[arg."auth register --server"]
+gui = "SecurityView"
+
+[arg."auth register --username"]
+gui = "SecurityView"
+
+[arg."auth register --email"]
+gui = "SecurityView"
+
+[cmd."auth status"]
+gui = "SecurityView"
+
+[arg."auth status --server"]
+gui = "SecurityView"
+
+[cmd."auth logout"]
+gui = "SecurityView"
+
+[arg."auth logout --server"]
+gui = "SecurityView"
+
+[arg."auth logout --all"]
+gui = "SecurityView"
+
+[cmd."auth passwd"]
+gui = "SecurityView"
+
+[arg."auth passwd --server"]
+gui = "SecurityView"
+
+[cmd."auth whoami"]
+gui = "SecurityView"
+
+[arg."auth whoami --server"]
+gui = "SecurityView"
+
+[cmd."auth key"]
+gui = "SecurityView"
+
+[cmd."auth key create"]
+gui = "SecurityView"
+
+[arg."auth key create --server"]
+gui = "ServerView"
+
+[arg."auth key create --name"]
+gui = "ServerView"
+
+[arg."auth key create --permissions"]
+gui = "ServerView/more"
+
+[cmd."auth key list"]
+gui = "SecurityView"
+
+[arg."auth key list --server"]
+gui = "ServerView"
+
+[cmd."auth key revoke"]
+gui = "SecurityView"
+
+[arg."auth key revoke ID"]
+gui = "ServerView"
+
+[arg."auth key revoke --server"]
+gui = "ServerView"
+
+[arg."auth key revoke --yes"]
+gui = "ServerView"
+
+[cmd."auth admin"]
+gui = "SecurityView"
+
+[cmd."auth admin list-users"]
+gui = "SecurityView"
+
+[arg."auth admin list-users --server"]
+gui = "ServerView"
+
+[cmd."auth admin set-role"]
+gui = "SecurityView"
+
+[arg."auth admin set-role USER"]
+gui = "ServerView"
+
+[arg."auth admin set-role ROLE"]
+gui = "ServerView"
+
+[arg."auth admin set-role --server"]
+gui = "ServerView"
+
+[cmd."auth admin create-user"]
+gui = "SecurityView"
+
+[arg."auth admin create-user USER"]
+gui = "ServerView"
+
+[arg."auth admin create-user --server"]
+gui = "ServerView"
+
+[arg."auth admin create-user --role"]
+gui = "ServerView"
+
+[arg."auth admin create-user --email"]
+gui = "ServerView"
+
+[cmd."auth admin reset-password"]
+gui = "SecurityView"
+
+[arg."auth admin reset-password USER"]
+gui = "ServerView"
+
+[arg."auth admin reset-password --server"]
+gui = "ServerView"
+
+[cmd."auth admin grant"]
+gui = "SecurityView"
+
+[arg."auth admin grant USER"]
+gui = "ServerView"
+
+[arg."auth admin grant REPO"]
+gui = "ServerView"
+
+[arg."auth admin grant LEVEL"]
+gui = "ServerView"
+
+[arg."auth admin grant --server"]
+gui = "ServerView"
+
+[cmd."auth admin revoke-grant"]
+gui = "SecurityView"
+
+[arg."auth admin revoke-grant USER"]
+gui = "ServerView"
+
+[arg."auth admin revoke-grant REPO"]
+gui = "ServerView"
+
+[arg."auth admin revoke-grant --server"]
+gui = "ServerView"
+
+[arg."auth admin revoke-grant --yes"]
+gui = "ServerView"
+
+[cmd."key"]
+gui = "SecurityView"
+
+[cmd."key init"]
+gui = "SecurityView"
+
+[cmd."key status"]
+gui = "SecurityView"
+
+[cmd."key recover"]
+gui = "SecurityView"
+
+[arg."key recover CODE"]
+gui = "SecurityView"
+
+[cmd."key rotate-master"]
+gui = "SecurityView"
+
+[arg."key rotate-master --new-keyfile"]
+gui = "SecurityView"
+
+[cmd."merge"]
+gui = "MergeView"
+
+[arg."merge BRANCH"]
+gui = "MergeView"
+
+[arg."merge --message"]
+gui = "MergeView/more"
+
+[arg."merge --no-ff"]
+gui = "MergeView"
+
+[arg."merge --ff-only"]
+gui = "MergeView/more"
+
+[arg."merge --squash"]
+gui = "MergeView/more"
+
+[arg."merge --strategy"]
+gui = "MergeView"
+
+[arg."merge --no-commit"]
+gui = "MergeView/more"
+
+[arg."merge --abort"]
+gui = "MergeView"
+
+[arg."merge --continue"]
+gui = "MergeView"
+
+[cmd."rebase"]
+gui = "MergeView"
+
+[arg."rebase UPSTREAM"]
+gui = "MergeView"
+
+[arg."rebase BRANCH"]
+gui = "AdvancedView/more"
+
+[arg."rebase --keep-empty"]
+gui = "AdvancedView/more"
+
+[arg."rebase --abort"]
+gui = "AdvancedView"
+
+[arg."rebase --skip"]
+gui = "MergeView"
+
+[arg."rebase --continue"]
+gui = "AdvancedView"
+
+[cmd."cherry-pick"]
+gui = "MergeView"
+
+[arg."cherry-pick COMMITS"]
+gui = "MergeView"
+
+[arg."cherry-pick --abort"]
+gui = "AdvancedView"
+
+[arg."cherry-pick --skip"]
+gui = "MergeView"
+
+[arg."cherry-pick --no-commit"]
+gui = "AdvancedView/more"
+
+[arg."cherry-pick --append-message"]
+gui = "AdvancedView/more"
+
+[arg."cherry-pick --continue"]
+gui = "MergeView"
+
+[arg."cherry-pick --onto"]
+gui = "HistoryView"
+
+[cmd."stash"]
+gui = "TagsStashView"
+
+[cmd."stash push"]
+gui = "TagsStashView"
+
+[arg."stash push PATHS"]
+gui = "TagsStashView/more"
+
+[arg."stash push --message"]
+gui = "TagsStashView"
+
+[arg."stash push --include-untracked"]
+gui = "TagsStashView"
+
+[cmd."stash save"]
+gui = "TagsStashView"
+
+[arg."stash save MESSAGE"]
+gui = "TagsStashView"
+
+[arg."stash save PATHS"]
+gui = "TagsStashView/more"
+
+[arg."stash save --message"]
+gui = "TagsStashView"
+
+[arg."stash save --include-untracked"]
+gui = "TagsStashView"
+
+[cmd."stash apply"]
+gui = "TagsStashView"
+
+[arg."stash apply STASH"]
+gui = "TagsStashView"
+
+[arg."stash apply --index"]
+gui = "TagsStashView/more"
+
+[arg."stash apply --force"]
+gui = "TagsStashView/more"
+
+[cmd."stash list"]
+gui = "TagsStashView"
+
+[cmd."stash show"]
+gui = "TagsStashView"
+
+[arg."stash show STASH"]
+gui = "TagsStashView"
+
+[arg."stash show --patch"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."stash drop"]
+gui = "TagsStashView"
+
+[arg."stash drop STASH"]
+gui = "TagsStashView"
+
+[cmd."stash pop"]
+gui = "TagsStashView"
+
+[arg."stash pop STASH"]
+gui = "TagsStashView"
+
+[arg."stash pop --index"]
+gui = "TagsStashView/more"
+
+[arg."stash pop --force"]
+gui = "TagsStashView/more"
+
+[cmd."stash clear"]
+gui = "TagsStashView"
+
+[arg."stash clear --force"]
+gui = "TagsStashView"
+
+[cmd."bisect"]
+gui = "AdvancedView"
+
+[cmd."bisect start"]
+gui = "AdvancedView"
+
+[arg."bisect start BAD"]
+gui = "AdvancedView"
+
+[arg."bisect start GOOD"]
+gui = "AdvancedView"
+
+[arg."bisect start --reset"]
+gui = "AdvancedView/more"
+
+[cmd."bisect good"]
+gui = "AdvancedView"
+
+[arg."bisect good COMMIT"]
+gui = "AdvancedView"
+
+[cmd."bisect bad"]
+gui = "AdvancedView"
+
+[arg."bisect bad COMMIT"]
+gui = "AdvancedView/more"
+
+[cmd."bisect skip"]
+gui = "AdvancedView"
+
+[arg."bisect skip COMMIT"]
+gui = "AdvancedView"
+
+[cmd."bisect reset"]
+gui = "AdvancedView"
+
+[arg."bisect reset COMMIT"]
+gui = "AdvancedView/more"
+
+[cmd."bisect log"]
+gui = "AdvancedView"
+
+[cmd."bisect replay"]
+gui = "AdvancedView"
+
+[arg."bisect replay LOGFILE"]
+gui = "AdvancedView/more"
+
+[cmd."log"]
+gui = "HistoryView"
+
+[arg."log REVISION"]
+gui = "HistoryView"
+
+[arg."log PATHS"]
+gui = "HistoryView"
+
+[arg."log --max-count"]
+gui = "HistoryView"
+
+[arg."log --skip"]
+gui = "HistoryView"
+
+[arg."log --oneline"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."log --graph"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."log --stat"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."log --author"]
+gui = "HistoryView"
+
+[arg."log --grep"]
+gui = "HistoryView"
+
+[arg."log --since"]
+gui = "HistoryView"
+
+[arg."log --until"]
+gui = "HistoryView"
+
+[arg."log --format"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."log --all"]
+gui = "HistoryView"
+
+[cmd."diff"]
+gui = "CompareView"
+
+[arg."diff REVISION1"]
+gui = "CompareView"
+
+[arg."diff REVISION2"]
+gui = "CompareView"
+
+[arg."diff PATHS"]
+gui = "CompareView"
+
+[arg."diff --patch"]
+gui = "CompareView"
+
+[arg."diff --cached"]
+gui = "CompareView"
+
+[arg."diff --stat"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."diff --summary"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."show"]
+gui = "HistoryView"
+
+[arg."show OBJECT"]
+gui = "HistoryView"
+
+[arg."show --output"]
+gui = "HistoryView"
+
+[arg."show --tree"]
+gui = "HistoryView"
+
+[cmd."status"]
+gui = "ChangesView"
+
+[arg."status --tracked"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."status --untracked"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."status --ignored"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."status --short"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."status --porcelain"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."status --branch"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."status --json"]
+excluded = "legacy per-command JSON; the GUI uses the global --machine envelope"
+
+[cmd."gc"]
+gui = "MaintenanceView"
+
+[arg."gc --no-prune"]
+gui = "MaintenanceView/more"
+
+[arg."gc --auto"]
+gui = "MaintenanceView/more"
+
+[arg."gc --dry-run"]
+gui = "MaintenanceView"
+
+[arg."gc --yes"]
+gui = "MaintenanceView"
+
+[arg."gc --repack"]
+gui = "MaintenanceView/more"
+
+[arg."gc --max-pack-size"]
+excluded = "tuning knob; the repo config decides pack size"
+
+[cmd."fsck"]
+gui = "MaintenanceView"
+
+[arg."fsck --full"]
+gui = "MaintenanceView"
+
+[arg."fsck --quick"]
+gui = "MaintenanceView"
+
+[arg."fsck --all"]
+gui = "MaintenanceView/more"
+
+[arg."fsck --lost-found"]
+gui = "MaintenanceView/more"
+
+[arg."fsck --no-dangling"]
+gui = "MaintenanceView/more"
+
+[arg."fsck --repair"]
+gui = "MaintenanceView/more"
+
+[arg."fsck --dry-run"]
+gui = "MaintenanceView/more"
+
+[arg."fsck --purge-quarantine"]
+gui = "MaintenanceView"
+
+[arg."fsck --yes"]
+gui = "MaintenanceView"
+
+[arg."fsck --max-objects"]
+excluded = "bounded-run knob for scripted checks"
+
+[arg."fsck --path"]
+excluded = "redundant with the global -C/--repository, which the GUI always sets"
+
+[cmd."verify"]
+gui = "MaintenanceView"
+
+[arg."verify COMMIT"]
+gui = "MaintenanceView/more"
+
+[arg."verify --checksums"]
+gui = "MaintenanceView/more"
+
+[arg."verify --start"]
+gui = "MaintenanceView/more"
+
+[arg."verify --end"]
+gui = "MaintenanceView/more"
+
+[arg."verify --quick"]
+gui = "MaintenanceView"
+
+[arg."verify --detailed"]
+gui = "MaintenanceView/more"
+
+[arg."verify --path"]
+excluded = "redundant with the global -C/--repository, which the GUI always sets"
+
+[cmd."stats"]
+gui = "StorageView"
+
+[arg."stats --storage"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --files"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --commits"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --branches"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --authors"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --compression"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --all"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."stats --json"]
+excluded = "legacy per-command JSON; the GUI uses the global --machine envelope"
+
+[arg."stats --prometheus"]
+excluded = "metrics export for monitoring systems, not a desktop view"
+
+[cmd."reflog"]
+gui = "HistoryView"
+
+[arg."reflog REF"]
+gui = "AdvancedView"
+
+[arg."reflog --count"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[cmd."reflog show"]
+gui = "HistoryView"
+
+[arg."reflog show REF"]
+gui = "AdvancedView"
+
+[arg."reflog show --count"]
+excluded = "presentation only: the GUI renders this information itself"
+
+[arg."reflog show --all"]
+gui = "AdvancedView"
+
+[cmd."reflog delete"]
+gui = "HistoryView"
+
+[arg."reflog delete REFERENCE"]
+gui = "AdvancedView/more"
+
+[arg."reflog delete --yes"]
+gui = "AdvancedView/more"
+
+[cmd."reflog expire"]
+gui = "HistoryView"
+
+[arg."reflog expire REF"]
+gui = "AdvancedView/more"
+
+[arg."reflog expire --keep"]
+gui = "AdvancedView/more"
+
+[arg."reflog expire --yes"]
+gui = "AdvancedView/more"
+
+[cmd."reset"]
+gui = "ChangesView"
+
+[arg."reset COMMIT"]
+gui = "ChangesView"
+
+[arg."reset PATHS"]
+gui = "ChangesView"
+
+[arg."reset --soft"]
+gui = "ChangesView"
+
+[arg."reset --hard"]
+gui = "ChangesView"
+
+[arg."reset --mixed"]
+gui = "ChangesView"
+
+[cmd."restore"]
+gui = "ChangesView"
+
+[arg."restore PATHS"]
+gui = "ChangesView"
+
+[arg."restore --source"]
+gui = "HistoryView"
+
+[arg."restore --delete-new"]
+gui = "ChangesView"
+
+[arg."restore --yes"]
+gui = "ChangesView"
+
+[cmd."revert"]
+gui = "HistoryView"
+
+[arg."revert COMMITS"]
+gui = "HistoryView"
+
+[arg."revert --no-commit"]
+gui = "HistoryView/more"
+
+[arg."revert --message"]
+gui = "HistoryView/more"
+
+[arg."revert --abort"]
+gui = "HistoryView"
+
+[arg."revert --skip"]
+gui = "HistoryView"
+
+[arg."revert --continue"]
+gui = "HistoryView"
+
+[cmd."sparse-checkout"]
+gui = "AdvancedView"
+
+[cmd."sparse-checkout set"]
+gui = "AdvancedView"
+
+[arg."sparse-checkout set PATTERN"]
+gui = "AdvancedView"
+
+[arg."sparse-checkout set --patterns"]
+gui = "SettingsView"
+
+[cmd."sparse-checkout list"]
+gui = "AdvancedView"
+
+[cmd."sparse-checkout disable"]
+gui = "AdvancedView"
+
+[cmd."version"]
+gui = "SettingsView"
+
+[cmd."completions"]
+excluded = "shell completions are a terminal feature"
+
+[arg."completions SHELL"]
+excluded = "shell completions are a terminal feature"
+
+[cmd."__cli-tree"]
+excluded = "hidden helper that prints the clap tree for the parity test"
+
+[cmd."auth admin disable-user"]
+gui = "SecurityView"
+
+[arg."auth admin disable-user USER"]
+gui = "ServerView"
+
+[arg."auth admin disable-user --server"]
+gui = "ServerView"
+
+[arg."auth admin disable-user --yes"]
+gui = "ServerView"
+
+[cmd."auth admin enable-user"]
+gui = "SecurityView"
+
+[arg."auth admin enable-user USER"]
+gui = "ServerView"
+
+[arg."auth admin enable-user --server"]
+gui = "ServerView"
+
+[cmd."remote ls-tree"]
+gui = "RemoteView"
+
+[arg."remote ls-tree REMOTE"]
+gui = "RemoteView"
+
+[arg."remote ls-tree PATH"]
+gui = "RemoteView"
+
+[arg."remote ls-tree --ref"]
+gui = "RemoteView"
+
+[cmd."auth admin list-grants"]
+gui = "SecurityView"
+
+[arg."auth admin list-grants USER"]
+gui = "ServerView"
+
+[arg."auth admin list-grants --server"]
+gui = "ServerView"
+
+[cmd."auth admin repo-access"]
+gui = "SecurityView"
+
+[arg."auth admin repo-access REPO"]
+gui = "ServerView"
+
+[arg."auth admin repo-access --server"]
+gui = "ServerView"
+
+[cmd."remote repos"]
+gui = "RemoteView"
+
+[cmd."remote repos list"]
+gui = "RemoteView"
+
+[arg."remote repos list --remote"]
+excluded = "GUI targets servers by URL (--server); remote-name targeting is a CLI convenience"
+
+[arg."remote repos list --server"]
+gui = "ServerView"
+
+[cmd."remote repos create"]
+gui = "RemoteView"
+
+[arg."remote repos create NAME"]
+gui = "ServerView"
+
+[arg."remote repos create --remote"]
+excluded = "GUI targets servers by URL (--server); remote-name targeting is a CLI convenience"
+
+[arg."remote repos create --server"]
+gui = "ServerView"
+
+[cmd."remote repos delete"]
+gui = "RemoteView"
+
+[arg."remote repos delete NAME"]
+gui = "ServerView"
+
+[arg."remote repos delete --remote"]
+excluded = "GUI targets servers by URL (--server); remote-name targeting is a CLI convenience"
+
+[arg."remote repos delete --server"]
+gui = "ServerView"
+
+[arg."remote repos delete --force"]
+gui = "ServerView"
+
+[arg."remote repos delete --yes"]
+gui = "ServerView"
+
+
+[cmd."ls-files"]
+gui = "ChangesView"
+
+[arg."ls-files PATHS"]
+gui = "ChangesView"
+
+[arg."ls-files --ignored"]
+gui = "ChangesView/more"

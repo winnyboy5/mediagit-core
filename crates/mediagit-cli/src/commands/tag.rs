@@ -7,7 +7,75 @@ use clap::{Parser, Subcommand};
 use mediagit_versioning::{
     Commit, ObjectDatabase, ObjectType, Oid, Ref, RefDatabase, Signature, Tag, Tree,
 };
-use std::path::PathBuf;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// `--machine` data for `tag list`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct TagListReport {
+    pub tags: Vec<TagReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct TagReport {
+    pub name: String,
+    /// Commit the tag points at (an annotated tag's target, not the tag object).
+    pub oid: String,
+    pub annotated: bool,
+    /// First line of an annotated tag's message.
+    pub message: Option<String>,
+}
+
+/// `--machine` data for `tag create` and `tag delete`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct TagActionReport {
+    /// `create` or `delete`.
+    pub action: String,
+    /// `create`: the new tag.
+    pub created: Option<TagReport>,
+    /// `delete`: tags removed.
+    pub deleted: Vec<String>,
+    /// `delete`: requested names that did not exist.
+    pub missing: Vec<String>,
+}
+
+/// `--machine` data for `tag show`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct TagShowReport {
+    pub name: String,
+    /// Object the tag points at (an annotated tag's target commit).
+    pub oid: String,
+    pub annotated: bool,
+    /// Full message of an annotated tag.
+    pub message: Option<String>,
+    pub tagger_name: Option<String>,
+    pub tagger_email: Option<String>,
+    /// RFC 3339 tag time.
+    pub date: Option<String>,
+    pub signed: bool,
+}
+
+/// `--machine` data for `tag verify` (an invalid signature is an error).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct TagVerifyReport {
+    pub name: String,
+    pub oid: String,
+    pub annotated: bool,
+    pub signed: bool,
+    /// Signer key fingerprint of a valid signature. Proves the contents are
+    /// intact, not who owns the key.
+    pub fingerprint: Option<String>,
+}
 
 /// Manage tags
 #[derive(Parser, Debug)]
@@ -206,6 +274,23 @@ impl TagCmd {
                 .await?;
         }
 
+        if crate::output::machine_mode() {
+            return crate::output::emit_ok(&TagActionReport {
+                action: "create".into(),
+                created: Some(TagReport {
+                    name: opts.name.clone(),
+                    oid: target_oid.to_hex(),
+                    annotated: is_annotated,
+                    message: opts
+                        .message
+                        .as_ref()
+                        .map(|m| m.lines().next().unwrap_or("").to_string()),
+                }),
+                deleted: Vec::new(),
+                missing: Vec::new(),
+            });
+        }
+
         if !opts.quiet {
             let tag_type = if is_annotated {
                 "annotated"
@@ -338,14 +423,52 @@ impl TagCmd {
         // Sort tags
         tags = self.sort_tags(tags, &opts.sort, opts.reverse);
 
+        if crate::output::machine_mode() {
+            return self.list_machine(&repo_path, &refdb, tags).await;
+        }
+
         // Display tags
         if opts.show_info {
-            self.list_verbose(&refdb, tags).await?;
+            self.list_verbose(&repo_path, &refdb, tags).await?;
         } else {
             self.list_simple(tags);
         }
 
         Ok(())
+    }
+
+    async fn list_machine(
+        &self,
+        repo_path: &Path,
+        refdb: &RefDatabase,
+        tags: Vec<String>,
+    ) -> Result<()> {
+        let storage = create_storage_backend(repo_path).await?;
+        let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+
+        let mut out = Vec::with_capacity(tags.len());
+        for tag_ref in tags {
+            let name = tag_ref
+                .strip_prefix("refs/tags/")
+                .unwrap_or(&tag_ref)
+                .to_string();
+            let oid = refdb.read(&tag_ref).await?.oid.context("Tag has no OID")?;
+            out.push(match self.read_tag_object(&odb, &oid).await {
+                Some(tag) => TagReport {
+                    name,
+                    oid: tag.target.to_hex(),
+                    annotated: true,
+                    message: Some(tag.message.lines().next().unwrap_or("").to_string()),
+                },
+                None => TagReport {
+                    name,
+                    oid: oid.to_hex(),
+                    annotated: false,
+                    message: None,
+                },
+            });
+        }
+        crate::output::emit_ok(&TagListReport { tags: out })
     }
 
     /// Filter tags by glob pattern
@@ -418,9 +541,13 @@ impl TagCmd {
     }
 
     /// List tags with verbose output
-    async fn list_verbose(&self, refdb: &RefDatabase, tags: Vec<String>) -> Result<()> {
-        let repo_path = std::env::current_dir()?;
-        let storage = create_storage_backend(&repo_path).await?;
+    async fn list_verbose(
+        &self,
+        repo_path: &Path,
+        refdb: &RefDatabase,
+        tags: Vec<String>,
+    ) -> Result<()> {
+        let storage = create_storage_backend(repo_path).await?;
         let odb = ObjectDatabase::with_smart_compression(storage, 1000);
 
         for tag_ref in tags {
@@ -460,12 +587,15 @@ impl TagCmd {
         let mediagit_dir = repo_path.join(".mediagit");
         let refdb = RefDatabase::new(&mediagit_dir);
 
+        let mut deleted = Vec::new();
+        let mut missing = Vec::new();
         for name in &opts.names {
             let tag_ref = format!("refs/tags/{}", name);
 
             // Check if tag exists
             if !refdb.exists(&tag_ref).await? {
-                if !opts.quiet {
+                missing.push(name.clone());
+                if !opts.quiet && !crate::output::machine_mode() {
                     eprintln!("Warning: Tag '{}' does not exist", name);
                 }
                 continue;
@@ -479,9 +609,19 @@ impl TagCmd {
                 .await
                 .context(format!("Failed to delete tag '{}'", name))?;
 
-            if !opts.quiet {
+            deleted.push(name.clone());
+            if !opts.quiet && !crate::output::machine_mode() {
                 println!("Deleted tag '{}'", name);
             }
+        }
+
+        if crate::output::machine_mode() {
+            return crate::output::emit_ok(&TagActionReport {
+                action: "delete".into(),
+                created: None,
+                deleted,
+                missing,
+            });
         }
 
         Ok(())
@@ -505,6 +645,20 @@ impl TagCmd {
 
         let storage = create_storage_backend(&repo_path).await?;
         let odb = ObjectDatabase::with_smart_compression(storage, 1000);
+
+        if crate::output::machine_mode() {
+            let tag = self.read_tag_object(&odb, &oid).await;
+            return crate::output::emit_ok(&TagShowReport {
+                name: opts.name.clone(),
+                oid: tag.as_ref().map_or(oid, |t| t.target).to_hex(),
+                annotated: tag.is_some(),
+                message: tag.as_ref().map(|t| t.message.clone()),
+                tagger_name: tag.as_ref().map(|t| t.tagger.name.clone()),
+                tagger_email: tag.as_ref().map(|t| t.tagger.email.clone()),
+                date: tag.as_ref().map(|t| t.tagger.timestamp.to_rfc3339()),
+                signed: tag.as_ref().is_some_and(|t| t.signature.is_some()),
+            });
+        }
 
         println!("Tag:     {}", opts.name);
 
@@ -578,7 +732,29 @@ impl TagCmd {
             }
         };
 
-        match data.as_deref().and_then(|d| Tag::deserialize(d).ok()) {
+        let machine = crate::output::machine_mode();
+        let parsed = data.as_deref().and_then(|d| Tag::deserialize(d).ok());
+        let mut report = TagVerifyReport {
+            name: opts.name.clone(),
+            oid: parsed.as_ref().map_or(oid, |t| t.target).to_hex(),
+            annotated: parsed.is_some(),
+            signed: parsed.as_ref().is_some_and(|t| t.signature.is_some()),
+            fingerprint: None,
+        };
+        match parsed {
+            Some(tag) if machine => {
+                if let Some(signature) = &tag.signature {
+                    let payload = tag.signing_payload()?;
+                    match mediagit_security::sign::verify_embedded(&payload, signature)? {
+                        Some(fp) => report.fingerprint = Some(fp.to_string()),
+                        None => anyhow::bail!(
+                            "Tag '{}': INVALID signature — contents do not match signature",
+                            opts.name
+                        ),
+                    }
+                }
+            }
+            None if machine => {}
             Some(tag) => {
                 if opts.verbose {
                     println!("Tag '{}' ref is valid (annotated)", opts.name);
@@ -625,6 +801,10 @@ impl TagCmd {
             }
         }
 
+        if machine {
+            return crate::output::emit_ok(&report);
+        }
+
         Ok(())
     }
 
@@ -668,7 +848,7 @@ impl TagCmd {
             anyhow::bail!("Tag name cannot contain whitespace");
         }
 
-        Ok(())
+        super::utils::reject_device_name(name)
     }
 }
 

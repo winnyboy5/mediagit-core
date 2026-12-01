@@ -924,11 +924,16 @@ fn provision_master() -> Result<(EncryptionKey, MasterSource, Option<String>)> {
     if std::env::var_os(KEYFILE_ENV).is_some() {
         return Ok((keyfile_master()?, MasterSource::Keyfile, None));
     }
-    if let Some(existing) = keychain_master() {
-        return Ok((existing, MasterSource::Keychain, None));
-    }
-    if let Some(fresh) = create_keychain_master()? {
-        return Ok((fresh, MasterSource::Keychain, None));
+    // `--secret-stdin` means the caller is handing us a passphrase: honour it
+    // even where a keychain exists, instead of silently never reading the line.
+    // (A keyfile still wins above; it needs no secret, so stdin stays unread.)
+    if !crate::output::secret_stdin() {
+        if let Some(existing) = keychain_master() {
+            return Ok((existing, MasterSource::Keychain, None));
+        }
+        if let Some(fresh) = create_keychain_master()? {
+            return Ok((fresh, MasterSource::Keychain, None));
+        }
     }
     // No keychain on this machine (headless Linux, locked service). Fall back
     // to a passphrase rather than refusing to encrypt at all.
@@ -960,6 +965,15 @@ fn create_keychain_master() -> Result<Option<EncryptionKey>> {
 /// only at `key init` — a typo there is unrecoverable, since nothing else on
 /// the machine knows the passphrase.
 fn prompt_passphrase(confirm: bool) -> Result<SecretString> {
+    // Machine mode: one line from stdin (`--secret-stdin`), no confirmation
+    // re-type (the caller already typed it once, into its own field).
+    if let Some(line) = crate::output::read_secret_line("encryption passphrase")? {
+        if line.is_empty() {
+            bail!("an empty passphrase is not accepted");
+        }
+        return Ok(SecretString::from(line.to_string()));
+    }
+    crate::output::ensure_interactive("encryption passphrase")?;
     let mut prompt = dialoguer::Password::new().with_prompt("Encryption passphrase");
     if confirm {
         prompt = prompt.with_confirmation("Confirm passphrase", "Passphrases don't match");

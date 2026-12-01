@@ -35,6 +35,10 @@ tracing.workspace = true
 
 # Utilities
 
+# Owner-only ACL for config.toml on Windows
+[target.'cfg(windows)'.dependencies]
+mediagit-security = { path = "../mediagit-security", default-features = false }
+
 [dev-dependencies]
 tokio.workspace = true
 tempfile.workspace = true

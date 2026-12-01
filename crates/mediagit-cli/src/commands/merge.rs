@@ -1,15 +1,62 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Copyright (C) 2025-2026 Aswin Krishnamoorthy
 
+use super::super::output;
 use super::super::repo::{create_storage_backend, find_repo_root};
 use anyhow::{Context, Result};
 use clap::Parser;
 use console::style;
 use mediagit_versioning::{
-    CheckoutManager, Commit, Index, MergeEngine, MergeStrategy, ObjectDatabase, ObjectType, Oid,
-    Ref, RefDatabase, Reflog, ReflogEntry, Signature, apply_merge_to_workdir, resolve_revision,
+    CheckoutManager, Commit, ConflictType, Index, MergeEngine, MergeStrategy, ObjectDatabase,
+    ObjectType, Oid, Ref, RefDatabase, Reflog, ReflogEntry, Signature, Tree,
+    apply_merge_to_workdir, resolve_revision,
 };
+use serde::Serialize;
 use std::sync::Arc;
+
+/// `--machine` data for `merge`, `merge --continue` and `merge --abort`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct MergeReport {
+    /// `merge`, `continue` or `abort`.
+    pub action: String,
+    /// `fast_forward`, `merged`, `squashed`, `not_committed`, `up_to_date`, `aborted` or
+    /// `conflict` (the command then also exits 1; `conflicts` lists the paths).
+    pub status: String,
+    /// New HEAD commit; `None` for `conflict`, `not_committed` and `aborted`.
+    pub oid: Option<String>,
+    pub conflicts: Vec<MergeConflictReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct MergeConflictReport {
+    pub path: String,
+    /// `unresolved` until the path is staged with `add`.
+    pub state: String,
+    /// `modify_modify`, `add_add`, `delete_modify` or `modify_delete`.
+    pub kind: String,
+}
+
+fn conflict_kind(t: &ConflictType) -> &'static str {
+    match t {
+        ConflictType::ModifyModify => "modify_modify",
+        ConflictType::AddAdd => "add_add",
+        ConflictType::DeleteModify => "delete_modify",
+        ConflictType::ModifyDelete => "modify_delete",
+    }
+}
+
+fn merge_report(action: &str, status: &str, oid: Option<Oid>) -> MergeReport {
+    MergeReport {
+        action: action.into(),
+        status: status.into(),
+        oid: oid.map(|o| o.to_hex()),
+        conflicts: Vec::new(),
+    }
+}
 
 /// Merge branches
 ///
@@ -65,10 +112,6 @@ pub struct MergeCmd {
     #[arg(short = 's', long, value_name = "STRATEGY")]
     pub strategy: Option<String>,
 
-    /// Merge strategy option
-    #[arg(short = 'X', long, value_name = "OPTION")]
-    pub strategy_option: Option<String>,
-
     /// Don't commit merge result
     #[arg(long)]
     pub no_commit: bool,
@@ -90,7 +133,43 @@ pub struct MergeCmd {
     pub verbose: bool,
 }
 
+/// `main` for `refs/heads/main`; `HEAD` when detached.
+pub(crate) fn short_branch(head_target: &Option<String>) -> String {
+    head_target
+        .as_deref()
+        .map(|t| t.strip_prefix("refs/heads/").unwrap_or(t))
+        .unwrap_or("HEAD")
+        .to_string()
+}
+
+/// Who a merge commit is by: MEDIAGIT_AUTHOR_NAME / MEDIAGIT_AUTHOR_EMAIL,
+/// then config.toml `[author]`, then $USER.
+pub(crate) async fn merge_signature(repo_root: &std::path::Path) -> Signature {
+    let config = mediagit_config::Config::load(repo_root)
+        .await
+        .unwrap_or_default();
+    let name = std::env::var("MEDIAGIT_AUTHOR_NAME").unwrap_or_else(|_| {
+        config
+            .author
+            .name
+            .clone()
+            .unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "Unknown".to_string()))
+    });
+    let email = std::env::var("MEDIAGIT_AUTHOR_EMAIL").unwrap_or_else(|_| {
+        config
+            .author
+            .email
+            .clone()
+            .unwrap_or_else(|| "unknown@localhost".to_string())
+    });
+    Signature::now(name, email)
+}
+
 impl MergeCmd {
+    fn quiet(&self) -> bool {
+        self.quiet || output::machine_mode()
+    }
+
     pub async fn execute(&self) -> Result<()> {
         // Validate that branch and --continue are mutually exclusive
         if self.continue_merge && self.branch.is_some() {
@@ -138,28 +217,30 @@ impl MergeCmd {
 
         // WT-3: merge had no pre-flight dirty check at all. Refuse before any
         // ref or working-tree write, so a refusal leaves nothing half done.
-        crate::worktree_guard::AtRisk::check(&repo_root, &odb, Some(&our_oid), Some(&their_oid))
+        // BUG-008: an unsafe path is the more useful thing to report first.
+        crate::repo::ensure_no_unsafe_paths(&odb, &repo_root, &[our_oid, their_oid]).await?;
+        // A fast-forward writes exactly their tree; a true merge writes a
+        // merged one, so only the first may treat equal bytes as safe.
+        let ff = mediagit_versioning::LcaFinder::new(odb.clone())
+            .is_ancestor(&our_oid, &their_oid)
+            .await?;
+        let at_risk = if ff {
+            crate::worktree_guard::AtRisk::check_exact(
+                &repo_root,
+                &odb,
+                Some(&our_oid),
+                Some(&their_oid),
+            )
             .await?
-            .ensure_clean("merge")?;
+        } else {
+            crate::worktree_guard::AtRisk::check(&repo_root, &odb, Some(&our_oid), Some(&their_oid))
+                .await?
+        };
+        at_risk.ensure_clean("merge")?;
 
         // WT-1: bound what the post-merge checkouts below may delete.
         let tracked =
             crate::worktree_guard::tracked_paths(&repo_root, &odb, Some(&our_oid)).await?;
-
-        // -X/--strategy-option is accepted by clap for git muscle-memory, but it
-        // has never been implemented: the field was declared, parsed, and then
-        // read nowhere in this function. `merge -X ours` therefore changed
-        // nothing while looking like it had worked.
-        //
-        // A silent no-op is the worst outcome for a CONFLICT-RESOLUTION flag
-        // specifically - the user believes they steered which side won, and
-        // only finds out from the merged content. Refusing is the established
-        // pattern here: `commit -a` does exactly this rather than pretend
-        // (commit.rs:105-114).
-        //
-        // `-s/--strategy` is the real knob and IS honoured (ours/theirs/
-        // recursive, below), so the error points there.
-        reject_strategy_option(self.strategy_option.as_deref())?;
 
         // Parse merge strategy
         let strategy = match self.strategy.as_deref() {
@@ -169,7 +250,7 @@ impl MergeCmd {
             Some(s) => anyhow::bail!("Unknown merge strategy: {}", s),
         };
 
-        if !self.quiet {
+        if !self.quiet() {
             println!(
                 "{} Merging {} into {}...",
                 style("🔀").cyan().bold(),
@@ -182,11 +263,42 @@ impl MergeCmd {
         // Create merge engine and perform merge
         let engine = MergeEngine::new(odb.clone());
 
-        if !self.quiet {
+        if !self.quiet() {
             println!("{} Computing merge...", style("⚙️ ").cyan());
         }
 
         let result = engine.merge(&our_oid, &their_oid, strategy).await?;
+
+        // BUG-025: nothing new on their side (same commit, or theirs is already
+        // part of ours): no commit, whatever the flags.
+        if our_oid == their_oid
+            || result
+                .fast_forward
+                .as_ref()
+                .is_some_and(|f| !f.is_fast_forward)
+        {
+            if output::machine_mode() {
+                return output::emit_ok(&merge_report("merge", "up_to_date", None));
+            }
+            if !self.quiet() {
+                println!("{} Already up to date.", style("✓").green());
+            }
+            return Ok(());
+        }
+
+        // BUG-024: --ff-only refuses anything but a fast-forward or an
+        // up-to-date branch, before any ref or file write.
+        if self.ff_only && result.fast_forward.is_none() {
+            anyhow::bail!(
+                "Not possible to fast-forward: the branches have diverged. Merge without --ff-only, or rebase first."
+            );
+        }
+
+        // A true merge can stop on a conflict: the index must match HEAD first.
+        if result.fast_forward.is_none() {
+            crate::worktree_guard::ensure_index_clean(&repo_root, &odb, Some(&our_oid), "merge")
+                .await?;
+        }
 
         // Handle merge result
         if let Some(ff_info) = &result.fast_forward {
@@ -195,26 +307,14 @@ impl MergeCmd {
                 // using their tree rather than fast-forwarding, so the branch history
                 // is collapsed into one commit.
                 let their_commit = Commit::read(&odb, &their_oid).await?;
-                let config = mediagit_config::Config::load(&repo_root)
-                    .await
-                    .unwrap_or_default();
-                let author_name = std::env::var("MEDIAGIT_AUTHOR_NAME").unwrap_or_else(|_| {
-                    config.author.name.clone().unwrap_or_else(|| {
-                        std::env::var("USER").unwrap_or_else(|_| "Unknown".to_string())
-                    })
+                let signature = merge_signature(&repo_root).await;
+                let message = self.message.clone().unwrap_or_else(|| {
+                    format!(
+                        "Squash merge branch '{}' into {}",
+                        branch,
+                        short_branch(&head_target)
+                    )
                 });
-                let author_email = std::env::var("MEDIAGIT_AUTHOR_EMAIL").unwrap_or_else(|_| {
-                    config
-                        .author
-                        .email
-                        .clone()
-                        .unwrap_or_else(|| "unknown@localhost".to_string())
-                });
-                let signature = Signature::now(author_name, author_email);
-                let message = self
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| format!("Squash merge branch '{}' into HEAD", branch));
                 let squash_commit = Commit {
                     tree: their_commit.tree,
                     parents: vec![our_oid],
@@ -222,6 +322,7 @@ impl MergeCmd {
                     committer: signature,
                     message,
                 };
+                squash_commit.check_case_collisions(&odb).await?;
                 let commit_data = squash_commit.serialize()?;
                 let commit_oid = odb.write(ObjectType::Commit, &commit_data).await?;
                 if let Some(ref target) = head_target {
@@ -246,133 +347,100 @@ impl MergeCmd {
                     &format!("merge {}: squash merge (ff)", branch),
                 );
                 let _ = reflog.append("HEAD", &entry).await;
-                if !self.quiet {
+                if !self.quiet() {
                     println!(
                         "{} Squash merge committed: {}",
                         style("✓").green().bold(),
                         &commit_oid.to_string()[..7]
                     );
                 }
+                if output::machine_mode() {
+                    return output::emit_ok(&merge_report("merge", "squashed", Some(commit_oid)));
+                }
                 return Ok(());
             }
-            if ff_info.is_fast_forward {
-                if self.ff_only || !self.no_ff {
-                    // Fast-forward merge
-                    if !self.quiet {
-                        println!(
-                            "{} Fast-forwarding {} -> {}",
-                            style("✓").green(),
-                            &ff_info.from.to_string()[..7],
-                            &ff_info.to.to_string()[..7]
-                        );
-                    }
-
-                    // Update HEAD to point to their commit
-                    if let Some(ref target) = head_target {
-                        let new_ref = Ref::new_direct(target.clone(), their_oid);
-                        refdb.write(&new_ref).await?;
-                    } else {
-                        let new_ref = Ref::new_direct("HEAD".to_string(), their_oid);
-                        refdb.write(&new_ref).await?;
-                    }
-
-                    // Update working directory to match the merged commit (ISS-008 fix)
-                    let checkout_mgr =
-                        CheckoutManager::new(&odb, &repo_root).with_tracked_paths(tracked);
-                    checkout_mgr
-                        .checkout_commit(&their_oid)
-                        .await
-                        .context("Failed to update working directory after fast-forward merge")?;
-
-                    // Record reflog entry
-                    let reflog = Reflog::new(&storage_path);
-                    let reflog_msg = format!("merge {}: fast-forward", branch);
-                    let entry =
-                        ReflogEntry::now(our_oid, their_oid, "user", "user@mediagit", &reflog_msg);
-                    let _ = reflog.append("HEAD", &entry).await;
-
-                    return Ok(());
-                } else if self.ff_only {
-                    anyhow::bail!("Fast-forward only requested but not possible");
+            if ff_info.is_fast_forward && (self.ff_only || !self.no_ff) {
+                // Fast-forward merge
+                if !self.quiet() {
+                    println!(
+                        "{} Fast-forwarding {} -> {}",
+                        style("✓").green(),
+                        &ff_info.from.to_string()[..7],
+                        &ff_info.to.to_string()[..7]
+                    );
                 }
+
+                // Update HEAD to point to their commit
+                if let Some(ref target) = head_target {
+                    let new_ref = Ref::new_direct(target.clone(), their_oid);
+                    refdb.write(&new_ref).await?;
+                } else {
+                    let new_ref = Ref::new_direct("HEAD".to_string(), their_oid);
+                    refdb.write(&new_ref).await?;
+                }
+
+                // Update working directory to match the merged commit (ISS-008 fix)
+                let checkout_mgr =
+                    CheckoutManager::new(&odb, &repo_root).with_tracked_paths(tracked);
+                checkout_mgr
+                    .checkout_commit(&their_oid)
+                    .await
+                    .context("Failed to update working directory after fast-forward merge")?;
+
+                // Record reflog entry
+                let reflog = Reflog::new(&storage_path);
+                let reflog_msg = format!("merge {}: fast-forward", branch);
+                let entry =
+                    ReflogEntry::now(our_oid, their_oid, "user", "user@mediagit", &reflog_msg);
+                let _ = reflog.append("HEAD", &entry).await;
+
+                if output::machine_mode() {
+                    return output::emit_ok(&merge_report(
+                        "merge",
+                        "fast_forward",
+                        Some(their_oid),
+                    ));
+                }
+                return Ok(());
             }
         }
 
         // Check for conflicts
         if !result.conflicts.is_empty() {
-            // Load the ours/theirs trees so apply_merge_to_workdir can write clean paths
-            let ours_commit = mediagit_versioning::Commit::read(&odb, &our_oid).await?;
-            let theirs_commit = mediagit_versioning::Commit::read(&odb, &their_oid).await?;
-            let ours_tree = mediagit_versioning::Tree::read(&odb, &ours_commit.tree).await?;
-            let theirs_tree = mediagit_versioning::Tree::read(&odb, &theirs_commit.tree).await?;
-
-            let mut index = Index::load(&repo_root)?;
-
-            apply_merge_to_workdir(
+            let message = self.message.clone().unwrap_or_else(|| {
+                format!(
+                    "Merge branch '{}' into {}",
+                    branch,
+                    short_branch(&head_target)
+                )
+            });
+            return stop_for_conflicts(
                 &result,
-                &ours_tree,
-                &theirs_tree,
                 &odb,
                 &repo_root,
-                &mut index,
-                their_oid,
                 our_oid,
+                their_oid,
+                &message,
+                self.verbose,
             )
-            .await
-            .context("Failed to apply merge to working directory")?;
-
-            index.save(&repo_root)?;
-
-            println!(
-                "{} Merge conflicts detected in {} file(s):",
-                style("⚠").yellow().bold(),
-                result.conflicts.len()
-            );
-            for conflict in &result.conflicts {
-                println!("  {} {}", style("conflict:").red(), conflict.path);
-                if self.verbose {
-                    println!("    Type: {:?}", conflict.conflict_type);
-                }
-            }
-            println!(
-                "\n{} Conflict markers written. Resolve conflicts, 'add' them, then run 'mediagit merge --continue'",
-                style("→").cyan()
-            );
-            std::process::exit(1);
+            .await;
         }
 
-        // No conflicts - create merge commit
+        // No conflicts: the message is the same for a commit and for a merge
+        // left waiting (--no-commit).
+        let into = short_branch(&head_target);
+        let message = self.message.clone().unwrap_or_else(|| {
+            if self.squash {
+                format!("Squash merge branch '{}' into {}", branch, into)
+            } else {
+                format!("Merge branch '{}' into {}", branch, into)
+            }
+        });
+
+        let mut merged_oid = None;
         if !self.no_commit {
             let tree_oid = result.tree_oid.context("No merged tree created")?;
-
-            // Create commit signature
-            // Priority: MEDIAGIT_AUTHOR_NAME / MEDIAGIT_AUTHOR_EMAIL > config.toml
-            // [author] > $USER > defaults
-            let config = mediagit_config::Config::load(&repo_root)
-                .await
-                .unwrap_or_default();
-            let author_name = std::env::var("MEDIAGIT_AUTHOR_NAME").unwrap_or_else(|_| {
-                config.author.name.clone().unwrap_or_else(|| {
-                    std::env::var("USER").unwrap_or_else(|_| "Unknown".to_string())
-                })
-            });
-            let author_email = std::env::var("MEDIAGIT_AUTHOR_EMAIL").unwrap_or_else(|_| {
-                config
-                    .author
-                    .email
-                    .clone()
-                    .unwrap_or_else(|| "unknown@localhost".to_string())
-            });
-
-            let signature = Signature::now(author_name, author_email);
-
-            let message = self.message.clone().unwrap_or_else(|| {
-                if self.squash {
-                    format!("Squash merge branch '{}' into HEAD", branch)
-                } else {
-                    format!("Merge branch '{}' into HEAD", branch)
-                }
-            });
+            let signature = merge_signature(&repo_root).await;
 
             // Verify both parent commits exist in the object database
             // This prevents creating merge commits with invalid parent references
@@ -400,6 +468,7 @@ impl MergeCmd {
                 message,
             };
 
+            merge_commit.check_case_collisions(&odb).await?;
             let commit_data = merge_commit.serialize()?;
             let commit_oid = odb.write(ObjectType::Commit, &commit_data).await?;
 
@@ -428,8 +497,9 @@ impl MergeCmd {
             };
             let entry = ReflogEntry::now(our_oid, commit_oid, "user", "user@mediagit", &reflog_msg);
             let _ = reflog.append("HEAD", &entry).await;
+            merged_oid = Some(commit_oid);
 
-            if !self.quiet {
+            if !self.quiet() {
                 let label = if self.squash {
                     "Squash merge committed"
                 } else {
@@ -442,20 +512,59 @@ impl MergeCmd {
                     &commit_oid.to_string()[..7]
                 );
             }
-        } else if !self.quiet {
-            println!("{} Merge successful (not committed)", style("✓").green());
+        } else {
+            // BUG-030: write the merged files, stage them and leave MERGE_HEAD,
+            // so `merge --continue` or `merge --abort` can finish it.
+            let tree_oid = result.tree_oid.context("No merged tree created")?;
+            let mut applied = result.clone();
+            applied.clean_tree = Some(Tree::read(&odb, &tree_oid).await?);
+            let ours_commit = Commit::read(&odb, &our_oid).await?;
+            let ours_tree = Tree::read(&odb, &ours_commit.tree).await?;
+            let mut index = Index::load(&repo_root)?;
+            apply_merge_to_workdir(
+                &applied, &ours_tree, &odb, &repo_root, &mut index, their_oid, our_oid, &message,
+            )
+            .await
+            .context("Failed to apply merge to working directory")?;
+            index.save(&repo_root)?;
+            if self.squash {
+                // A squash result has one parent, so there is no merge to
+                // continue: it is saved with a plain `commit`.
+                let _ = std::fs::remove_file(storage_path.join("MERGE_HEAD"));
+            }
+            if !self.quiet() {
+                let next = if self.squash {
+                    "Run 'commit -m <message>' to save it"
+                } else {
+                    "Run 'merge --continue' to save it"
+                };
+                println!(
+                    "{} Merge staged. {next} or 'merge --abort' to drop it.",
+                    style("✓").green()
+                );
+            }
+        }
+
+        if output::machine_mode() {
+            let status = match (merged_oid, self.squash) {
+                (None, _) => "not_committed",
+                (Some(_), true) => "squashed",
+                (Some(_), false) => "merged",
+            };
+            return output::emit_ok(&merge_report("merge", status, merged_oid));
         }
 
         Ok(())
     }
 
     async fn abort_merge(&self) -> Result<()> {
-        if !self.quiet {
+        if !self.quiet() {
             println!("{} Aborting merge...", style("✗").red());
         }
 
         let repo_root = find_repo_root()?;
         let mediagit_dir = repo_root.join(".mediagit");
+        refuse_sequencer(&mediagit_dir, "--abort")?;
 
         // Clean up merge state files
         let merge_head = mediagit_dir.join("MERGE_HEAD");
@@ -472,23 +581,6 @@ impl MergeCmd {
 
         if !had_merge_state {
             anyhow::bail!("There is no merge to abort (no merge in progress)");
-        }
-
-        let mut cleaned = 0;
-
-        if merge_head.exists() {
-            std::fs::remove_file(&merge_head).context("Failed to remove MERGE_HEAD")?;
-            cleaned += 1;
-        }
-
-        if merge_msg.exists() {
-            std::fs::remove_file(&merge_msg).context("Failed to remove MERGE_MSG")?;
-            cleaned += 1;
-        }
-
-        if merge_mode.exists() {
-            std::fs::remove_file(&merge_mode).context("Failed to remove MERGE_MODE")?;
-            cleaned += 1;
         }
 
         if had_merge_state {
@@ -513,9 +605,12 @@ impl MergeCmd {
                 // WT-1: an abort restores the pre-merge state; it must not
                 // take untracked files with it. Tracked = pre-merge tree plus
                 // whatever apply_merge_to_workdir staged.
-                let tracked =
-                    crate::worktree_guard::tracked_paths(&repo_root, &odb, Some(&pre_merge_oid))
-                        .await?;
+                let tracked = crate::worktree_guard::tracked_paths_with_staged(
+                    &repo_root,
+                    &odb,
+                    Some(&pre_merge_oid),
+                )
+                .await?;
                 let checkout_mgr =
                     CheckoutManager::new(&odb, &repo_root).with_tracked_paths(tracked);
                 checkout_mgr
@@ -527,14 +622,12 @@ impl MergeCmd {
             let mut index = Index::load(&repo_root)?;
             index.clear();
             index.save(&repo_root)?;
-
-            if orig_head.exists() {
-                std::fs::remove_file(&orig_head).context("Failed to remove ORIG_HEAD")?;
-                cleaned += 1;
-            }
         }
 
-        if !self.quiet {
+        // Last, so a failed restore above leaves the merge resumable.
+        let cleaned = mediagit_versioning::clear_merge_state(&mediagit_dir)?;
+
+        if !self.quiet() {
             println!(
                 "{} Merge aborted. Cleaned up {} state file(s).",
                 style("✓").green(),
@@ -542,16 +635,21 @@ impl MergeCmd {
             );
         }
 
+        if output::machine_mode() {
+            return output::emit_ok(&merge_report("abort", "aborted", None));
+        }
+
         Ok(())
     }
 
     async fn continue_merge_process(&self) -> Result<()> {
-        if !self.quiet {
+        if !self.quiet() {
             println!("{} Continuing merge...", style("→").cyan());
         }
 
         let repo_root = find_repo_root()?;
         let mediagit_dir = repo_root.join(".mediagit");
+        refuse_sequencer(&mediagit_dir, "--continue")?;
 
         // Check if merge is in progress
         let merge_head_path = mediagit_dir.join("MERGE_HEAD");
@@ -573,12 +671,20 @@ impl MergeCmd {
         };
 
         // Create commit with resolved changes
-        if !self.quiet {
+        if !self.quiet() {
             println!("{} Creating merge commit...", style("→").cyan());
         }
 
         // Load index and create tree
         let mut index = mediagit_versioning::Index::load(&repo_root)?;
+        let unresolved = index.unresolved_paths();
+        if !unresolved.is_empty() {
+            let names: Vec<String> = unresolved.iter().map(|p| p.display().to_string()).collect();
+            anyhow::bail!(
+                "Conflicts remain in: {}. Fix them and 'add' each file, then run 'merge --continue'.",
+                names.join(", ")
+            );
+        }
         if index.is_empty() {
             anyhow::bail!("No changes staged. Use 'add' to stage resolved files.");
         }
@@ -601,26 +707,17 @@ impl MergeCmd {
             index.save(&repo_root)?;
         }
 
-        let mut tree = mediagit_versioning::Tree::new();
-        for entry in index.entries() {
-            tree.add_entry(mediagit_versioning::TreeEntry::new(
-                entry.path.to_string_lossy().to_string(),
-                mediagit_versioning::FileMode::Regular,
-                entry.oid,
-            ));
-        }
-        let tree_oid = tree.write(&odb).await?;
-
         // Get current HEAD
         let refdb = mediagit_versioning::RefDatabase::new(&mediagit_dir);
         let current_oid = refdb.resolve("HEAD").await?;
 
-        // Create merge commit with two parents
-        let signature = mediagit_versioning::Signature {
-            name: "MediaGit User".to_string(),
-            email: "user@mediagit.local".to_string(),
-            timestamp: chrono::Utc::now(),
-        };
+        // HEAD's tree with the staged merge on top, never the index alone.
+        let head_tree = mediagit_versioning::Commit::read(&odb, &current_oid)
+            .await?
+            .tree;
+        let tree_oid = mediagit_versioning::tree_with_index(&odb, &head_tree, &index).await?;
+
+        let signature = merge_signature(&repo_root).await;
 
         let commit = mediagit_versioning::Commit {
             tree: tree_oid,
@@ -664,70 +761,98 @@ impl MergeCmd {
         let _ = reflog.append("HEAD", &entry).await;
 
         // Clean up merge state after successful commit
-        if merge_head_path.exists() {
-            std::fs::remove_file(&merge_head_path).ok();
-        }
-        if merge_msg_path.exists() {
-            std::fs::remove_file(&merge_msg_path).ok();
-        }
-        let merge_mode = mediagit_dir.join("MERGE_MODE");
-        if merge_mode.exists() {
-            std::fs::remove_file(&merge_mode).ok();
-        }
+        mediagit_versioning::clear_merge_state(&mediagit_dir)?;
 
-        if !self.quiet {
+        if !self.quiet() {
             println!("{} Merge continued successfully", style("✓").green());
             println!("  Created merge commit: {}", commit_oid.to_hex());
+        }
+
+        if output::machine_mode() {
+            return output::emit_ok(&merge_report("continue", "merged", Some(commit_oid)));
         }
 
         Ok(())
     }
 }
 
-/// Refuse `-X/--strategy-option` rather than accepting and ignoring it.
-///
-/// Extracted from `execute` purely so it is assertable: `execute` needs a real
-/// repository, so the one behaviour worth pinning - that the flag REFUSES
-/// rather than silently doing nothing - could not be tested inline. Same reason
-/// `clamp_cap` and `startup_probe_timeout_secs` are separate functions.
-fn reject_strategy_option(opt: Option<&str>) -> anyhow::Result<()> {
-    match opt {
-        None => Ok(()),
-        Some(o) => Err(anyhow::anyhow!(
-            "merge -X/--strategy-option is not supported in MediaGit (got '{o}').
-             It was accepted but never applied, so passing it changed nothing.
-             Use 'mediagit merge -s ours|theirs|recursive' to choose a strategy."
-        )),
+/// Write the conflict state of a merge that could not complete (markers,
+/// index, `MERGE_HEAD`), report it and exit 1. Shared by `merge` and `pull`.
+pub(crate) async fn stop_for_conflicts(
+    result: &mediagit_versioning::MergeResult,
+    odb: &Arc<ObjectDatabase>,
+    repo_root: &std::path::Path,
+    our_oid: Oid,
+    their_oid: Oid,
+    message: &str,
+    verbose: bool,
+) -> Result<()> {
+    // The writer stages the merge as changes on top of ours.
+    let ours_commit = mediagit_versioning::Commit::read(odb, &our_oid).await?;
+    let ours_tree = mediagit_versioning::Tree::read(odb, &ours_commit.tree).await?;
+
+    let mut index = Index::load(repo_root)?;
+
+    apply_merge_to_workdir(
+        result, &ours_tree, odb, repo_root, &mut index, their_oid, our_oid, message,
+    )
+    .await
+    .context("Failed to apply merge to working directory")?;
+
+    index.save(repo_root)?;
+
+    if output::machine_mode() {
+        let mut report = merge_report("merge", "conflict", None);
+        report.conflicts = result
+            .conflicts
+            .iter()
+            .map(|c| MergeConflictReport {
+                path: c.path.clone(),
+                state: "unresolved".into(),
+                kind: conflict_kind(&c.conflict_type).into(),
+            })
+            .collect();
+        output::emit_ok(&report)?;
+        std::process::exit(1);
     }
+    println!(
+        "{} Merge conflicts detected in {} file(s):",
+        style("⚠").yellow().bold(),
+        result.conflicts.len()
+    );
+    for conflict in &result.conflicts {
+        println!("  {} {}", style("conflict:").red(), conflict.path);
+        if verbose {
+            println!("    Type: {:?}", conflict.conflict_type);
+        }
+    }
+    println!(
+        "
+{} Conflict markers written. Resolve conflicts, 'add' them, then run 'mediagit merge --continue'",
+        style("→").cyan()
+    );
+    std::process::exit(1);
+}
+
+/// `merge --abort` and `--continue` only own a plain merge. A rebase,
+/// cherry-pick or revert also writes `MERGE_HEAD`; leave those to their
+/// own commands.
+fn refuse_sequencer(mediagit_dir: &std::path::Path, flag: &str) -> Result<()> {
+    for (marker, command) in [
+        ("rebase-apply", "rebase"),
+        ("CHERRY_PICK_STATE", "cherry-pick"),
+        ("REVERT_STATE", "revert"),
+    ] {
+        if mediagit_dir.join(marker).exists() {
+            anyhow::bail!("A {command} is in progress. Use '{command} {flag}' instead.");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 #[allow(unsafe_code)] // edition-2024: test-only env::set_var/remove_var requires unsafe
 mod tests {
-    use super::reject_strategy_option;
-
-    /// -X was declared, parsed, and read NOWHERE, so `merge -X ours` silently
-    /// changed nothing while looking like it worked. On a conflict-resolution
-    /// flag that is the worst failure mode: the user believes they chose which
-    /// side won and only finds out from the merged content.
-    #[test]
-    fn strategy_option_is_refused_not_ignored() {
-        let err = reject_strategy_option(Some("ours"))
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("not supported"), "{err}");
-        // The message must name the real knob, or the refusal just blocks the
-        // user without telling them what to do instead.
-        assert!(err.contains("-s ours|theirs|recursive"), "{err}");
-        assert!(err.contains("ours"), "{err}");
-    }
-
-    /// The other half. Without this, "always refuse" would satisfy the test
-    /// above while breaking every merge that does not pass -X.
-    #[test]
-    fn absent_strategy_option_is_accepted() {
-        assert!(reject_strategy_option(None).is_ok());
-    }
 
     use super::*;
     use crate::commands::utils::test_support::{REPO_ENV_LOCK, init_repo_with_commit};
@@ -766,8 +891,6 @@ mod tests {
             "--no-ff",
             "-s",
             "recursive",
-            "-X",
-            "ours",
             "--no-commit",
             "-q",
             "-v",
@@ -777,7 +900,6 @@ mod tests {
         assert_eq!(cmd.message.as_deref(), Some("custom message"));
         assert!(cmd.no_ff);
         assert_eq!(cmd.strategy.as_deref(), Some("recursive"));
-        assert_eq!(cmd.strategy_option.as_deref(), Some("ours"));
         assert!(cmd.no_commit);
         assert!(cmd.quiet);
         assert!(cmd.verbose);

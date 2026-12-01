@@ -532,3 +532,344 @@ fn test_merge_continue_purges_stage_debris_and_branch_switch_round_trips() {
     assert!(!temp_dir.path().join("file.bin::stage1").exists());
     assert!(!temp_dir.path().join("file.bin::stage2").exists());
 }
+
+/// Two branches that both change `file.bin`; leaves `main` mid-merge.
+fn conflicted_merge(dir: &Path) {
+    init_repo(dir);
+    add_and_commit(dir, "file.bin", "base content", "base");
+    create_and_switch_branch(dir, "side");
+    add_and_commit(dir, "file.bin", "side content", "side change");
+    mediagit()
+        .args(["branch", "switch", "main"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    add_and_commit(dir, "file.bin", "main content", "main change");
+    mediagit()
+        .args(["merge", "side"])
+        .current_dir(dir)
+        .assert()
+        .failure();
+}
+
+#[test]
+fn test_merge_continue_refuses_while_conflicts_remain() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    conflicted_merge(dir);
+
+    let out = mediagit()
+        .args(["merge", "--continue"])
+        .current_dir(dir)
+        .assert()
+        .failure();
+    let err = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(err.contains("file.bin"), "names the unresolved path: {err}");
+    assert!(
+        dir.join(".mediagit/MERGE_HEAD").exists(),
+        "merge still open"
+    );
+}
+
+#[test]
+fn test_merge_abort_and_continue_refuse_during_sequencer_operations() {
+    for (marker, is_dir, command) in [
+        ("rebase-apply", true, "rebase"),
+        ("CHERRY_PICK_STATE", false, "cherry-pick"),
+        ("REVERT_STATE", false, "revert"),
+    ] {
+        let temp_dir = TempDir::new().unwrap();
+        let dir = temp_dir.path();
+        conflicted_merge(dir);
+        let path = dir.join(".mediagit").join(marker);
+        if is_dir {
+            fs::create_dir(&path).unwrap();
+        } else {
+            fs::write(&path, "x").unwrap();
+        }
+        let before = fs::read_to_string(dir.join("file.bin")).unwrap();
+
+        for flag in ["--abort", "--continue"] {
+            let out = mediagit()
+                .args(["merge", flag])
+                .current_dir(dir)
+                .assert()
+                .failure();
+            let err = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+            assert!(
+                err.contains(&format!("{command} {flag}")),
+                "{marker} {flag}: names the right command: {err}"
+            );
+        }
+        assert!(path.exists(), "{marker} untouched");
+        assert!(
+            dir.join(".mediagit/MERGE_HEAD").exists(),
+            "{marker}: merge state untouched"
+        );
+        assert_eq!(fs::read_to_string(dir.join("file.bin")).unwrap(), before);
+    }
+}
+
+// BUG-024: `--ff-only` on diverged branches must refuse and change nothing.
+#[test]
+fn test_merge_ff_only_refuses_diverged_branches() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    init_repo(dir);
+    add_and_commit(dir, "base.txt", "Base", "Base commit");
+    create_and_switch_branch(dir, "feature");
+    add_and_commit(dir, "feature.txt", "Feature", "Feature commit");
+    mediagit()
+        .args(["branch", "switch", "refs/heads/main"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    add_and_commit(dir, "main.txt", "Main", "Main commit");
+
+    let tip = dir.join(".mediagit/refs/heads/main");
+    let before = fs::read_to_string(&tip).unwrap();
+
+    mediagit()
+        .args(["merge", "--ff-only", "feature"])
+        .current_dir(dir)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("ast-forward"));
+
+    assert_eq!(fs::read_to_string(&tip).unwrap(), before, "tip moved");
+    assert!(!dir.join(".mediagit/MERGE_HEAD").exists());
+    assert!(!dir.join("feature.txt").exists(), "working files changed");
+    assert_eq!(fs::read_to_string(dir.join("main.txt")).unwrap(), "Main");
+}
+
+fn main_tip(dir: &Path) -> String {
+    fs::read_to_string(dir.join(".mediagit/refs/heads/main")).unwrap()
+}
+
+fn log_text(dir: &Path) -> String {
+    let out = mediagit().arg("log").current_dir(dir).assert().success();
+    String::from_utf8_lossy(&out.get_output().stdout).to_string()
+}
+
+// BUG-025 / C-1: a branch with nothing new is "Already up to date", no commit.
+#[test]
+fn test_merge_already_up_to_date_makes_no_commit() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    init_repo(dir);
+    add_and_commit(dir, "file.txt", "Content", "Initial commit");
+    mediagit()
+        .args(["branch", "create", "twin"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    let before = main_tip(dir);
+
+    // Same commit, plain and --ff-only.
+    for flags in [vec![], vec!["--ff-only"]] {
+        mediagit()
+            .arg("merge")
+            .args(&flags)
+            .arg("twin")
+            .current_dir(dir)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("Already up to date"));
+        assert_eq!(main_tip(dir), before, "tip moved for {flags:?}");
+    }
+
+    // Theirs is an ancestor of ours.
+    add_and_commit(dir, "more.txt", "More", "Second commit");
+    let before = main_tip(dir);
+    for flags in [vec![], vec!["--ff-only"]] {
+        mediagit()
+            .arg("merge")
+            .args(&flags)
+            .arg("twin")
+            .current_dir(dir)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("Already up to date"));
+        assert_eq!(main_tip(dir), before, "tip moved for {flags:?}");
+    }
+}
+
+/// `main` and `other` each have one new version, in different files.
+fn diverged_clean(dir: &Path) {
+    init_repo(dir);
+    add_and_commit(dir, "base.txt", "Base", "Base commit");
+    create_and_switch_branch(dir, "other");
+    add_and_commit(dir, "other.txt", "Other", "Other commit");
+    mediagit()
+        .args(["branch", "switch", "main"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    add_and_commit(dir, "main.txt", "Main", "Main commit");
+}
+
+// BUG-030: --no-commit leaves the merge applied and waiting to be finished.
+#[test]
+fn test_merge_no_commit_applies_and_continue_finishes() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    diverged_clean(dir);
+    let before = main_tip(dir);
+
+    mediagit()
+        .args(["merge", "--no-commit", "other"])
+        .current_dir(dir)
+        .assert()
+        .success();
+
+    assert_eq!(main_tip(dir), before, "no-commit must not move the tip");
+    assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "Other");
+    assert!(dir.join(".mediagit/MERGE_HEAD").exists(), "merge waiting");
+
+    mediagit()
+        .args(["merge", "--continue"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    assert!(!dir.join(".mediagit/MERGE_HEAD").exists());
+    assert_ne!(main_tip(dir), before);
+    assert_eq!(fs::read_to_string(dir.join("other.txt")).unwrap(), "Other");
+    assert_eq!(fs::read_to_string(dir.join("main.txt")).unwrap(), "Main");
+    assert!(log_text(dir).contains("Merge branch 'other' into main"));
+}
+
+// BUG-030: --no-commit then --abort puts everything back.
+#[test]
+fn test_merge_no_commit_abort_restores() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    diverged_clean(dir);
+    let before = main_tip(dir);
+
+    mediagit()
+        .args(["merge", "--no-commit", "other"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    mediagit()
+        .args(["merge", "--abort"])
+        .current_dir(dir)
+        .assert()
+        .success();
+
+    assert_eq!(main_tip(dir), before);
+    assert!(!dir.join("other.txt").exists());
+    assert!(!dir.join(".mediagit/MERGE_HEAD").exists());
+    // The index is restored too: nothing from the merge stays staged.
+    let status = mediagit().arg("status").current_dir(dir).output().unwrap();
+    let status = String::from_utf8_lossy(&status.stdout).to_string();
+    assert!(!status.contains("other.txt"), "{status}");
+}
+
+// BUG-030: a staged squash is saved with `commit`; the next step says so.
+#[test]
+fn test_merge_squash_no_commit_points_to_commit() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    diverged_clean(dir);
+
+    let out = mediagit()
+        .args(["merge", "--squash", "--no-commit", "other"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    let out = String::from_utf8_lossy(&out.get_output().stdout).to_string();
+    assert!(out.contains("commit -m"), "{out}");
+    assert!(!out.contains("--continue"), "{out}");
+    assert!(dir.join("other.txt").exists());
+}
+
+// A staged squash is saved with a plain `commit`: the saved text is the
+// default message, and it is gone once the version exists.
+#[test]
+fn test_squash_then_plain_commit_uses_merge_msg() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    diverged_clean(dir);
+    mediagit()
+        .args(["merge", "--squash", "--no-commit", "other"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    assert!(dir.join(".mediagit/MERGE_MSG").exists());
+
+    mediagit().arg("commit").current_dir(dir).assert().success();
+
+    let log = log_text(dir);
+    assert!(
+        log.contains("Squash merge branch 'other' into main"),
+        "{log}"
+    );
+    assert!(!dir.join(".mediagit/MERGE_MSG").exists(), "MERGE_MSG left");
+}
+
+// A squash saved with `commit -m` still ends its saved text: a later plain
+// `commit` must ask for a message, not reuse the old squash text.
+#[test]
+fn test_squash_then_commit_m_clears_merge_msg() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    diverged_clean(dir);
+    mediagit()
+        .args(["merge", "--squash", "--no-commit", "other"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    mediagit()
+        .args(["commit", "-m", "x"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    assert!(!dir.join(".mediagit/MERGE_MSG").exists(), "MERGE_MSG left");
+
+    fs::write(dir.join("later.txt"), "later").unwrap();
+    mediagit()
+        .args(["add", "later.txt"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    mediagit().arg("commit").current_dir(dir).assert().failure();
+}
+
+// BUG-023: the merge version is named after the branches and has the real author.
+#[test]
+fn test_merge_commit_message_and_author() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    diverged_clean(dir);
+    mediagit()
+        .args(["merge", "other"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    let log = log_text(dir);
+    assert!(log.contains("Merge branch 'other' into main"), "{log}");
+    assert!(!log.contains("into HEAD"), "{log}");
+}
+
+// BUG-023: finishing a conflicted merge keeps the name and the real author.
+#[test]
+fn test_merge_continue_message_and_author() {
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    conflicted_merge(dir);
+    mediagit()
+        .args(["add", "file.bin"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    mediagit()
+        .args(["merge", "--continue"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    let log = log_text(dir);
+    assert!(log.contains("Merge branch 'side' into main"), "{log}");
+    assert!(!log.contains("MediaGit User"), "{log}");
+    assert!(log.contains("Test User"), "{log}");
+}

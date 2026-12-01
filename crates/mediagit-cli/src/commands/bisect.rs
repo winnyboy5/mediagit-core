@@ -10,6 +10,55 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::super::output;
+
+// In machine mode stdout carries only the envelope: silence every human
+// `println!` in this module.
+macro_rules! println {
+    ($($t:tt)*) => {
+        if !output::machine_mode() {
+            std::println!($($t)*)
+        }
+    };
+}
+
+/// `--machine` data for `bisect start|good|bad|skip|reset|log|replay`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct BisectReport {
+    /// `start`, `good`, `bad`, `skip`, `reset`, `log` or `replay`.
+    pub action: String,
+    /// `waiting_for_good` (no good commit marked yet), `testing`, `complete`
+    /// (`first_bad` is set), `reset` or `log`.
+    pub status: String,
+    /// Commit checked out for testing now; `None` unless `testing`.
+    pub current: Option<String>,
+    /// Candidates still to test after `current`.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub remaining_steps: Option<u64>,
+    pub first_bad: Option<String>,
+    /// Current upper bound (a commit known bad).
+    pub bad: Option<String>,
+    pub good: Vec<String>,
+    pub skipped: Vec<String>,
+    /// `log` only.
+    pub log: Vec<String>,
+}
+
+/// While `replay` runs, `emit_step` parks its report here instead of printing
+/// it, so a replay emits exactly one envelope (the final state).
+static REPLAY_LAST: std::sync::Mutex<Option<BisectReport>> = std::sync::Mutex::new(None);
+static REPLAYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Result of one `advance`.
+#[derive(Default)]
+struct Step {
+    waiting_for_good: bool,
+    first_bad: Option<String>,
+    remaining: Option<u64>,
+}
+
 /// Find commit that introduced a bug using binary search
 #[derive(Parser, Debug)]
 pub struct BisectCmd {
@@ -130,7 +179,14 @@ impl BisectCmd {
             original_head
         };
 
+        // --reset over a live session: the tree still holds the old midpoint.
+        let on_disk = if state_path.exists() {
+            self.load_bisect_state(&mediagit_dir)?.on_disk
+        } else {
+            None
+        };
         let mut state = BisectState {
+            on_disk,
             original_head: original_head.to_hex(),
             bad: bad_oid.to_hex(),
             good: Vec::new(),
@@ -155,12 +211,12 @@ impl BisectCmd {
         println!("{} Bisect session started", style("→").cyan());
 
         // Narrow the range and check out the next midpoint (or declare complete)
-        self.advance(&repo_root, &mut state).await?;
+        let step = self.advance(&repo_root, &mut state).await?;
 
         // Save state
         self.save_bisect_state(&mediagit_dir, &state)?;
 
-        Ok(())
+        self.emit_step(&state, step)
     }
 
     async fn good(&self, opts: &GoodOpts) -> Result<()> {
@@ -187,12 +243,12 @@ impl BisectCmd {
         );
 
         // Narrow the range and check out the next midpoint (or declare complete)
-        self.advance(&repo_root, &mut state).await?;
+        let step = self.advance(&repo_root, &mut state).await?;
 
         // Save state
         self.save_bisect_state(&mediagit_dir, &state)?;
 
-        Ok(())
+        self.emit_step(&state, step)
     }
 
     async fn bad(&self, opts: &BadOpts) -> Result<()> {
@@ -219,12 +275,12 @@ impl BisectCmd {
         );
 
         // Narrow the range and check out the next midpoint (or declare complete)
-        self.advance(&repo_root, &mut state).await?;
+        let step = self.advance(&repo_root, &mut state).await?;
 
         // Save state
         self.save_bisect_state(&mediagit_dir, &state)?;
 
-        Ok(())
+        self.emit_step(&state, step)
     }
 
     async fn skip(&self, opts: &SkipOpts) -> Result<()> {
@@ -251,12 +307,12 @@ impl BisectCmd {
         );
 
         // Find next commit to test
-        self.advance(&repo_root, &mut state).await?;
+        let step = self.advance(&repo_root, &mut state).await?;
 
         // Save state
         self.save_bisect_state(&mediagit_dir, &state)?;
 
-        Ok(())
+        self.emit_step(&state, step)
     }
 
     /// Resolve the commit a bare `good`/`bad`/`skip` (no argument) applies to:
@@ -298,13 +354,20 @@ impl BisectCmd {
         let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
         let refdb = RefDatabase::new(&mediagit_dir);
 
-        // WT-1: bound deletions to tracked paths. Bisect deliberately does not
-        // *refuse* on a dirty tree the way `pull`/`merge` do — it re-checks-out
-        // on every step, so refusing would make the feature unusable — but it
-        // must never take untracked work with it.
-        let head_oid = refdb.resolve("HEAD").await.ok();
+        // The tree holds the last midpoint, not HEAD: refuse over edits (C2),
+        // and let the checkout remove midpoint-only files (I2). Untracked
+        // files that predate bisect are in neither tree, so they stay.
+        let on_disk = state.on_disk_oid()?;
+        crate::worktree_guard::AtRisk::check_exact(
+            &repo_root,
+            &odb,
+            Some(&on_disk),
+            Some(&reset_oid),
+        )
+        .await?
+        .ensure_clean_bisect("bisect reset")?;
         let tracked =
-            crate::worktree_guard::tracked_paths(&repo_root, &odb, head_oid.as_ref()).await?;
+            crate::worktree_guard::tracked_paths(&repo_root, &odb, Some(&on_disk)).await?;
         let checkout_mgr = CheckoutManager::new(&odb, &repo_root).with_tracked_paths(tracked);
         checkout_mgr.checkout_commit(&reset_oid).await?;
 
@@ -322,6 +385,20 @@ impl BisectCmd {
         println!("{} Bisect session ended", style("✓").green());
         println!("  Reset to {}", style(&reset_oid.to_hex()[..7]).yellow());
 
+        if output::machine_mode() {
+            return output::emit_ok(&BisectReport {
+                action: "reset".into(),
+                status: "reset".into(),
+                current: None,
+                remaining_steps: None,
+                first_bad: None,
+                bad: None,
+                good: Vec::new(),
+                skipped: Vec::new(),
+                log: Vec::new(),
+            });
+        }
+
         Ok(())
     }
 
@@ -332,6 +409,20 @@ impl BisectCmd {
         // Load bisect state
         let state = self.load_bisect_state(&mediagit_dir)?;
 
+        if output::machine_mode() {
+            return output::emit_ok(&BisectReport {
+                action: "log".into(),
+                status: "log".into(),
+                current: state.current.clone(),
+                remaining_steps: None,
+                first_bad: None,
+                bad: Some(state.bad.clone()),
+                good: state.good.clone(),
+                skipped: state.skip.clone(),
+                log: state.log.clone(),
+            });
+        }
+
         println!("{}", style("Bisect Log:").bold());
         for entry in &state.log {
             println!("  {}", entry);
@@ -341,6 +432,31 @@ impl BisectCmd {
     }
 
     async fn replay(&self, opts: &ReplayOpts) -> Result<()> {
+        REPLAYING.store(output::machine_mode(), std::sync::atomic::Ordering::Relaxed);
+        let result = self.replay_inner(opts).await;
+        REPLAYING.store(false, std::sync::atomic::Ordering::Relaxed);
+        let last = REPLAY_LAST.lock().unwrap().take();
+        result?;
+        if output::machine_mode() {
+            // A log with no step lines replayed nothing: report the empty session.
+            let mut report = last.unwrap_or(BisectReport {
+                action: "replay".into(),
+                status: "waiting_for_good".into(),
+                current: None,
+                remaining_steps: None,
+                first_bad: None,
+                bad: None,
+                good: Vec::new(),
+                skipped: Vec::new(),
+                log: Vec::new(),
+            });
+            report.action = "replay".into();
+            return output::emit_ok(&report);
+        }
+        Ok(())
+    }
+
+    async fn replay_inner(&self, opts: &ReplayOpts) -> Result<()> {
         let logfile_content =
             // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- local CLI arg (--logfile)
             std::fs::read_to_string(&opts.logfile).context("Failed to read log file")?;
@@ -349,7 +465,8 @@ impl BisectCmd {
 
         for line in logfile_content.lines() {
             let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
+            // `bisect log` prints a "Bisect Log:" header; replaying its output must skip it (IMP-061).
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "Bisect Log:" {
                 continue;
             }
 
@@ -414,14 +531,17 @@ impl BisectCmd {
     /// range [good, bad] isn't established (BUG-ML-1 fix: this replaces the
     /// old heuristic that declared completion as soon as any good+bad pair
     /// existed, without ever testing intermediate commits).
-    async fn advance(&self, repo_root: &Path, state: &mut BisectState) -> Result<()> {
+    async fn advance(&self, repo_root: &Path, state: &mut BisectState) -> Result<Step> {
         if state.good.is_empty() {
             state.current = None;
             println!(
                 "  Mark a good commit with: {}",
                 style("mediagit bisect good <commit>").yellow()
             );
-            return Ok(());
+            return Ok(Step {
+                waiting_for_good: true,
+                ..Step::default()
+            });
         }
 
         let storage = create_storage_backend(repo_root).await?;
@@ -431,13 +551,11 @@ impl BisectCmd {
         ));
         let lca = LcaFinder::new(odb.clone());
 
-        // WT-1: tracked set for this step, computed once — both checkouts below
-        // are bounded by it so untracked work survives every bisect hop.
-        let bisect_tracked = {
-            let refdb = RefDatabase::new(repo_root.join(".mediagit"));
-            let head_oid = refdb.resolve("HEAD").await.ok();
-            crate::worktree_guard::tracked_paths(repo_root, &odb, head_oid.as_ref()).await?
-        };
+        // The tree holds `on_disk`, not HEAD. Its tracked set bounds every
+        // checkout below, and the guard (C2) refuses before any write.
+        let on_disk = state.on_disk_oid()?;
+        let bisect_tracked =
+            crate::worktree_guard::tracked_paths(repo_root, &odb, Some(&on_disk)).await?;
 
         let bad_oid = Oid::from_hex(&state.bad)?;
         let good_oids: Vec<Oid> = state
@@ -468,11 +586,19 @@ impl BisectCmd {
 
         if candidates.is_empty() {
             // Range has collapsed: bad_oid is the first bad commit.
-            // WT-1: bounded — see `reset` for why bisect bounds but never refuses.
+            crate::worktree_guard::AtRisk::check_exact(
+                repo_root,
+                &odb,
+                Some(&on_disk),
+                Some(&bad_oid),
+            )
+            .await?
+            .ensure_clean_bisect("bisect")?;
             let checkout_mgr =
                 CheckoutManager::new(&odb, repo_root).with_tracked_paths(bisect_tracked.clone());
             checkout_mgr.checkout_commit(&bad_oid).await?;
             state.current = None;
+            state.on_disk = Some(bad_oid.to_hex());
 
             println!();
             println!("{}", style("Bisect complete!").green().bold());
@@ -492,7 +618,10 @@ impl BisectCmd {
                 style("mediagit bisect reset").yellow()
             );
 
-            return Ok(());
+            return Ok(Step {
+                first_bad: Some(bad_oid.to_hex()),
+                ..Step::default()
+            });
         }
 
         // Binary search: choose midpoint of the remaining candidates
@@ -500,11 +629,19 @@ impl BisectCmd {
         let next_oid = candidates[midpoint];
 
         // Checkout next commit
-        // WT-1: bounded — see `reset` for why bisect bounds but never refuses.
+        crate::worktree_guard::AtRisk::check_exact(
+            repo_root,
+            &odb,
+            Some(&on_disk),
+            Some(&next_oid),
+        )
+        .await?
+        .ensure_clean_bisect("bisect")?;
         let checkout_mgr = CheckoutManager::new(&odb, repo_root).with_tracked_paths(bisect_tracked);
         checkout_mgr.checkout_commit(&next_oid).await?;
 
         state.current = Some(next_oid.to_hex());
+        state.on_disk = state.current.clone();
 
         println!();
         println!(
@@ -528,7 +665,49 @@ impl BisectCmd {
             style("mediagit bisect skip").yellow()
         );
 
-        Ok(())
+        Ok(Step {
+            remaining: Some(candidates.len() as u64 - 1),
+            ..Step::default()
+        })
+    }
+
+    /// Machine output after a start/good/bad/skip step (state already saved).
+    /// The action is the verb the step just logged.
+    fn emit_step(&self, state: &BisectState, step: Step) -> Result<()> {
+        if !output::machine_mode() {
+            return Ok(());
+        }
+        let action = state
+            .log
+            .last()
+            // Entries read "<timestamp>: <verb>: <args>".
+            .and_then(|l| l.split_once(": "))
+            .and_then(|(_, rest)| rest.split(':').next())
+            .unwrap_or("start")
+            .to_string();
+        let status = if step.waiting_for_good {
+            "waiting_for_good"
+        } else if step.first_bad.is_some() {
+            "complete"
+        } else {
+            "testing"
+        };
+        let report = BisectReport {
+            action,
+            status: status.into(),
+            current: state.current.clone(),
+            remaining_steps: step.remaining,
+            first_bad: step.first_bad,
+            bad: Some(state.bad.clone()),
+            good: state.good.clone(),
+            skipped: state.skip.clone(),
+            log: Vec::new(),
+        };
+        if REPLAYING.load(std::sync::atomic::Ordering::Relaxed) {
+            *REPLAY_LAST.lock().unwrap() = Some(report);
+            return Ok(());
+        }
+        output::emit_ok(&report)
     }
 
     /// Breadth-first walk of `start` and all its ancestors (parents,
@@ -655,10 +834,18 @@ struct BisectState {
     skip: Vec<String>,
     /// The commit currently checked out for the user/script to test.
     current: Option<String>,
+    /// Commit whose files the working tree holds; `None` = `original_head`.
+    /// Differs from `current` after the last step (first bad commit).
+    #[serde(default)]
+    on_disk: Option<String>,
     log: Vec<String>,
 }
 
 impl BisectState {
+    fn on_disk_oid(&self) -> Result<Oid> {
+        Oid::from_hex(self.on_disk.as_deref().unwrap_or(&self.original_head))
+    }
+
     fn log_entry(&mut self, entry: String) {
         self.log.push(format!(
             "{}: {}",

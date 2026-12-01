@@ -32,6 +32,7 @@ pub fn ensure_crypto_provider() {
 pub mod bench;
 pub mod client;
 pub mod error_class;
+pub mod http_error;
 pub mod journal;
 pub mod pack_builder;
 pub mod streaming;
@@ -39,7 +40,8 @@ pub mod types;
 
 // Re-export commonly used types
 pub use client::{
-    Credentials, LockInfo, ProtocolClient, PushPhase, PushProgress, PushStats, RepairReport,
+    Credentials, DeleteRepoResult, LockInfo, ProtocolClient, PushPhase, PushProgress, PushStats,
+    RepairReport, RepoGrant, RepoSummary, UserGrant,
 };
 pub use streaming::{
     DownloadConfig, DownloadHandle, StreamingDownloader, StreamingUploader, TransferProgress,

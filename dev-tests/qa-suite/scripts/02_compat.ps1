@@ -48,6 +48,27 @@ $r = Invoke-MG $work @("fsck") $Phase -TimeoutSec 300
 $fsckOk = ($r.Exit -eq 0) -and ($r.Out -match "integrity:\s*PERFECT")
 Write-QaGate $Phase "compat-fixture-fsck-clean" $fsckOk ("exit=$($r.Exit)")
 
+# Retired protection keys (977e17a4): every protected branch an older binary saved carries
+# require_reviews / prevent_force_push. Such a config must still load, and the next save
+# must not write the keys back. Edited in the WORK COPY only; the committed fixture is never touched.
+$cfgPath = Join-Path $work ".mediagit\config.toml"
+$cfgText = [IO.File]::ReadAllText($cfgPath)
+$legacyBlock = "[protected_branches]`n[protected_branches.legacy]`nprevent_deletion = true`nrequire_reviews = true`nprevent_force_push = true`n"
+$cfgNew = [regex]::Replace($cfgText, '(?m)^\[protected_branches\][ \t]*\r?\n', $legacyBlock, 1)
+$injected = ($cfgNew -ne $cfgText) -and ($cfgNew -match "(?m)^require_reviews = true") -and ($cfgNew -match "(?m)^prevent_force_push = true")
+[IO.File]::WriteAllText($cfgPath, $cfgNew)
+$stOld = Invoke-MG $work @("status") $Phase
+$blOld = Invoke-MG $work @("branch", "list") $Phase
+# Any config save rewrites the protected table; protecting another branch is the CLI's way in.
+$sv = Invoke-MG $work @("branch", "protect", "compat-other") $Phase
+$after = [IO.File]::ReadAllText($cfgPath)
+$keysGone = ($after -notmatch "require_reviews") -and ($after -notmatch "prevent_force_push")
+$kept = ($after -match "\[protected_branches\.legacy\]") -and ($after -match "(?m)^prevent_deletion = true")
+$stNew = Invoke-MG $work @("status") $Phase
+$blNew = Invoke-MG $work @("branch", "list") $Phase
+$legacyOk = $injected -and ($stOld.Exit -eq 0) -and ($blOld.Exit -eq 0) -and ($sv.Exit -eq 0) -and $keysGone -and $kept -and ($stNew.Exit -eq 0) -and ($blNew.Exit -eq 0)
+Write-QaGate $Phase "compat-legacy-protection-keys" $legacyOk ("keys-injected=$injected$(if (-not $injected) { ' no-table-found' }) status-exit=$($stOld.Exit) branch-list-exit=$($blOld.Exit) save-exit=$($sv.Exit) keys-not-written-back=$keysGone entry-kept=$kept status-after=$($stNew.Exit) branch-list-after=$($blNew.Exit)")
+
 # work/ scratch: the fixture copy this phase made.
 Invoke-QaTeardown $Phase @("compat-fixture-check*")
 

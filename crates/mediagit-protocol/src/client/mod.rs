@@ -263,7 +263,7 @@ pub struct ProtocolClient {
     /// `MEDIAGIT_UPLOAD_CONCURRENCY` env var. Set via `with_concurrent_uploads`.
     concurrent_uploads: Option<usize>,
     /// Optional override for parallel chunk-download fan-out. Takes precedence
-    /// over the internal default (24) but is itself overridden by the
+    /// over the internal default (32; 24 for pack range reads) but is itself overridden by the
     /// `MEDIAGIT_DOWNLOAD_CONCURRENCY` env var. Set via `with_concurrent_downloads`.
     concurrent_downloads: Option<usize>,
 }
@@ -858,6 +858,7 @@ where
     }
 }
 
+pub(crate) mod admin;
 pub(crate) mod browse;
 pub mod escrow;
 pub(crate) mod locks;
@@ -866,6 +867,8 @@ pub(crate) mod pull;
 pub(crate) mod push;
 pub(crate) mod transfer;
 
+pub use admin::{DeleteRepoResult, RepoGrant, RepoSummary, UserGrant};
+pub use browse::{TreeListEntry, TreeListing};
 pub use locks::LockInfo;
 
 impl ProtocolClient {
@@ -964,7 +967,7 @@ impl ProtocolClient {
                 .context("Failed to send GET /info/refs")?;
 
         if !response.status().is_success() {
-            anyhow::bail!("GET /info/refs failed with status: {}", response.status());
+            return Err(crate::http_error::fail("GET", "/info/refs", response).await);
         }
 
         response
@@ -993,7 +996,7 @@ impl ProtocolClient {
             });
         }
         if !response.status().is_success() {
-            anyhow::bail!("GET /info/refs failed with status: {}", response.status());
+            return Err(crate::http_error::fail("GET", "/info/refs", response).await);
         }
 
         response
@@ -1012,10 +1015,7 @@ impl ProtocolClient {
             .context("Failed to update refs")?;
 
         if !response.status().is_success() {
-            anyhow::bail!(
-                "POST /refs/update failed with status: {}",
-                response.status()
-            );
+            return Err(crate::http_error::fail("POST", "/refs/update", response).await);
         }
 
         response

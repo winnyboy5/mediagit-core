@@ -13,6 +13,35 @@ use mediagit_versioning::{
     Tree, TreeEntry,
 };
 
+/// `--machine` data for `commit`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct CommitReport {
+    pub oid: String,
+    /// Short name of the branch the commit landed on; `None` when detached.
+    pub branch: Option<String>,
+    /// First line of the commit message.
+    pub summary: String,
+}
+
+/// `--machine` data for `commit --dry-run`: what a real commit would record.
+#[derive(Debug, Clone, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct CommitDryRunReport {
+    /// `false` when nothing is staged and `--allow-empty` is absent: a real
+    /// commit would fail with "nothing to commit".
+    pub would_commit: bool,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub staged: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub deleted: u64,
+    pub staged_paths: Vec<String>,
+    /// First line of the commit message.
+    pub summary: String,
+}
+
 /// Record changes to the repository
 ///
 /// Creates a new commit containing the currently staged changes. The commit
@@ -47,7 +76,7 @@ pub struct CommitCmd {
     #[arg(short = 'F', long, value_name = "FILE")]
     pub file: Option<String>,
 
-    /// Stage modified and deleted files before committing
+    /// Stage changed and deleted tracked files before committing (new files are not added)
     #[arg(short = 'a', long)]
     pub all: bool,
 
@@ -93,21 +122,46 @@ impl CommitCmd {
         // measurement covers the whole command, matching `add`'s.
         let bench_wall_start = std::time::Instant::now();
 
-        // The -a (--all) flag is not supported in MediaGit.
-        // MediaGit uses an explicit `add` → `commit` workflow by design,
-        // because `add` performs heavy processing (chunking, delta encoding,
-        // compression) that is inappropriate to silently trigger from commit.
-        if self.all {
-            return Err(anyhow::anyhow!(
-                "commit -a is not supported in MediaGit.\n\
-                 Use 'mediagit add .' followed by 'mediagit commit -m \"...\"' instead."
-            ));
+        // I1: a stopped merge, rebase, cherry-pick or revert owns the index and
+        // HEAD until its own `--continue`/`--abort`. A plain commit here builds
+        // on the wrong parent and drops out on the next `--continue`.
+        // ponytail: one supported path; `merge --no-commit` also finishes
+        // through `merge --continue`.
+        let repo_dir = find_repo_root().ok().map(|r| r.join(".mediagit"));
+        if let Some(op) = repo_dir
+            .as_deref()
+            .and_then(super::status::in_progress_operation)
+        {
+            // Each hint opens with its command in backticks.
+            let cmd = |h: &str| h.split('`').nth(1).unwrap_or(h).to_string();
+            anyhow::bail!(
+                "A {} is in progress. Finish it first: `{}` or `{}`.",
+                op.label.to_lowercase(),
+                cmd(op.hints[0]),
+                cmd(op.hints[1]),
+            );
+        }
+        // Bisect keeps HEAD on the original branch while the tree holds an old
+        // version: a commit now would sit on the wrong files, and `bisect
+        // reset` would then move the branch back and drop it.
+        if repo_dir.is_some_and(|d| d.join("BISECT_STATE").exists()) {
+            anyhow::bail!(
+                "A bisect is in progress. Finish it first: `mediagit bisect reset`. Undo or copy elsewhere any edits you want to keep first."
+            );
         }
 
         // Determine the commit message with git's precedence: -m wins, then
         // -F (read from file), then -e (or no source, if a tty) opens an
         // editor. If none of -m/-F/-e was given and stdin isn't a tty, there
         // is no way to obtain a message non-interactively.
+        // A staged squash leaves its message in MERGE_MSG (no MERGE_HEAD: that
+        // is the merge still waiting for `merge --continue`).
+        let merge_msg_path = find_repo_root()
+            .ok()
+            .map(|r| r.join(".mediagit"))
+            .filter(|d| !d.join("MERGE_HEAD").exists())
+            .map(|d| d.join("MERGE_MSG"))
+            .filter(|p| p.is_file());
         let message: String = if let Some(m) = &self.message {
             m.clone()
         } else if let Some(file_path) = &self.file {
@@ -115,9 +169,15 @@ impl CommitCmd {
                 .with_context(|| format!("Failed to read commit message file: {}", file_path))?
                 .trim_end_matches(['\n', '\r'])
                 .to_string()
+        } else if let Some(path) = merge_msg_path.as_ref().filter(|_| !self.edit) {
+            std::fs::read_to_string(path)
+                .context("Failed to read MERGE_MSG")?
+                .trim_end_matches(['\n', '\r'])
+                .to_string()
         } else if self.edit || std::io::IsTerminal::is_terminal(&std::io::stdin()) {
             edit_commit_message()?
         } else {
+            output::ensure_interactive("commit message")?;
             return Err(anyhow::anyhow!("no commit message provided"));
         };
 
@@ -130,6 +190,14 @@ impl CommitCmd {
 
         // Find repository root (needed for config loading, signoff identity resolution)
         let repo_root = find_repo_root()?;
+
+        // `-a` is `add -u`: tracked files only, changed and deleted, and
+        // never a sparse-excluded file (BUG-014).
+        if self.all {
+            let mut add = <super::add::AddCmd as clap::Parser>::parse_from(["add", "-u"]);
+            add.quiet = self.quiet;
+            add.stage().await?;
+        }
 
         // Stage paths if --include is used
         if !self.include.is_empty() {
@@ -144,6 +212,22 @@ impl CommitCmd {
         // Defer actual appending until after author_name/email are resolved
 
         if self.dry_run {
+            if output::machine_mode() {
+                let index = Index::load(&repo_root)?;
+                let mut staged_paths: Vec<String> = index
+                    .entries()
+                    .map(|e| e.path.to_string_lossy().replace('\\', "/"))
+                    .filter(|p| !mediagit_versioning::is_stage_debris_key(p))
+                    .collect();
+                staged_paths.sort();
+                return output::emit_ok(&CommitDryRunReport {
+                    would_commit: !index.is_empty() || self.allow_empty,
+                    staged: staged_paths.len() as u64,
+                    deleted: index.deleted_count() as u64,
+                    staged_paths,
+                    summary: message.lines().next().unwrap_or("").to_string(),
+                });
+            }
             output::info("Running in dry-run mode");
             return Ok(());
         }
@@ -281,20 +365,16 @@ impl CommitCmd {
             match (name, email) {
                 (Some(n), Some(e)) => (n, e),
                 _ => anyhow::bail!(
-                    "cannot commit: author identity is not configured.
-
-                     Commit authorship cannot be changed afterwards, so MediaGit                      will not guess it.
-
-                     Set it once:
-                     
-    mediagit config set author.name \"Your Name\"
-    mediagit config set author.email you@example.com
-                     
-or for a single command:
-                     
-    MEDIAGIT_AUTHOR_NAME=\"Your Name\"                      MEDIAGIT_AUTHOR_EMAIL=\"you@example.com\" mediagit commit ...
-                     
-or pass --author \"Your Name <you@example.com>\"."
+                    "cannot commit: author identity is not configured.\n\n\
+                     Commit authorship cannot be changed afterwards, so MediaGit \
+                     will not guess it.\n\n\
+                     Set it once:\n\n\
+                     \x20\x20mediagit config set author.name \"Your Name\"\n\
+                     \x20\x20mediagit config set author.email you@example.com\n\n\
+                     or for a single command:\n\n\
+                     \x20\x20MEDIAGIT_AUTHOR_NAME=\"Your Name\" \
+                     MEDIAGIT_AUTHOR_EMAIL=\"you@example.com\" mediagit commit ...\n\n\
+                     or pass --author \"Your Name <you@example.com>\"."
                 ),
             }
         };
@@ -337,6 +417,8 @@ or pass --author \"Your Name <you@example.com>\"."
         };
 
         // Serialize and write commit
+        // BUG-011: refuse a newly introduced case-only pair before any ref moves.
+        commit.check_case_collisions(&odb).await?;
         let commit_bytes = commit.serialize()?;
         let commit_oid = odb
             .write(mediagit_versioning::ObjectType::Commit, &commit_bytes)
@@ -393,6 +475,11 @@ or pass --author \"Your Name <you@example.com>\"."
         // is intact and the user can simply retry. No restore needed.
         ref_update_result?;
 
+        // Any commit ends a staged squash, whether or not it used the text.
+        if let Some(path) = &merge_msg_path {
+            let _ = std::fs::remove_file(path);
+        }
+
         // The commit is now durable and reachable. Clearing the index is
         // bookkeeping — if it fails, warn but do not fail the commit, which
         // has already succeeded.
@@ -422,10 +509,17 @@ or pass --author \"Your Name <you@example.com>\"."
         );
         // Best-effort: don't fail the commit if reflog write fails
         let _ = reflog.append("HEAD", &entry).await;
+        let mut branch_short = None;
         if let Ok(head_ref) = refdb.read("HEAD").await
             && let Some(branch) = head_ref.target
         {
             let _ = reflog.append(&branch, &entry).await;
+            branch_short = Some(
+                branch
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(&branch)
+                    .to_string(),
+            );
         }
 
         if !self.quiet {
@@ -446,6 +540,14 @@ or pass --author \"Your Name <you@example.com>\"."
         // the gate measure something no one experiences. No-op unless MEDIAGIT_BENCH=1.
         mediagit_protocol::bench::emit_commit_summary(bench_wall_start, bench_files);
 
+        if output::machine_mode() {
+            return output::emit_ok(&CommitReport {
+                oid: commit_oid.to_hex(),
+                branch: branch_short,
+                summary: message.lines().next().unwrap_or("").to_string(),
+            });
+        }
+
         Ok(())
     }
 }
@@ -455,6 +557,7 @@ or pass --author \"Your Name <you@example.com>\"."
 /// git's `-e` / no-message-source commit flow. Comment lines (starting with
 /// `#`) are stripped from the result; emptiness is validated by the caller.
 fn edit_commit_message() -> Result<String> {
+    crate::output::ensure_interactive("commit message")?;
     let editor = std::env::var("EDITOR")
         .or_else(|_| std::env::var("VISUAL"))
         .unwrap_or_else(|_| {

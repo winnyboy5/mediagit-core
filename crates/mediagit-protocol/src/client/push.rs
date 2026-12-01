@@ -33,20 +33,10 @@ fn signs_content_length(required_headers: &[[String; 2]]) -> bool {
 }
 
 /// Shared status handling for both `upload_pack` and `upload_pack_file`.
-fn handle_pack_upload_response(response: reqwest::Response) -> Result<()> {
-    let status = response.status();
-    if !status.is_success() {
-        // A rejection here is almost always authorization, and "403
-        // Forbidden" on its own does not tell the user what to do about it.
-        let hint = match status.as_u16() {
-            401 => "\n  Not authenticated. Run `mediagit auth login <server>`.",
-            403 => {
-                "\n  Authenticated, but this account cannot push to this repository. \
-                 An admin must grant it write access."
-            }
-            _ => "",
-        };
-        anyhow::bail!("POST /objects/pack failed with status: {status}{hint}");
+async fn handle_pack_upload_response(response: reqwest::Response) -> Result<()> {
+    if !response.status().is_success() {
+        // 401/403 get their wording from the CLI error mapper.
+        return Err(crate::http_error::fail("POST", "/objects/pack", response).await);
     }
 
     Ok(())
@@ -359,7 +349,7 @@ impl ProtocolClient {
         .await
         .context("Failed to upload pack file")?;
 
-        handle_pack_upload_response(response)
+        handle_pack_upload_response(response).await
     }
 
     /// Upload a metadata pack straight from disk, as a streaming body.
@@ -401,7 +391,7 @@ impl ProtocolClient {
         .await
         .context("Failed to upload pack file")?;
 
-        handle_pack_upload_response(response)
+        handle_pack_upload_response(response).await
     }
 
     /// Collect all NEW objects reachable from given commit OIDs
@@ -445,7 +435,7 @@ impl ProtocolClient {
                     match obj_type {
                         ObjectType::Commit => {
                             if let Ok(commit) =
-                                mediagit_versioning::format::deserialize::<Commit>(&obj_data)
+                                mediagit_versioning::format::deserialize_exact::<Commit>(&obj_data)
                             {
                                 if visited.insert(commit.tree) {
                                     have_queue.push_back((commit.tree, ObjectType::Tree));
@@ -459,7 +449,7 @@ impl ProtocolClient {
                         }
                         ObjectType::Tree => {
                             if let Ok(tree) =
-                                mediagit_versioning::format::deserialize::<Tree>(&obj_data)
+                                mediagit_versioning::format::deserialize_exact::<Tree>(&obj_data)
                             {
                                 for entry in tree.entries.values() {
                                     if visited.insert(entry.oid) {
@@ -666,12 +656,11 @@ impl ProtocolClient {
         &self,
         chunk_id: &Oid,
         base_id: &Oid,
-        compressed_delta_bytes: Vec<u8>,
-    ) -> Result<()> {
+        compressed_delta_bytes: bytes::Bytes,
+    ) -> Result<bool> {
         let url = format!("{}/chunk-deltas/{}", self.base_url, chunk_id.to_hex());
-        // Bytes outside the closure, .clone() inside — send_with_rate_limit_retry
-        // re-invokes `make` per attempt, and `Fn` cannot move an owned Vec out.
-        let compressed_delta_bytes: bytes::Bytes = compressed_delta_bytes.into();
+        // `Bytes` is cheap to clone per attempt: send_with_rate_limit_retry
+        // re-invokes `make`, and `Fn` cannot move an owned body out.
         let response = crate::client::send_with_rate_limit_retry(|| {
             self.client
                 .put(&url)
@@ -682,15 +671,56 @@ impl ProtocolClient {
         .await
         .context(format!("Failed to PUT /chunk-deltas/{}", chunk_id))?;
 
-        if !response.status().is_success() {
+        let status = response.status();
+        if status.is_success() {
+            return Ok(true);
+        }
+        // The server rebuilds a delta before it stores it. 424: its base is
+        // not stored there yet (a chain sent out of order), so send it again
+        // later. 422: the delta does not rebuild the chunk.
+        if status == reqwest::StatusCode::FAILED_DEPENDENCY {
+            return Ok(false);
+        }
+        if status == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
             anyhow::bail!(
-                "PUT /chunk-deltas/{} failed with status: {}",
-                chunk_id,
-                response.status()
+                "the server refused chunk delta {chunk_id}: it does not rebuild the chunk"
             );
         }
+        Err(crate::http_error::fail("PUT", &format!("/chunk-deltas/{}", chunk_id), response).await)
+    }
 
-        Ok(())
+    /// Send deltas the server could not take yet (their base was not stored
+    /// when they arrived), in rounds, until all are in. A round that places
+    /// none means a base is never going to arrive: fail with a plain message.
+    /// Returns `(chunk, payload size)` for each delta placed.
+    async fn upload_waiting_deltas(
+        &self,
+        mut waiting: Vec<(Oid, Oid, bytes::Bytes)>,
+    ) -> Result<Vec<(Oid, u64)>> {
+        let mut placed = Vec::new();
+        while !waiting.is_empty() {
+            let before = waiting.len();
+            let mut still = Vec::new();
+            for (chunk_id, base_id, bytes) in waiting {
+                if self
+                    .upload_chunk_delta(&chunk_id, &base_id, bytes.clone())
+                    .await?
+                {
+                    placed.push((chunk_id, bytes.len() as u64));
+                } else {
+                    still.push((chunk_id, base_id, bytes));
+                }
+            }
+            if still.len() == before {
+                anyhow::bail!(
+                    "the server is missing the base chunk for {before} chunk delta(s), \
+                     for example {}; nothing was stored for them",
+                    still[0].0
+                );
+            }
+            waiting = still;
+        }
+        Ok(placed)
     }
 
     /// Check which chunks exist on the remote server
@@ -707,10 +737,8 @@ impl ProtocolClient {
         .context(format!("Failed to PUT /manifests/{}", oid))?;
 
         if !response.status().is_success() {
-            anyhow::bail!(
-                "PUT /manifests/{} failed with status: {}",
-                oid,
-                response.status()
+            return Err(
+                crate::http_error::fail("PUT", &format!("/manifests/{}", oid), response).await,
             );
         }
 
@@ -1330,11 +1358,7 @@ impl ProtocolClient {
                                 anyhow::anyhow!("Failed to upload chunk {}: {}", chunk_id, e)
                             })?;
                             if !resp.status().is_success() {
-                                anyhow::bail!(
-                                    "PUT /chunks/{} failed with status: {}",
-                                    chunk_id,
-                                    resp.status()
-                                );
+                                return Err(crate::http_error::fail("PUT", &format!("/chunks/{}", chunk_id), resp).await);
                             }
                             Ok::<(Oid, u64), anyhow::Error>((chunk_id, chunk_size))
                         }
@@ -1504,11 +1528,12 @@ impl ProtocolClient {
                                 anyhow::anyhow!("Failed to upload chunk {}: {}", chunk_id, e)
                             })?;
                             if !resp.status().is_success() {
-                                anyhow::bail!(
-                                    "PUT /chunks/{} failed with status: {}",
-                                    chunk_id,
-                                    resp.status()
-                                );
+                                return Err(crate::http_error::fail(
+                                    "PUT",
+                                    &format!("/chunks/{}", chunk_id),
+                                    resp,
+                                )
+                                .await);
                             }
                             Ok::<(Oid, u64), anyhow::Error>((chunk_id, chunk_size))
                         }
@@ -1537,39 +1562,29 @@ impl ProtocolClient {
                 let _pass_c_t = std::time::Instant::now();
                 let mut _pass_c_n = 0u64;
                 let mut _pass_c_bytes = 0u64;
+                let mut waiting: Vec<(Oid, Oid, bytes::Bytes)> = Vec::new();
                 let mut stream = futures::stream::iter(uploadable_deltas)
-                    .map(|(chunk_id, base_id, delta_bytes)| {
-                        let client = self.client.clone();
-                        let base_url = self.base_url.clone();
-                        async move {
-                            let delta_bytes: bytes::Bytes = delta_bytes.into();
-                            let delta_size = delta_bytes.len() as u64;
-                            let url = format!("{}/chunk-deltas/{}", base_url, chunk_id.to_hex());
-                            let resp = crate::client::send_with_rate_limit_retry(|| {
-                                client
-                                    .put(&url)
-                                    .header("x-mediagit-delta-base", base_id.to_hex())
-                                    .body(delta_bytes.clone())
-                                    .send()
-                            })
-                            .await
-                            .map_err(|e| {
-                                anyhow::anyhow!("Failed to upload chunk-delta {}: {}", chunk_id, e)
-                            })?;
-                            if !resp.status().is_success() {
-                                anyhow::bail!(
-                                    "PUT /chunk-deltas/{} failed with status: {}",
-                                    chunk_id,
-                                    resp.status()
-                                );
-                            }
-                            Ok::<(Oid, u64), anyhow::Error>((chunk_id, delta_size))
-                        }
+                    .map(|(chunk_id, base_id, delta_bytes)| async move {
+                        let delta_bytes: bytes::Bytes = delta_bytes.into();
+                        let stored = self
+                            .upload_chunk_delta(&chunk_id, &base_id, delta_bytes.clone())
+                            .await?;
+                        Ok::<_, anyhow::Error>((chunk_id, base_id, delta_bytes, stored))
                     })
                     .buffer_unordered(concurrent_uploads);
 
+                let mut placed: Vec<(Oid, u64)> = Vec::new();
                 while let Some(result) = stream.next().await {
-                    let (chunk_id, chunk_bytes) = result?;
+                    let (chunk_id, base_id, bytes, stored) = result?;
+                    if stored {
+                        placed.push((chunk_id, bytes.len() as u64));
+                    } else {
+                        waiting.push((chunk_id, base_id, bytes));
+                    }
+                }
+                drop(stream);
+                placed.extend(self.upload_waiting_deltas(waiting).await?);
+                for (chunk_id, chunk_bytes) in placed {
                     _pass_c_n += 1;
                     _pass_c_bytes += chunk_bytes;
                     chunks_uploaded += 1;
@@ -2227,11 +2242,7 @@ impl ProtocolClient {
                                     )
                                 })?;
                                 if !resp.status().is_success() {
-                                    anyhow::bail!(
-                                        "PUT /chunks/{} failed with status: {}",
-                                        chunk_id,
-                                        resp.status()
-                                    );
+                                    return Err(crate::http_error::fail("PUT", &format!("/chunks/{}", chunk_id), resp).await);
                                 }
                                 Ok::<u64, anyhow::Error>(chunk_size)
                             }
@@ -2381,11 +2392,12 @@ impl ProtocolClient {
                                     anyhow::anyhow!("Failed to upload chunk {}: {}", chunk_id, e)
                                 })?;
                                 if !resp.status().is_success() {
-                                    anyhow::bail!(
-                                        "PUT /chunks/{} failed with status: {}",
-                                        chunk_id,
-                                        resp.status()
-                                    );
+                                    return Err(crate::http_error::fail(
+                                        "PUT",
+                                        &format!("/chunks/{}", chunk_id),
+                                        resp,
+                                    )
+                                    .await);
                                 }
                                 Ok::<u64, anyhow::Error>(chunk_size)
                             }
@@ -2410,44 +2422,29 @@ impl ProtocolClient {
                     let _pass_c_t = std::time::Instant::now();
                     let mut _pass_c_n = 0u64;
                     let mut _pass_c_bytes = 0u64;
+                    let mut waiting: Vec<(Oid, Oid, bytes::Bytes)> = Vec::new();
                     let mut stream = futures::stream::iter(uploadable_deltas)
-                        .map(|(chunk_id, base_id, delta_bytes)| {
-                            let client = self.client.clone();
-                            let base_url = self.base_url.clone();
-                            async move {
-                                let delta_bytes: bytes::Bytes = delta_bytes.into();
-                                let delta_size = delta_bytes.len() as u64;
-                                let url =
-                                    format!("{}/chunk-deltas/{}", base_url, chunk_id.to_hex());
-                                let resp = crate::client::send_with_rate_limit_retry(|| {
-                                    client
-                                        .put(&url)
-                                        .header("x-mediagit-delta-base", base_id.to_hex())
-                                        .body(delta_bytes.clone())
-                                        .send()
-                                })
-                                .await
-                                .map_err(|e| {
-                                    anyhow::anyhow!(
-                                        "Failed to upload chunk-delta {}: {}",
-                                        chunk_id,
-                                        e
-                                    )
-                                })?;
-                                if !resp.status().is_success() {
-                                    anyhow::bail!(
-                                        "PUT /chunk-deltas/{} failed with status: {}",
-                                        chunk_id,
-                                        resp.status()
-                                    );
-                                }
-                                Ok::<u64, anyhow::Error>(delta_size)
-                            }
+                        .map(|(chunk_id, base_id, delta_bytes)| async move {
+                            let delta_bytes: bytes::Bytes = delta_bytes.into();
+                            let stored = self
+                                .upload_chunk_delta(&chunk_id, &base_id, delta_bytes.clone())
+                                .await?;
+                            Ok::<_, anyhow::Error>((chunk_id, base_id, delta_bytes, stored))
                         })
                         .buffer_unordered(concurrent_uploads);
 
+                    let mut placed: Vec<(Oid, u64)> = Vec::new();
                     while let Some(result) = stream.next().await {
-                        let chunk_bytes = result?;
+                        let (chunk_id, base_id, bytes, stored) = result?;
+                        if stored {
+                            placed.push((chunk_id, bytes.len() as u64));
+                        } else {
+                            waiting.push((chunk_id, base_id, bytes));
+                        }
+                    }
+                    drop(stream);
+                    placed.extend(self.upload_waiting_deltas(waiting).await?);
+                    for (_, chunk_bytes) in placed {
                         _pass_c_n += 1;
                         _pass_c_bytes += chunk_bytes;
                         total_chunks_uploaded += 1;

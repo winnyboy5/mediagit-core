@@ -6,6 +6,136 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use console::style;
 use mediagit_config::Config;
+use serde::Serialize;
+
+use crate::output;
+
+/// `--machine` data for `remote list|add|remove|rename|set-url`: the resulting remote set.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct RemotesReport {
+    pub remotes: Vec<RemoteReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct RemoteReport {
+    pub name: String,
+    pub url: String,
+}
+
+/// One hosted repository (`remote repos`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct HostedRepoReport {
+    pub name: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub size_bytes: u64,
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub object_count: Option<u64>,
+    /// Unix seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub last_modified: u64,
+}
+
+/// `--machine` data for `remote repos list`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct HostedReposReport {
+    pub server: String,
+    pub repos: Vec<HostedRepoReport>,
+}
+
+/// `--machine` data for `remote repos create|delete`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct HostedRepoActionReport {
+    /// `create` or `delete`.
+    pub action: String,
+    pub server: String,
+    pub name: String,
+    /// `create`: the new repository.
+    pub repo: Option<HostedRepoReport>,
+    /// `delete`: the server unregistered it.
+    pub deleted: bool,
+    /// `delete`: the repository's data was NOT removed from the storage
+    /// backend (bucket-backed servers keep it). Surface this as a warning.
+    pub storage_retained: bool,
+    pub backend: Option<String>,
+}
+
+fn hosted(r: mediagit_protocol::RepoSummary) -> HostedRepoReport {
+    HostedRepoReport {
+        name: r.name,
+        size_bytes: r.size_bytes,
+        object_count: r.object_count,
+        last_modified: r.last_modified,
+    }
+}
+
+/// `--machine` data for `remote show`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct RemoteShowReport {
+    pub name: String,
+    pub fetch_url: String,
+    pub push_url: String,
+    /// The server answered. When `false`, `error` says why and `branches`
+    /// lists only what is cached locally.
+    pub reachable: bool,
+    pub error: Option<String>,
+    pub head_branch: Option<String>,
+    /// Branch names on the remote (short, no `refs/heads/`).
+    pub branches: Vec<String>,
+}
+
+/// `--machine` data for `remote ls-tree`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct LsTreeReport {
+    pub remote: String,
+    /// The ref that was listed (the server default when `--ref` is omitted).
+    #[serde(rename = "ref")]
+    pub ref_name: String,
+    /// Directory listed; empty for the repository root.
+    pub path: String,
+    pub entries: Vec<LsTreeEntryReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export, export_to = "../../../ui/src/api/generated/"))]
+pub struct LsTreeEntryReport {
+    pub name: String,
+    /// Repository-relative path (`path` + `name`).
+    pub path: String,
+    /// `file` or `dir`.
+    pub kind: String,
+    /// Blob size; `None` for directories or when the server cannot tell.
+    #[cfg_attr(test, ts(type = "number | null"))]
+    pub size: Option<u64>,
+    pub oid: String,
+}
+
+fn emit_remotes(config: &Config) -> Result<()> {
+    let mut remotes: Vec<RemoteReport> = config
+        .remotes
+        .iter()
+        .map(|(name, r)| RemoteReport {
+            name: name.clone(),
+            url: r.url.clone(),
+        })
+        .collect();
+    remotes.sort_by(|a, b| a.name.cmp(&b.name));
+    output::emit_ok(&RemotesReport { remotes })
+}
 
 /// Manage remote repositories
 #[derive(Parser, Debug)]
@@ -22,20 +152,24 @@ pub enum RemoteSubcommand {
         #[arg(value_name = "NAME")]
         name: String,
 
-        /// Remote URL (http://, https://, file://, ssh://)
+        /// Remote URL (http:// or https://; file:// and ssh:// are not supported)
         #[arg(value_name = "URL")]
         url: String,
 
-        /// Fetch immediately after adding
+        /// Fetch all branches from the new remote after adding it
         #[arg(short, long)]
         fetch: bool,
 
-        /// Bearer token to store as `remotes.<name>.token` in config.toml.
-        /// Kept out of the OS keychain deliberately -- an explicit config
-        /// token is meant to be an auditable, editable override (I11); use
-        /// `mediagit auth login` for the keychain-backed default instead.
-        #[arg(long)]
+        /// Bearer token for this remote, stored in the OS keychain (never in
+        /// config.toml). Refused when no keychain is available. Prefer
+        /// `--token-stdin` so the token stays out of shell history.
+        #[arg(long, conflicts_with = "token_stdin")]
         token: Option<String>,
+
+        /// Read the bearer token from stdin instead of argv (needs
+        /// `--machine --secret-stdin`; the GUI's way to add a token remote).
+        #[arg(long)]
+        token_stdin: bool,
     },
 
     /// Remove a remote repository
@@ -70,6 +204,27 @@ pub enum RemoteSubcommand {
         name: String,
     },
 
+    /// List a directory of a remote repository without cloning
+    LsTree {
+        /// Remote name
+        #[arg(value_name = "REMOTE")]
+        remote: String,
+
+        /// Directory to list (default: repository root)
+        #[arg(value_name = "PATH")]
+        path: Option<String>,
+
+        /// Ref to list (branch, tag or commit; default: the server's default branch)
+        #[arg(long, value_name = "REF")]
+        r#ref: Option<String>,
+    },
+
+    /// Administer repositories hosted on a server (admin only)
+    Repos {
+        #[command(subcommand)]
+        action: ReposAction,
+    },
+
     /// Set URL for a remote
     SetUrl {
         /// Remote name
@@ -86,6 +241,87 @@ pub enum RemoteSubcommand {
     },
 }
 
+/// Which server `remote repos` talks to.
+#[derive(Parser, Debug)]
+pub struct ReposTarget {
+    /// Remote whose server to administer (default: origin)
+    #[arg(long, value_name = "NAME")]
+    pub remote: Option<String>,
+
+    /// Server URL (scheme://host[:port]); overrides --remote
+    #[arg(long, value_name = "URL")]
+    pub server: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ReposAction {
+    /// List hosted repositories
+    List(ReposTarget),
+
+    /// Create an empty hosted repository
+    Create {
+        #[command(flatten)]
+        target: ReposTarget,
+
+        /// Repository name
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+
+    /// Unregister a hosted repository
+    Delete {
+        #[command(flatten)]
+        target: ReposTarget,
+
+        /// Repository name
+        #[arg(value_name = "NAME")]
+        name: String,
+
+        /// Delete even if the repository is not empty
+        #[arg(long)]
+        force: bool,
+
+        /// Confirm the deletion (required with --machine)
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+impl ReposAction {
+    fn target(&self) -> &ReposTarget {
+        match self {
+            ReposAction::List(t) => t,
+            ReposAction::Create { target, .. } | ReposAction::Delete { target, .. } => target,
+        }
+    }
+}
+
+/// Resolve the server origin and credentials for `remote repos`.
+async fn repos_client(target: &ReposTarget) -> Result<(String, mediagit_protocol::ProtocolClient)> {
+    if let Some(url) = &target.server {
+        let origin = crate::repo::remote_origin(url).ok_or_else(|| {
+            output::CodedError::new(
+                "invalid_args",
+                format!("--server '{url}' is not a valid URL (need scheme://host[:port])"),
+            )
+        })?;
+        let (creds, _) = crate::repo::resolve_credentials_for_origin(&origin);
+        let client = mediagit_protocol::ProtocolClient::new(origin.clone()).with_credentials(creds);
+        return Ok((origin, client));
+    }
+    let repo_root = find_repo_root()?;
+    let config = Config::load(&repo_root).await?;
+    let name = target.remote.as_deref().unwrap_or("origin");
+    let url = config
+        .resolve_remote_url(name)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let origin = crate::repo::remote_origin(&url)
+        .ok_or_else(|| anyhow::anyhow!("remote '{name}' URL '{url}' is not a valid URL"))?;
+    let (creds, _) = crate::repo::resolve_credentials_tiered(&repo_root, &config, name);
+    let client = mediagit_protocol::ProtocolClient::new(origin.clone()).with_credentials(creds);
+    Ok((origin, client))
+}
+
 impl RemoteCmd {
     pub async fn execute(&self) -> Result<()> {
         match &self.command {
@@ -94,15 +330,100 @@ impl RemoteCmd {
                 url,
                 fetch,
                 token,
-            } => self.add_remote(name, url, *fetch, token.clone()).await,
+                token_stdin,
+            } => {
+                self.add_remote(name, url, *fetch, token.clone(), *token_stdin)
+                    .await
+            }
             RemoteSubcommand::Remove { name } => self.remove_remote(name).await,
             RemoteSubcommand::List { verbose } => self.list_remotes(*verbose).await,
             RemoteSubcommand::Rename { old_name, new_name } => {
                 self.rename_remote(old_name, new_name).await
             }
             RemoteSubcommand::Show { name } => self.show_remote(name).await,
+            RemoteSubcommand::LsTree {
+                remote,
+                path,
+                r#ref,
+            } => {
+                self.ls_tree(remote, path.as_deref().unwrap_or(""), r#ref.as_deref())
+                    .await
+            }
             RemoteSubcommand::SetUrl { name, url, push } => self.set_url(name, url, *push).await,
+            RemoteSubcommand::Repos { action } => self.repos(action).await,
         }
+    }
+
+    async fn repos(&self, action: &ReposAction) -> Result<()> {
+        // Deleting a hosted repository cannot be undone: confirm before any I/O.
+        if let ReposAction::Delete {
+            name, yes: false, ..
+        } = action
+        {
+            output::ensure_interactive("repository delete confirmation (pass --yes)")?;
+            if !output::can_prompt() {
+                anyhow::bail!("not a terminal; pass --yes to delete '{name}'");
+            }
+            let confirmed = dialoguer::Confirm::new()
+                .with_prompt(format!("Delete hosted repository '{name}'?"))
+                .default(false)
+                .interact()?;
+            if !confirmed {
+                anyhow::bail!("cancelled");
+            }
+        }
+        let (origin, client) = repos_client(action.target()).await?;
+        match action {
+            ReposAction::List(_) => {
+                let repos = client.list_repos().await?;
+                if output::machine_mode() {
+                    return output::emit_ok(&HostedReposReport {
+                        server: origin,
+                        repos: repos.into_iter().map(hosted).collect(),
+                    });
+                }
+                for r in &repos {
+                    println!("{}\t{}\t{}", r.name, r.size_bytes, r.last_modified);
+                }
+            }
+            ReposAction::Create { name, .. } => {
+                let repo = client.create_repo(name).await?;
+                if output::machine_mode() {
+                    return output::emit_ok(&HostedRepoActionReport {
+                        action: "create".into(),
+                        server: origin,
+                        name: repo.name.clone(),
+                        repo: Some(hosted(repo)),
+                        deleted: false,
+                        storage_retained: false,
+                        backend: None,
+                    });
+                }
+                println!("{} Created repository '{}'", style("✓").green(), repo.name);
+            }
+            ReposAction::Delete { name, force, .. } => {
+                let res = client.delete_repo(name, *force).await?;
+                if output::machine_mode() {
+                    return output::emit_ok(&HostedRepoActionReport {
+                        action: "delete".into(),
+                        server: origin,
+                        name: name.clone(),
+                        repo: None,
+                        deleted: res.deleted,
+                        storage_retained: res.storage_retained,
+                        backend: Some(res.backend),
+                    });
+                }
+                println!("{} Deleted repository '{}'", style("✓").green(), name);
+                if res.storage_retained {
+                    output::warning(&format!(
+                        "the {} storage backend keeps the repository's data; remove it there to reclaim space",
+                        res.backend
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     async fn add_remote(
@@ -111,8 +432,30 @@ impl RemoteCmd {
         url: &str,
         fetch: bool,
         token: Option<String>,
+        token_stdin: bool,
     ) -> Result<()> {
         let repo_root = find_repo_root()?;
+
+        // A token on argv shows up in process listings; machine mode takes
+        // secrets from stdin only (`mediagit auth login --secret-stdin`).
+        if output::machine_mode() && token.is_some() {
+            return Err(output::CodedError::new(
+                "invalid_args",
+                "--token puts a secret in argv; use --token-stdin with --secret-stdin instead",
+            )
+            .into());
+        }
+        let token = if token_stdin {
+            match output::read_secret_line("remote token")? {
+                Some(t) => Some(t.to_string()),
+                None => {
+                    output::ensure_interactive("remote token (--machine --secret-stdin)")?;
+                    anyhow::bail!("--token-stdin needs --machine and --secret-stdin");
+                }
+            }
+        } else {
+            token
+        };
 
         // Validate remote name
         if name.is_empty() {
@@ -134,35 +477,46 @@ impl RemoteCmd {
         let mut remote_config = mediagit_config::RemoteConfig::new(url);
         remote_config.fetch = Some(url.to_string());
         remote_config.push = Some(url.to_string());
-        if let Some(token) = token.filter(|t| !t.trim().is_empty()) {
-            remote_config.token = Some(token);
-        }
-
         config.remotes.insert(name.to_string(), remote_config);
+
+        // The token goes to the OS keychain, keyed by the remote's origin;
+        // config.toml keeps no secret. Fails before anything is saved.
+        if let Some(token) = token.filter(|t| !t.trim().is_empty()) {
+            crate::repo::store_remote_token(&config, name, &token)?;
+        }
 
         // Save config
         config.save(&repo_root)?;
 
-        println!(
-            "{} Added remote '{}' → {}",
-            style("✓").green(),
-            style(name).yellow(),
-            style(url).cyan()
-        );
-
-        if fetch {
+        if !output::machine_mode() {
             println!(
-                "{} Fetching from '{}'...",
-                style("→").cyan(),
-                style(name).yellow()
-            );
-            // Future enhancement: implement standalone fetch (pull command already works)
-            println!(
-                "{} Standalone fetch coming soon - use 'pull' for now",
-                style("ℹ").blue()
+                "{} Added remote '{}' → {}",
+                style("✓").green(),
+                style(name).yellow(),
+                style(url).cyan()
             );
         }
 
+        // `-f`: fetch every branch, like `git remote add -f`. The remote stays
+        // added when the fetch fails; the error says so and exits non-zero.
+        if fetch {
+            super::fetch::FetchCmd {
+                remote: Some(name.to_string()),
+                branch: None,
+                all: true,
+                prune: false,
+                quiet: false,
+                verbose: false,
+                embedded: true,
+            }
+            .execute()
+            .await
+            .map_err(|e| e.context(format!("remote '{name}' was added, but the fetch failed")))?;
+        }
+
+        if output::machine_mode() {
+            return emit_remotes(&config);
+        }
         Ok(())
     }
 
@@ -177,11 +531,18 @@ impl RemoteCmd {
             anyhow::bail!("No such remote: '{}'", name);
         }
 
+        // The saved sign-in lives in the OS keychain keyed by server and is
+        // shared with other projects and `auth login`: keep it here.
+        // `auth logout` removes it.
         // Remove remote
         config.remove_remote(name);
 
         // Save config
         config.save(&repo_root)?;
+
+        if output::machine_mode() {
+            return emit_remotes(&config);
+        }
 
         println!(
             "{} Removed remote '{}'",
@@ -195,6 +556,10 @@ impl RemoteCmd {
     async fn list_remotes(&self, verbose: bool) -> Result<()> {
         let repo_root = find_repo_root()?;
         let config = Config::load(&repo_root).await?;
+
+        if output::machine_mode() {
+            return emit_remotes(&config);
+        }
 
         if config.remotes.is_empty() {
             if verbose {
@@ -262,6 +627,10 @@ impl RemoteCmd {
         // Save config
         config.save(&repo_root)?;
 
+        if output::machine_mode() {
+            return emit_remotes(&config);
+        }
+
         println!(
             "{} Renamed remote '{}' → '{}'",
             style("✓").green(),
@@ -281,6 +650,45 @@ impl RemoteCmd {
             .remotes
             .get(name)
             .ok_or_else(|| anyhow::anyhow!("No such remote: '{}'", name))?;
+
+        if output::machine_mode() {
+            let remote_url = remote.url.clone();
+            let mut report = RemoteShowReport {
+                name: name.to_string(),
+                fetch_url: remote.fetch.clone().unwrap_or_else(|| remote.url.clone()),
+                push_url: remote.push.clone().unwrap_or_else(|| remote.url.clone()),
+                reachable: false,
+                error: None,
+                head_branch: None,
+                branches: Vec::new(),
+            };
+            match self
+                .fetch_remote_info(&repo_root, &config, name, &remote_url)
+                .await
+            {
+                Ok((head, branches)) => {
+                    report.reachable = true;
+                    report.head_branch = head;
+                    report.branches = branches
+                        .iter()
+                        .map(|b| b.strip_prefix("refs/heads/").unwrap_or(b).to_string())
+                        .collect();
+                }
+                Err(e) => {
+                    report.error = Some(format!("{e:#}"));
+                    let dir = repo_root.join(".mediagit/refs/remotes").join(name);
+                    // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- local CLI arg (remote name)
+                    if let Ok(entries) = std::fs::read_dir(&dir) {
+                        report.branches = entries
+                            .flatten()
+                            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                            .collect();
+                        report.branches.sort();
+                    }
+                }
+            }
+            return output::emit_ok(&report);
+        }
 
         // Display remote information
         println!("{}", style(format!("* remote {}", name)).yellow().bold());
@@ -346,6 +754,84 @@ impl RemoteCmd {
         Ok(())
     }
 
+    async fn ls_tree(&self, remote: &str, path: &str, ref_name: Option<&str>) -> Result<()> {
+        let path = path.trim_matches('/');
+        if !path.is_empty() {
+            super::download::validate_no_path_traversal(path)?;
+        }
+        let repo_root = find_repo_root()?;
+        let config = Config::load(&repo_root).await?;
+        let remote_url = config
+            .resolve_remote_url(remote)
+            .map_err(|e| anyhow::anyhow!("{}", e))?;
+
+        // Same credential handling as fetch: tiered resolve, retry once on a
+        // 401 that came from a stale keychain entry, remember what worked.
+        let (mut credentials, cred_source) =
+            crate::repo::resolve_credentials_tiered(&repo_root, &config, remote);
+        let list = |creds: mediagit_protocol::Credentials| {
+            let remote_url = remote_url.clone();
+            async move {
+                let client =
+                    mediagit_protocol::ProtocolClient::new(remote_url).with_credentials(creds);
+                let ref_name = match ref_name {
+                    Some(r) => r.to_string(),
+                    None => super::download::default_remote_ref(&client).await?,
+                };
+                let listing = client.list_tree(path, &ref_name).await?;
+                anyhow::Ok((ref_name, listing))
+            }
+        };
+        let (ref_name, listing) = match list(credentials.clone()).await {
+            Ok(r) => r,
+            Err(e) if crate::repo::invalidate_on_unauthorized(&config, remote, cred_source, &e) => {
+                credentials = crate::repo::resolve_credentials(&repo_root, &config, remote);
+                list(credentials.clone()).await?
+            }
+            Err(e) => return Err(e),
+        };
+        crate::repo::remember_credentials(&config, remote, &credentials);
+
+        let entries: Vec<LsTreeEntryReport> = listing
+            .entries
+            .iter()
+            .map(|e| LsTreeEntryReport {
+                name: e.name.clone(),
+                path: if path.is_empty() {
+                    e.name.clone()
+                } else {
+                    format!("{path}/{}", e.name)
+                },
+                kind: if e.entry_type == "tree" {
+                    "dir"
+                } else {
+                    "file"
+                }
+                .into(),
+                size: e.size,
+                oid: e.oid.clone(),
+            })
+            .collect();
+
+        if output::machine_mode() {
+            return output::emit_ok(&LsTreeReport {
+                remote: remote.to_string(),
+                ref_name,
+                path: path.to_string(),
+                entries,
+            });
+        }
+        for (e, raw) in entries.iter().zip(&listing.entries) {
+            println!(
+                "{}\t{}\t{}",
+                raw.entry_type,
+                e.size.map_or("-".to_string(), |s| s.to_string()),
+                e.path
+            );
+        }
+        Ok(())
+    }
+
     /// Fetch remote info (HEAD branch and list of branches). Attaches
     /// credentials the same way every other remote command does
     /// (`crate::repo::resolve_credentials`) — previously built with no
@@ -407,27 +893,36 @@ impl RemoteCmd {
             .ok_or_else(|| anyhow::anyhow!("No such remote: '{}'", name))?;
 
         // Update URL
+        let human = !output::machine_mode();
         if push {
             remote.push = Some(url.to_string());
-            println!(
-                "{} Changed push URL for '{}' → {}",
-                style("✓").green(),
-                style(name).yellow(),
-                style(url).cyan()
-            );
+            if human {
+                println!(
+                    "{} Changed push URL for '{}' → {}",
+                    style("✓").green(),
+                    style(name).yellow(),
+                    style(url).cyan()
+                );
+            }
         } else {
             remote.fetch = Some(url.to_string());
             remote.url = url.to_string(); // Also update main URL
-            println!(
-                "{} Changed fetch URL for '{}' → {}",
-                style("✓").green(),
-                style(name).yellow(),
-                style(url).cyan()
-            );
+            if human {
+                println!(
+                    "{} Changed fetch URL for '{}' → {}",
+                    style("✓").green(),
+                    style(name).yellow(),
+                    style(url).cyan()
+                );
+            }
         }
 
         // Save config
         config.save(&repo_root)?;
+
+        if output::machine_mode() {
+            return emit_remotes(&config);
+        }
 
         Ok(())
     }
