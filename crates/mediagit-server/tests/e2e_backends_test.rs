@@ -475,130 +475,146 @@ async fn test_local_backend_multiple_media_types() {
 // MinIO (S3) Backend Tests
 // ============================================================================
 
-#[tokio::test]
+// The AWS-SDK backends share one process-wide HTTP pool (http_pool::shared), and
+// pooled connections die with the runtime that opened them. Production has one
+// runtime, so run every pool-touching test on one shared runtime, not one per test.
+static RT: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Failed to build shared runtime")
+});
+
+#[test]
 #[ignore] // Requires MinIO Docker container
-async fn test_minio_backend_complete_flow() {
-    // Create temporary directory for RefDatabase
-    let temp_dir = TempDir::new().expect("Failed to create temp dir");
-    let refs_path = temp_dir.path().join("refs");
-    fs::create_dir_all(&refs_path).await.unwrap();
+fn test_minio_backend_complete_flow() {
+    RT.block_on(async {
+        // Create temporary directory for RefDatabase
+        let temp_dir = TempDir::new().expect("Failed to create temp dir");
+        let refs_path = temp_dir.path().join("refs");
+        fs::create_dir_all(&refs_path).await.unwrap();
 
-    // Create MinIO backend
-    let backend = MinIOBackend::new(
-        "http://localhost:9000",
-        "mediagit-test",
-        "minioadmin",
-        "minioadmin",
-    )
-    .await
-    .expect("Failed to create MinIO backend");
-
-    let storage_arc: Arc<dyn StorageBackend> = Arc::new(backend);
-    let odb = ObjectDatabase::new(Arc::clone(&storage_arc), 1000);
-    let refdb = RefDatabase::new(&refs_path);
-
-    // Test with image file
-    let test_data = read_test_file("freepik__talk__71826.jpeg").await;
-    let oid = odb.write(ObjectType::Blob, &test_data).await.unwrap();
-
-    // Create ref
-    let main_ref = Ref::new_direct("refs/heads/main".to_string(), oid);
-    refdb.write(&main_ref).await.unwrap();
-
-    // Verify object retrieval
-    let retrieved = odb.read(&oid).await.unwrap();
-    assert_eq!(retrieved, test_data);
-
-    // Verify ref retrieval
-    let read_ref = refdb.read("refs/heads/main").await.unwrap();
-    assert_eq!(read_ref.oid, Some(oid));
-
-    // Cleanup
-    storage_arc
-        .delete(&format!("objects/{}", oid.to_hex()))
+        // Create MinIO backend
+        let backend = MinIOBackend::new(
+            "http://localhost:9000",
+            "mediagit-test",
+            "minioadmin",
+            "minioadmin",
+        )
         .await
-        .unwrap();
-    storage_arc.delete("refs/heads/main").await.unwrap();
+        .expect("Failed to create MinIO backend");
+
+        let storage_arc: Arc<dyn StorageBackend> = Arc::new(backend);
+        let odb = ObjectDatabase::new(Arc::clone(&storage_arc), 1000);
+        let refdb = RefDatabase::new(&refs_path);
+
+        // Test with image file
+        let test_data = read_test_file("freepik__talk__71826.jpeg").await;
+        let oid = odb.write(ObjectType::Blob, &test_data).await.unwrap();
+
+        // Create ref
+        let main_ref = Ref::new_direct("refs/heads/main".to_string(), oid);
+        refdb.write(&main_ref).await.unwrap();
+
+        // Verify object retrieval
+        let retrieved = odb.read(&oid).await.unwrap();
+        assert_eq!(retrieved, test_data);
+
+        // Verify ref retrieval
+        let read_ref = refdb.read("refs/heads/main").await.unwrap();
+        assert_eq!(read_ref.oid, Some(oid));
+
+        // Cleanup
+        storage_arc
+            .delete(&format!("objects/{}", oid.to_hex()))
+            .await
+            .unwrap();
+        storage_arc.delete("refs/heads/main").await.unwrap();
+    })
 }
 
-#[tokio::test]
+#[test]
 #[ignore] // Requires MinIO
-async fn test_minio_backend_large_video() {
-    let backend = MinIOBackend::new(
-        "http://localhost:9000",
-        "mediagit-test",
-        "minioadmin",
-        "minioadmin",
-    )
-    .await
-    .expect("Failed to create MinIO backend");
-
-    let storage_arc: Arc<dyn StorageBackend> = Arc::new(backend);
-    let odb = ObjectDatabase::new(Arc::clone(&storage_arc), 1000);
-
-    // Test with video file
-    let video_data = read_test_file("101394-video-720.mp4").await;
-    let oid = odb.write(ObjectType::Blob, &video_data).await.unwrap();
-
-    // Verify retrieval
-    let retrieved = odb.read(&oid).await.unwrap();
-    assert_eq!(retrieved.len(), video_data.len());
-    assert_eq!(retrieved, video_data);
-
-    // Cleanup
-    storage_arc
-        .delete(&format!("objects/{}", oid.to_hex()))
+fn test_minio_backend_large_video() {
+    RT.block_on(async {
+        let backend = MinIOBackend::new(
+            "http://localhost:9000",
+            "mediagit-test",
+            "minioadmin",
+            "minioadmin",
+        )
         .await
-        .unwrap();
+        .expect("Failed to create MinIO backend");
+
+        let storage_arc: Arc<dyn StorageBackend> = Arc::new(backend);
+        let odb = ObjectDatabase::new(Arc::clone(&storage_arc), 1000);
+
+        // Test with video file
+        let video_data = read_test_file("101394-video-720.mp4").await;
+        let oid = odb.write(ObjectType::Blob, &video_data).await.unwrap();
+
+        // Verify retrieval
+        let retrieved = odb.read(&oid).await.unwrap();
+        assert_eq!(retrieved.len(), video_data.len());
+        assert_eq!(retrieved, video_data);
+
+        // Cleanup
+        storage_arc
+            .delete(&format!("objects/{}", oid.to_hex()))
+            .await
+            .unwrap();
+    })
 }
 
-#[tokio::test]
+#[test]
 #[ignore] // Requires MinIO
-async fn test_minio_concurrent_uploads() {
-    let backend = MinIOBackend::new(
-        "http://localhost:9000",
-        "mediagit-test",
-        "minioadmin",
-        "minioadmin",
-    )
-    .await
-    .expect("Failed to create MinIO backend");
-
-    let storage_arc: Arc<dyn StorageBackend> = Arc::new(backend);
-    let odb = Arc::new(ObjectDatabase::new(Arc::clone(&storage_arc), 1000));
-
-    // Read test file once
-    let test_data = read_test_file("freepik__talk__71826.jpeg").await;
-
-    // Concurrent uploads
-    let mut handles = vec![];
-    for i in 0..5 {
-        let odb_clone = Arc::clone(&odb);
-        let data = test_data.clone();
-        let handle = tokio::spawn(async move {
-            let oid = odb_clone.write(ObjectType::Blob, &data).await.unwrap();
-            (i, oid)
-        });
-        handles.push(handle);
-    }
-
-    // Collect results
-    let mut oids = Vec::new();
-    for handle in handles {
-        let (_i, oid) = handle.await.unwrap();
-        oids.push(oid);
-    }
-
-    // All should produce the same OID (content-addressed)
-    for oid in &oids[1..] {
-        assert_eq!(*oid, oids[0]);
-    }
-
-    // Cleanup
-    storage_arc
-        .delete(&format!("objects/{}", oids[0].to_hex()))
+fn test_minio_concurrent_uploads() {
+    RT.block_on(async {
+        let backend = MinIOBackend::new(
+            "http://localhost:9000",
+            "mediagit-test",
+            "minioadmin",
+            "minioadmin",
+        )
         .await
-        .unwrap();
+        .expect("Failed to create MinIO backend");
+
+        let storage_arc: Arc<dyn StorageBackend> = Arc::new(backend);
+        let odb = Arc::new(ObjectDatabase::new(Arc::clone(&storage_arc), 1000));
+
+        // Read test file once
+        let test_data = read_test_file("freepik__talk__71826.jpeg").await;
+
+        // Concurrent uploads
+        let mut handles = vec![];
+        for i in 0..5 {
+            let odb_clone = Arc::clone(&odb);
+            let data = test_data.clone();
+            let handle = tokio::spawn(async move {
+                let oid = odb_clone.write(ObjectType::Blob, &data).await.unwrap();
+                (i, oid)
+            });
+            handles.push(handle);
+        }
+
+        // Collect results
+        let mut oids = Vec::new();
+        for handle in handles {
+            let (_i, oid) = handle.await.unwrap();
+            oids.push(oid);
+        }
+
+        // All should produce the same OID (content-addressed)
+        for oid in &oids[1..] {
+            assert_eq!(*oid, oids[0]);
+        }
+
+        // Cleanup
+        storage_arc
+            .delete(&format!("objects/{}", oids[0].to_hex()))
+            .await
+            .unwrap();
+    })
 }
 
 // ============================================================================
