@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Validated by two consecutive SCALE QA campaigns on the same binaries
 (`20261201-ga-080rc1-12` and `-13`: 330 gates each, 329 pass, 0 failures, 1 skip)
-and the live desktop campaign `qalive-080rc1-2` (85 cases, all pass).
+and the live desktop campaign `qalive-080rc1-2` (85 cases, all pass). A later
+security patch bump (`url` 2.5.9, `cookie` 0.18.3) was re-checked on rebuilt
+binaries: the workspace tests, GA phases 01, 06 and 07 on every backend
+(`reclear-080rc1-1`: 119 gates, 118 pass, 0 failures, 1 skip), the remote and
+robustness live cases (`reclear-qalive-1`: 13 of 13) and the real-app e2e suite.
 
 The headline is the **MediaGit desktop app** (preview). It drives the same
 `mediagit` program as the command line, so nothing it does is different from the
