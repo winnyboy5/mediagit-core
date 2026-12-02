@@ -1930,6 +1930,66 @@ mod tests {
         assert_eq!(data, content);
     }
 
+    /// Storage wrapper whose ranged reads under `packs/` return garbage, so a
+    /// pack that was written can never be read back.
+    #[derive(Debug)]
+    struct CorruptPackReads {
+        inner: Arc<dyn StorageBackend>,
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for CorruptPackReads {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.inner.get(key).await
+        }
+        async fn get_range(&self, key: &str, offset: u64, len: u64) -> anyhow::Result<Vec<u8>> {
+            let mut bytes = self.inner.get_range(key, offset, len).await?;
+            if key.starts_with("packs/") {
+                bytes.iter_mut().for_each(|b| *b ^= 0xFF);
+            }
+            Ok(bytes)
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.inner.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.inner.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.inner.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.inner.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.inner.head(key).await
+        }
+    }
+
+    /// T0b: repack must read the pack back before deleting the loose copy.
+    #[tokio::test]
+    async fn repack_keeps_loose_when_pack_unreadable() {
+        let inner = Arc::new(MockBackend::new());
+        let storage: Arc<dyn StorageBackend> = Arc::new(CorruptPackReads {
+            inner: inner.clone(),
+        });
+        let odb = ObjectDatabase::new(storage, 100);
+        let oid = odb
+            .write(ObjectType::Blob, b"object whose pack copy is unreadable")
+            .await
+            .unwrap();
+
+        let stats = odb.repack(0, true).await.unwrap();
+        assert_eq!(
+            stats.loose_objects_removed, 0,
+            "unverified pack: keep loose"
+        );
+        assert!(
+            inner.exists(&oid.to_hex()).await.unwrap(),
+            "loose copy must survive an unreadable pack"
+        );
+    }
+
     /// QA-006b: `put_compressed_chunk` must decompress + hash-verify the
     /// payload against its declared chunk_id before persisting anything.
     #[tokio::test]

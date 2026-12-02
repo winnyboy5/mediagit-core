@@ -949,6 +949,12 @@ impl ObjectDatabase {
             if remove_loose {
                 let mut removed = 0;
                 for oid in &packed_oids {
+                    // Read back before deleting: only a pack copy that
+                    // verifies may replace the loose one.
+                    if !self.packed_copy_is_intact(oid).await {
+                        warn!(oid = %oid, "Packed copy failed read-back; keeping loose object");
+                        continue;
+                    }
                     // Use oid.to_hex() for consistency - LocalBackend handles path sharding
                     let object_key = oid.to_hex();
                     match self.storage.delete(&object_key).await {
@@ -961,6 +967,10 @@ impl ObjectDatabase {
                     }
                 }
                 for chunk_id in &legacy_packed_chunk_oids {
+                    if !self.packed_copy_is_intact(chunk_id).await {
+                        warn!(chunk_id = %chunk_id, "Packed chunk failed read-back; keeping loose chunk");
+                        continue;
+                    }
                     let chunk_key = format!("chunks/{}", chunk_id.to_hex());
                     match self.storage.delete(&chunk_key).await {
                         Err(e) => {
