@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { CircleCheck, Ellipsis, PanelRight } from 'lucide-vue-next'
 import Button from '@/components/Button.vue'
 import DropdownMenu from '@/components/DropdownMenu.vue'
@@ -22,6 +22,11 @@ import SaveDock from './changes/SaveDock.vue'
 
 const repo = useRepoStore()
 const changes = useChangesStore()
+const router = useRouter()
+function openIdentity() {
+  changes.error = null
+  void router.push('/settings/general')
+}
 const shell = useShellStore()
 const undo = useUndoStore()
 // Discard asks first: the dialog names every file. A new (never saved) file is deleted.
@@ -100,6 +105,7 @@ const MODES = [
     <template v-else>
       <div v-if="changes.error" class="banner" role="alert">
         <span>{{ changes.error.message }}</span>
+        <Button v-if="changes.error.code === 'author_missing'" size="sm" variant="secondary" @click="openIdentity">Open Settings</Button>
         <Button size="sm" variant="ghost" @click="changes.error = null">Dismiss</Button>
       </div>
 

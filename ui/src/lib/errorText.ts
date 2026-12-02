@@ -39,6 +39,7 @@ const TABLE: Record<string, Entry> = {
   input_required: { text: 'This step needs an answer the app cannot ask for. Run it from the command line instead.', retry: false },
   wrong_passphrase: { text: 'That passphrase did not unlock the repository. Check it and try again.', retry: false, own: true },
   would_conflict: { text: 'This copy clashes with changes already on that branch, so nothing was changed. Switch to that branch and copy there to choose what to keep.', retry: false },
+  author_missing: { text: 'Add your name and email before saving. Every version records who saved it, and that cannot be changed later. Open Settings to add them.', retry: false },
   empty_commit: { text: 'Nothing would change: those changes are already here. Pick a different version.', retry: false },
   invalid_args: { text: 'Those options do not fit together. Change them and try again.', retry: false, own: true },
   invalid_argument: { text: 'The app refused something you entered. Check it and try again.', retry: false, own: true },
@@ -73,17 +74,21 @@ const REASONS = new Set(['conflict', 'request_rejected', 'not_signed_in'])
 
 export function plainError(code: string, message: string, details?: string | null): ErrorView {
   const raw = (message ?? '').trim()
+  // CLI errors often lead with one plain sentence, then a blank line and terminal
+  // instructions: the lead says what failed, so show it rather than a generic line.
+  let lead = raw.split(/\r?\n\s*\r?\n/)[0]!.trim()
+  if (lead !== raw) lead = lead.charAt(0).toUpperCase() + lead.slice(1)
   const known = TABLE[code]
   let text: string
   let retry: boolean
   if (known) {
     retry = known.retry
-    text = known.own && looksPlain(raw) ? tidy(raw, REASONS.has(code)) : known.text
+    text = known.own && looksPlain(lead) ? tidy(lead, REASONS.has(code)) : known.text
     if (code === 'not_signed_in' && !/sign in/i.test(text)) text += ' Sign in and try again.'
   } else {
     // An unknown code: a short plain message is shown as it is, never the code.
     retry = true
-    text = looksPlain(raw) ? tidy(raw) : GENERIC
+    text = looksPlain(lead) ? tidy(lead) : GENERIC
   }
   const parts = [details?.trim(), raw].filter((p): p is string => !!p && p !== text)
   return { text, details: [...new Set(parts)].join('\n'), retry }

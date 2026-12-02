@@ -11,7 +11,7 @@ const CODES = [
   'request_rejected', 'server_error', 'request_failed', 'permission_denied', 'file_in_use', 'already_exists',
   'disk_full', 'needs_input', 'invalid_args', 'keychain_unavailable', 'empty_commit', 'json_unsupported',
   'internal', 'error', 'cli_not_found', 'spawn_failed', 'protocol', 'contract_mismatch', 'invalid_argument',
-  'cancelled', 'input_required', 'setup_failed', 'start_failed', 'wrong_passphrase', 'unknown', 'E_SOMETHING_NEW',
+  'cancelled', 'input_required', 'author_missing', 'setup_failed', 'start_failed', 'wrong_passphrase', 'unknown', 'E_SOMETHING_NEW',
 ]
 const RAW = 'POST /admin/repos failed with status: 400 Bad Request'
 const FORBIDDEN = [/\bempty_commit\b/, /\bE_[A-Z_]+\b/, /failed with status/, /\b[1-5]\d\d (Bad|Not|Internal|Conflict|Forbidden|Unauthorized)/, /^error$/i]
@@ -37,6 +37,22 @@ describe('plainError', () => {
     const v = plainError('error', RAW)
     expect(v.text).not.toContain('status')
     expect(v.details).toBe(RAW)
+  })
+
+  it('a CLI error with terminal instructions shows its lead sentence, not a generic line', () => {
+    const msg = 'cannot rename: a branch named "main" already exists.\n\nPick another name:\n\n  mediagit branch rename x y'
+    const v = plainError('error', msg)
+    expect(v.text).toBe('Cannot rename: a branch named "main" already exists.')
+    expect(v.details).toBe(msg)
+  })
+
+  it('a missing author identity says to add it in Settings', () => {
+    const v = plainError('author_missing', 'cannot commit: author identity is not configured.\n\nSet it once:\n\n  mediagit config set author.name "Your Name"')
+    expect(v.text).toMatch(/name and email/)
+    expect(v.text).toMatch(/Settings/)
+    expect(v.text).not.toMatch(/mediagit config/)
+    expect(v.details).toContain('mediagit config set author.name')
+    expect(v.retry).toBe(false)
   })
 
   it('a 401 with a server reason shows the reason and the sign-in action, not the CLI hint', () => {

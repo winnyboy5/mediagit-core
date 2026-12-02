@@ -441,6 +441,15 @@ fn config_set_author_unblocks_commit() {
         .failure()
         .stderr(predicate::str::contains("mediagit config set author.name"));
 
+    // The desktop app keys its "add your name in Settings" message on this code.
+    let out = bare()
+        .args(["--machine", "commit", "-m", "Attempt"])
+        .current_dir(temp_dir.path())
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["error"]["code"], "author_missing", "{v}");
+
     bare()
         .arg("config")
         .arg("set")

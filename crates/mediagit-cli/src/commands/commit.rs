@@ -364,8 +364,12 @@ impl CommitCmd {
 
             match (name, email) {
                 (Some(n), Some(e)) => (n, e),
-                _ => anyhow::bail!(
-                    "cannot commit: author identity is not configured.\n\n\
+                // Coded so the desktop app can point to Settings instead of a
+                // generic failure.
+                _ => {
+                    return Err(crate::output::CodedError::new(
+                        "author_missing",
+                        "cannot commit: author identity is not configured.\n\n\
                      Commit authorship cannot be changed afterwards, so MediaGit \
                      will not guess it.\n\n\
                      Set it once:\n\n\
@@ -374,8 +378,10 @@ impl CommitCmd {
                      or for a single command:\n\n\
                      \x20\x20MEDIAGIT_AUTHOR_NAME=\"Your Name\" \
                      MEDIAGIT_AUTHOR_EMAIL=\"you@example.com\" mediagit commit ...\n\n\
-                     or pass --author \"Your Name <you@example.com>\"."
-                ),
+                     or pass --author \"Your Name <you@example.com>\".",
+                    )
+                    .into());
+                }
             }
         };
 
