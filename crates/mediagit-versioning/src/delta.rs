@@ -15,6 +15,21 @@
 //! varint(result_size)
 //! [zstd-compressed target using base as raw dictionary]
 //! ```
+//!
+//! The ZP (prefix) format references the base as a zstd prefix instead of a
+//! dictionary, so matches reach across the whole base (long-distance
+//! matching, window up to 2^27):
+//!
+//! ```text
+//! [0x5A, 0x50] magic ("ZP")
+//! u8 version (1)
+//! varint(base_size)
+//! varint(result_size)
+//! [zstd frame of target, base as refPrefix, content checksum on]
+//! ```
+//!
+//! zstd cannot tell a wrong prefix from the right one, so callers that know
+//! the expected object id must use [`DeltaDecoder::apply_verified`].
 
 /// Magic bytes identifying zstd-dict delta format
 const ZSTD_DICT_MAGIC: [u8; 2] = [0x5A, 0x44]; // "ZD"
@@ -66,6 +81,19 @@ const XOR_PLANES_VERSION: u8 = 1;
 /// cheap level is enough.
 const XOR_PLANES_ZSTD_LEVEL: i32 = 3;
 
+/// Magic bytes identifying the prefix delta format
+const PREFIX_MAGIC: [u8; 2] = [0x5A, 0x50]; // "ZP"
+
+/// Only ZP wire version this build reads and writes.
+const PREFIX_VERSION: u8 = 1;
+
+/// zstd level for the ZP payload (measured in the container spike).
+const PREFIX_ZSTD_LEVEL: i32 = 3;
+
+/// Largest window ZP encodes or decodes: base and result are each capped at
+/// `PREALLOC_LIMIT` (2^26), so `base + target` fits in 2^27.
+const PREFIX_WINDOW_LOG_MAX: u32 = 27;
+
 /// Which codec produced a delta's payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DeltaCodec {
@@ -73,6 +101,8 @@ enum DeltaCodec {
     ZstdDict,
     /// `target ^ base`, byte-plane split with stride `w` at `phase`, zstd ("XP")
     XorPlanes { w: u8, phase: u8 },
+    /// target compressed with the base as a zstd refPrefix ("ZP")
+    Prefix,
 }
 
 /// Delta encoding result
@@ -100,6 +130,10 @@ impl Delta {
                 bytes.extend_from_slice(&XOR_PLANES_MAGIC);
                 bytes.extend_from_slice(&[XOR_PLANES_VERSION, w, phase]);
             }
+            DeltaCodec::Prefix => {
+                bytes.extend_from_slice(&PREFIX_MAGIC);
+                bytes.push(PREFIX_VERSION);
+            }
         }
         encode_varint(&mut bytes, self.base_size as u64);
         encode_varint(&mut bytes, self.result_size as u64);
@@ -126,8 +160,17 @@ impl Delta {
             }
             codec = DeltaCodec::XorPlanes { w, phase };
             pos = 5;
+        } else if data.len() >= 2 && data[..2] == PREFIX_MAGIC {
+            if data.len() < 3 {
+                anyhow::bail!("Invalid ZP delta: truncated header");
+            }
+            if data[2] != PREFIX_VERSION {
+                anyhow::bail!("Unsupported ZP delta version {}", data[2]);
+            }
+            codec = DeltaCodec::Prefix;
+            pos = 3;
         } else {
-            anyhow::bail!("Invalid delta format: missing ZD or XP magic bytes");
+            anyhow::bail!("Invalid delta format: missing ZD, XP or ZP magic bytes");
         }
 
         let base_size = decode_varint(data, &mut pos)? as usize;
@@ -251,6 +294,53 @@ impl DeltaEncoder {
         }
     }
 
+    /// Encode with the ZP codec: the target compressed with the base as a
+    /// zstd refPrefix (level 3, long-distance matching, content checksum).
+    ///
+    /// `None` when base or target exceeds `PREALLOC_LIMIT` (the decoder
+    /// rejects those) or zstd fails; the caller then stores the object whole.
+    pub fn encode_prefix(base: &[u8], target: &[u8]) -> Option<Delta> {
+        if base.len() > PREALLOC_LIMIT || target.len() > PREALLOC_LIMIT {
+            return None;
+        }
+        let zstd_data = if target.is_empty() {
+            Vec::new()
+        } else {
+            Self::compress_with_prefix(base, target).ok()?
+        };
+        let compression_ratio = zstd_data.len() as f64 / target.len().max(1) as f64;
+        Some(Delta {
+            base_size: base.len(),
+            result_size: target.len(),
+            compression_ratio,
+            codec: DeltaCodec::Prefix,
+            zstd_data,
+        })
+    }
+
+    fn compress_with_prefix(base: &[u8], target: &[u8]) -> anyhow::Result<Vec<u8>> {
+        use zstd::zstd_safe::{CCtx, CParameter};
+        let window_log = (base.len() + target.len())
+            .next_power_of_two()
+            .trailing_zeros()
+            .clamp(10, PREFIX_WINDOW_LOG_MAX);
+        let mut c = CCtx::create();
+        let zerr = |c: usize| anyhow::anyhow!("zstd: {}", zstd::zstd_safe::get_error_name(c));
+        c.set_parameter(CParameter::CompressionLevel(PREFIX_ZSTD_LEVEL))
+            .map_err(zerr)?;
+        c.set_parameter(CParameter::WindowLog(window_log))
+            .map_err(zerr)?;
+        c.set_parameter(CParameter::EnableLongDistanceMatching(true))
+            .map_err(zerr)?;
+        c.set_parameter(CParameter::ChecksumFlag(true))
+            .map_err(zerr)?;
+        c.ref_prefix(base).map_err(zerr)?;
+        let mut out: Vec<u8> = Vec::with_capacity(zstd::zstd_safe::compress_bound(target.len()));
+        c.compress2(&mut out, target).map_err(zerr)?;
+        out.shrink_to_fit();
+        Ok(out)
+    }
+
     /// Compress target using base as zstd dictionary
     fn compress_with_dict(base: &[u8], target: &[u8]) -> anyhow::Result<Vec<u8>> {
         let mut encoder = zstd::bulk::Compressor::with_dictionary(zstd_dict_level(), base)?;
@@ -275,6 +365,12 @@ impl DeltaDecoder {
         }
 
         if delta.zstd_data.is_empty() {
+            if delta.codec == DeltaCodec::Prefix && delta.result_size != 0 {
+                anyhow::bail!(
+                    "ZP delta has no payload for result_size {}",
+                    delta.result_size
+                );
+            }
             return Ok(Vec::new());
         }
 
@@ -295,8 +391,76 @@ impl DeltaDecoder {
             return Ok(out);
         }
 
+        if delta.codec == DeltaCodec::Prefix {
+            return Self::apply_prefix(base, delta);
+        }
+
         decompress_exact(&delta.zstd_data, base, delta.result_size)
             .map_err(|e| anyhow::anyhow!("Failed to decompress zstd-dict delta: {}", e))
+    }
+
+    /// `apply`, then BLAKE3 the output against `expected`. zstd cannot detect
+    /// a wrong prefix, so every ZP decode that feeds a read or another delta
+    /// must go through here. A mismatch is a hard error, never raw bytes.
+    pub fn apply_verified(
+        base: &[u8],
+        delta: &Delta,
+        expected: &crate::Oid,
+    ) -> anyhow::Result<Vec<u8>> {
+        let out = Self::apply(base, delta)?;
+        let got = crate::Oid::hash(&out);
+        if got != *expected {
+            anyhow::bail!("Delta output hash mismatch: expected {expected}, got {got}");
+        }
+        Ok(out)
+    }
+
+    /// ZP decode into one preallocated `result_size` buffer.
+    fn apply_prefix(base: &[u8], delta: &Delta) -> anyhow::Result<Vec<u8>> {
+        use zstd::zstd_safe::{DCtx, DParameter, InBuffer, OutBuffer};
+        if delta.base_size != base.len() {
+            anyhow::bail!(
+                "ZP delta base size mismatch: delta expects {}, got {}",
+                delta.base_size,
+                base.len()
+            );
+        }
+        if base.len() > PREALLOC_LIMIT || delta.result_size > PREALLOC_LIMIT {
+            anyhow::bail!(
+                "ZP delta base {} / result {} exceeds the {} byte cap",
+                base.len(),
+                delta.result_size,
+                PREALLOC_LIMIT
+            );
+        }
+        let zerr = |c: usize| anyhow::anyhow!("zstd: {}", zstd::zstd_safe::get_error_name(c));
+        let mut d = DCtx::create();
+        d.set_parameter(DParameter::WindowLogMax(PREFIX_WINDOW_LOG_MAX))
+            .map_err(zerr)?;
+        d.ref_prefix(base).map_err(zerr)?;
+        let mut out = vec![0u8; delta.result_size];
+        let mut input = InBuffer::around(&delta.zstd_data);
+        let mut output = OutBuffer::around(&mut out[..]);
+        loop {
+            let (in_before, out_before) = (input.pos, output.pos());
+            let hint = d.decompress_stream(&mut output, &mut input).map_err(zerr)?;
+            if hint == 0 {
+                break;
+            }
+            if input.pos == in_before && output.pos() == out_before {
+                anyhow::bail!("ZP delta frame is truncated or longer than result_size");
+            }
+        }
+        if input.pos != delta.zstd_data.len() || output.pos() != delta.result_size {
+            anyhow::bail!(
+                "ZP delta size mismatch: produced {} of {} bytes, consumed {} of {}",
+                output.pos(),
+                delta.result_size,
+                input.pos,
+                delta.zstd_data.len()
+            );
+        }
+        Ok(out)
     }
 }
 
@@ -676,5 +840,152 @@ mod tests {
         let xp = DeltaEncoder::encode_xor_planes(&base, &target, 4, 0).to_bytes();
         let zd = DeltaEncoder::encode(&base, &target).to_bytes();
         assert!(xp.len() < zd.len(), "xp {} vs zd {}", xp.len(), zd.len());
+    }
+
+    // ---- ZP (refPrefix) codec ----
+
+    fn xorshift_bytes(seed: u64, n: usize) -> Vec<u8> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect()
+    }
+
+    fn similar_pair(n: usize) -> (Vec<u8>, Vec<u8>) {
+        let base = xorshift_bytes(7, n);
+        let mut target = base.clone();
+        target[n / 3..n / 3 + 500].fill(0xAB);
+        target.splice(n / 2..n / 2, xorshift_bytes(9, 1000));
+        (base, target)
+    }
+
+    /// Forge a ZP delta from raw header fields and a payload.
+    fn forge_zp(base_size: u64, result_size: u64, payload: &[u8]) -> Delta {
+        let mut b = vec![0x5A, 0x50, 1];
+        encode_varint(&mut b, base_size);
+        encode_varint(&mut b, result_size);
+        b.extend_from_slice(payload);
+        Delta::from_bytes(&b).unwrap()
+    }
+
+    #[test]
+    fn zp_roundtrip() {
+        let (big_base, big_target) = similar_pair(4 * 1024 * 1024);
+        let cases: [(&[u8], &[u8]); 5] = [
+            (b"", b""),
+            (b"base", b""),
+            (b"", b"x"),
+            (b"a", b"b"),
+            (&big_base, &big_target),
+        ];
+        for (base, target) in cases {
+            let delta = DeltaEncoder::encode_prefix(base, target).expect("within caps");
+            let wire = Delta::from_bytes(&delta.to_bytes()).unwrap();
+            assert_eq!(DeltaDecoder::apply(base, &wire).unwrap(), target);
+        }
+        let delta = DeltaEncoder::encode_prefix(&big_base, &big_target).unwrap();
+        assert!(
+            delta.to_bytes().len() < big_target.len() / 50,
+            "prefix must dedupe"
+        );
+    }
+
+    #[test]
+    fn zp_wrong_base_fails() {
+        let (base, target) = similar_pair(64 * 1024);
+        let delta = DeltaEncoder::encode_prefix(&base, &target).unwrap();
+        let mut longer = base.clone();
+        longer.push(0);
+        assert!(
+            DeltaDecoder::apply(&longer, &delta).is_err(),
+            "other version"
+        );
+        assert!(
+            DeltaDecoder::apply(&base[..base.len() - 1], &delta).is_err(),
+            "truncated base"
+        );
+    }
+
+    #[test]
+    fn zp_decode_with_wrong_base_is_hash_error() {
+        let (base, target) = similar_pair(64 * 1024);
+        let delta = DeltaEncoder::encode_prefix(&base, &target).unwrap();
+        let oid = crate::Oid::hash(&target);
+        assert_eq!(
+            DeltaDecoder::apply_verified(&base, &delta, &oid).unwrap(),
+            target
+        );
+        // Same length, different bytes: the size guard cannot see it.
+        let mut wrong = base.clone();
+        wrong[100] ^= 0xFF;
+        assert!(DeltaDecoder::apply_verified(&wrong, &delta, &oid).is_err());
+        // Right base, wrong expectation: the BLAKE3 check itself must fire.
+        let err =
+            DeltaDecoder::apply_verified(&base, &delta, &crate::Oid::hash(b"other")).unwrap_err();
+        assert!(err.to_string().contains("hash mismatch"), "{err}");
+    }
+
+    #[test]
+    fn zp_truncated_frame_fails() {
+        let (base, target) = similar_pair(64 * 1024);
+        let mut bytes = DeltaEncoder::encode_prefix(&base, &target)
+            .unwrap()
+            .to_bytes();
+        bytes.truncate(bytes.len() - 20);
+        let delta = Delta::from_bytes(&bytes).unwrap();
+        assert!(DeltaDecoder::apply(&base, &delta).is_err());
+    }
+
+    #[test]
+    fn zp_bad_version_fails() {
+        let mut bytes = DeltaEncoder::encode_prefix(b"base", b"target")
+            .unwrap()
+            .to_bytes();
+        bytes[2] = 2;
+        assert!(Delta::from_bytes(&bytes).is_err());
+    }
+
+    #[test]
+    fn zp_result_size_over_cap_rejected() {
+        let delta = forge_zp(4, 65 * 1024 * 1024, &[1, 2, 3]);
+        let err = DeltaDecoder::apply(b"base", &delta).unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
+    }
+
+    #[test]
+    fn zp_base_over_cap_rejected() {
+        let base = vec![0u8; 65 * 1024 * 1024];
+        let delta = forge_zp(base.len() as u64, 4, &[1, 2, 3]);
+        let err = DeltaDecoder::apply(&base, &delta).unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
+    }
+
+    #[test]
+    fn zp_window_bomb_rejected() {
+        // Hand-built zstd frame: no single-segment flag, window descriptor
+        // 0xA8 = windowLog 31, one raw block "abc". Decoding it unbounded
+        // would reserve a 2 GiB window for 12 bytes of input.
+        let frame = [
+            0x28, 0xB5, 0x2F, 0xFD, 0x00, 0xA8, 0x19, 0x00, 0x00, b'a', b'b', b'c',
+        ];
+        let delta = forge_zp(0, 3, &frame);
+        assert!(DeltaDecoder::apply(b"", &delta).is_err());
+    }
+
+    #[test]
+    fn zp_corrupt_payload_fails() {
+        let (base, target) = similar_pair(64 * 1024);
+        let mut bytes = DeltaEncoder::encode_prefix(&base, &target)
+            .unwrap()
+            .to_bytes();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xFF;
+        let delta = Delta::from_bytes(&bytes).unwrap();
+        assert!(DeltaDecoder::apply(&base, &delta).is_err());
     }
 }
