@@ -1659,6 +1659,31 @@ mod tests {
         assert_eq!(resolved, oid);
     }
 
+    /// T0a: a packed delta is encoded against the PLAINTEXT base, so a reader
+    /// with no cache must decode the stored base before applying it. The old
+    /// repack test passed only because `write` cached the plaintext.
+    #[tokio::test]
+    async fn repacked_delta_reads_from_fresh_odb() {
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 100);
+        let base: Vec<u8> = b"quarterly report body, mostly unchanged. ".repeat(400);
+        let mut revised = base.clone();
+        revised.extend_from_slice(b"APPENDED TAIL");
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
+        odb.seed_similarity_from_blob(&base_oid, "report.txt")
+            .await
+            .unwrap();
+        let stats = odb.repack(0, true).await.unwrap();
+        assert!(stats.delta_objects > 0, "delta branch must run");
+
+        // Loose copies gone, or the fresh read would never touch the pack.
+        assert!(!storage.exists(&revised_oid.to_hex()).await.unwrap());
+        let fresh = ObjectDatabase::with_smart_compression(storage, 100);
+        assert_eq!(fresh.read(&base_oid).await.unwrap(), base);
+        assert_eq!(fresh.read(&revised_oid).await.unwrap(), revised);
+    }
+
     /// `MEDIAGIT_REPACK_CHUNKS` is a process-global env var, but `cargo test`
     /// runs test functions from this file concurrently on separate threads
     /// within the same process. Every test below that sets/reads it must

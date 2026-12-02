@@ -310,6 +310,22 @@ async fn a_plain_object_database_seals_once_the_process_is_keyed() {
         revised,
         "the packed delta must still reconstruct, i.e. the pack reader unseals"
     );
+    // T0a: the same through a fresh ODB (empty cache), so the pack reader
+    // itself must open the sealed base before applying the delta.
+    // The loose copies must be gone, or the fresh read never touches the pack.
+    assert!(
+        !pack_storage.exists(&revised_oid.to_hex()).await.unwrap(),
+        "loose copy survived repack: the fresh read would not exercise the pack"
+    );
+    let fresh = ObjectDatabase::new(pack_storage.clone(), 100);
+    assert_eq!(
+        fresh
+            .read(&revised_oid)
+            .await
+            .expect("fresh packed delta read"),
+        revised,
+        "a cold reader must decode the sealed base before applying the delta"
+    );
 }
 
 /// Enough varied content to cross the chunking threshold and produce several

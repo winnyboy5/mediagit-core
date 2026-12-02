@@ -2226,16 +2226,20 @@ impl ObjectDatabase {
             let mut last_err = None;
             let mut all_integrity = true;
             for loc in &locs {
-                let compressed_data = match self.read_packed_payload(loc, oid).await {
-                    Ok(d) => d,
-                    Err(e) => {
-                        warn!(pack = %loc.pack_key, error = %e, "Packed entry read failed");
-                        all_integrity = false;
-                        last_err = Some(e);
-                        continue;
-                    }
-                };
-                match self.decode_packed(compressed_data, loc, oid).await {
+                let (compressed_data, already_plain) =
+                    match self.read_packed_payload(loc, oid).await {
+                        Ok(d) => d,
+                        Err(e) => {
+                            warn!(pack = %loc.pack_key, error = %e, "Packed entry read failed");
+                            all_integrity = false;
+                            last_err = Some(e);
+                            continue;
+                        }
+                    };
+                match self
+                    .decode_packed(compressed_data, already_plain, loc, oid)
+                    .await
+                {
                     Ok(data) => return Ok(data),
                     Err(e) => last_err = Some(e),
                 }
@@ -2259,15 +2263,10 @@ impl ObjectDatabase {
         Ok(data)
     }
 
-    /// Decompress a packed payload and verify it hashes to `oid`.
-    async fn decode_packed(
-        &self,
-        compressed_data: Vec<u8>,
-        loc: &crate::odb::PackLocation,
-        oid: &Oid,
-    ) -> anyhow::Result<Vec<u8>> {
-        // Decompress the object data (pack stores compressed data)
-        let data = if let Some(smart_comp) = &self.smart_compressor {
+    /// Decompress a packed entry's payload. On failure it returns the raw
+    /// bytes, leaving the caller's BLAKE3 check to reject them.
+    async fn decompress_packed_lossy(&self, compressed_data: Vec<u8>) -> Vec<u8> {
+        if let Some(smart_comp) = &self.smart_compressor {
             match decompress_typed_blocking(smart_comp.clone(), compressed_data.clone()).await {
                 Ok(d) => d,
                 Err(_) => {
@@ -2289,6 +2288,22 @@ impl ObjectDatabase {
             }
         } else {
             compressed_data
+        }
+    }
+
+    /// Decompress a packed payload and verify it hashes to `oid`.
+    /// `already_plain`: a delta result, which is plaintext already.
+    async fn decode_packed(
+        &self,
+        compressed_data: Vec<u8>,
+        already_plain: bool,
+        loc: &crate::odb::PackLocation,
+        oid: &Oid,
+    ) -> anyhow::Result<Vec<u8>> {
+        let data = if already_plain {
+            compressed_data
+        } else {
+            self.decompress_packed_lossy(compressed_data).await
         };
 
         // Verify integrity
@@ -2331,7 +2346,7 @@ impl ObjectDatabase {
         &self,
         loc: &crate::odb::PackLocation,
         oid: &Oid,
-    ) -> anyhow::Result<Vec<u8>> {
+    ) -> anyhow::Result<(Vec<u8>, bool)> {
         const ENTRY_HEADER: usize = 5; // 1 type byte + 4 size bytes
         const DELTA_HEADER: usize = 5 + 32; // "DELTA" + base oid
         const MAX_DELTA_CHAIN_DEPTH: usize = 10;
@@ -2364,13 +2379,37 @@ impl ObjectDatabase {
                 anyhow::bail!("Invalid packed entry for {} in {}", oid, loc.pack_key);
             }
             let mut data = entry[ENTRY_HEADER..].to_vec();
+            if deltas.is_empty() {
+                return Ok((data, false));
+            }
+            // Deltas are encoded against the PLAINTEXT base, so decode the
+            // stored base first. Never fall back to raw bytes: a delta applied
+            // to undecoded bytes is never a valid base.
+            data = if let Some(smart_comp) = &self.smart_compressor {
+                match decompress_typed_blocking(smart_comp.clone(), data.clone()).await {
+                    Ok(d) => d,
+                    Err(_) => decompress_blocking(self.compressor.clone(), data).await?,
+                }
+            } else if self.compression_enabled {
+                decompress_blocking(self.compressor.clone(), data).await?
+            } else if data.len() >= 2 && data[0] == 0x78 {
+                // Uncompressed repo: a 0x78 start is only a zlib guess, and
+                // raw text is a legitimate base. Not a silent fallback: a wrong
+                // base makes the final BLAKE3 check on the reassembled object fail.
+                match decompress_blocking(self.compressor.clone(), data.clone()).await {
+                    Ok(d) => d,
+                    Err(_) => data,
+                }
+            } else {
+                data
+            };
             // Apply deltas base-first. The delta bytes may be sealed at rest.
             for sealed in deltas.iter().rev() {
                 let raw = mediagit_compression::open_at_rest(sealed)?;
                 let delta = crate::delta::Delta::from_bytes(&raw)?;
                 data = crate::delta::DeltaDecoder::apply(&data, &delta)?;
             }
-            return Ok(data);
+            return Ok((data, true));
         }
     }
 
