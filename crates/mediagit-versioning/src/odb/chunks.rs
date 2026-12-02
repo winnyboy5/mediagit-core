@@ -3544,6 +3544,36 @@ impl ObjectDatabase {
         self.storage.head(&chunk_key).await.ok().flatten()
     }
 
+    /// Decompress a stored chunk payload and return the id its bytes hash to.
+    pub(super) async fn hash_compressed_chunk(
+        &self,
+        chunk_id: &Oid,
+        data: &[u8],
+    ) -> anyhow::Result<Oid> {
+        Ok(if let Some(smart_comp) = &self.smart_compressor {
+            decompress_typed_hash_blocking(smart_comp.clone(), data.to_vec())
+                .await
+                .map_err(|e| anyhow::anyhow!("Chunk {} failed to decompress: {}", chunk_id, e))?
+        } else {
+            let decompressed = match CompressionAlgorithm::detect(data) {
+                CompressionAlgorithm::None => data.to_vec(),
+                _ => decompress_blocking(self.compressor.clone(), data.to_vec())
+                    .await
+                    .map_err(|e| {
+                        anyhow::anyhow!("Chunk {} failed to decompress: {}", chunk_id, e)
+                    })?,
+            };
+            Oid::hash(&decompressed)
+        })
+    }
+
+    /// Does a stored chunk payload decompress to bytes that hash to `chunk_id`?
+    pub(super) async fn chunk_hashes_to_id(&self, chunk_id: &Oid, data: &[u8]) -> bool {
+        self.hash_compressed_chunk(chunk_id, data)
+            .await
+            .is_ok_and(|h| h == *chunk_id)
+    }
+
     /// Store raw compressed chunk data (no compression)
     ///
     /// Used when receiving pre-compressed chunks from remote. Decompresses
@@ -3569,21 +3599,7 @@ impl ObjectDatabase {
         // clone never takes would be a bad trade. `clone` builds its ODB with
         // `with_smart_compression` (`clone.rs:149,414` -> `core.rs:165`, which
         // sets `Some` unconditionally), so the streaming arm is the clone path.
-        let computed = if let Some(smart_comp) = &self.smart_compressor {
-            decompress_typed_hash_blocking(smart_comp.clone(), data.to_vec())
-                .await
-                .map_err(|e| anyhow::anyhow!("Chunk {} failed to decompress: {}", chunk_id, e))?
-        } else {
-            let decompressed = match CompressionAlgorithm::detect(data) {
-                CompressionAlgorithm::None => data.to_vec(),
-                _ => decompress_blocking(self.compressor.clone(), data.to_vec())
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!("Chunk {} failed to decompress: {}", chunk_id, e)
-                    })?,
-            };
-            Oid::hash(&decompressed)
-        };
+        let computed = self.hash_compressed_chunk(chunk_id, data).await?;
         if computed != *chunk_id {
             anyhow::bail!(
                 "Chunk integrity check failed for chunk {}: expected {}, computed {} — refusing to store",

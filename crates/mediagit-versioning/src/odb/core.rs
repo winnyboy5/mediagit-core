@@ -836,8 +836,11 @@ impl ObjectDatabase {
                         {
                             drop(detector);
 
-                            // Try to read base and create delta
-                            if let Ok(base_data) = self.read(&base_oid).await {
+                            // The pack reader resolves a delta base only inside
+                            // the same pack, so the base must be packed with it.
+                            if !objects_to_pack.contains(&base_oid) {
+                                debug!(oid = %oid, base = %base_oid, "Delta base is not in this pack; storing whole");
+                            } else if let Ok(base_data) = self.read(&base_oid).await {
                                 let delta = DeltaEncoder::encode(&base_data, &data);
                                 let delta_data = delta.to_bytes();
 
@@ -904,6 +907,9 @@ impl ObjectDatabase {
         let mut legacy_packed_chunk_oids = Vec::new();
         for chunk_id in legacy_chunks_to_pack {
             match self.get_compressed_chunk(chunk_id).await {
+                Ok(compressed) if !self.chunk_hashes_to_id(chunk_id, &compressed).await => {
+                    warn!(chunk_id = %chunk_id, "Loose chunk does not hash to its id; not packing");
+                }
                 Ok(compressed) => {
                     total_original_size += compressed.len() as u64;
                     pack_writer.add_object(*chunk_id, ObjectType::Blob, &compressed);
@@ -1064,6 +1070,10 @@ impl ObjectDatabase {
                     continue;
                 }
             };
+            if !self.chunk_hashes_to_id(chunk_id, &compressed).await {
+                warn!(chunk_id = %chunk_id, "Loose chunk does not hash to its id; not packing");
+                continue;
+            }
 
             if writer.is_none() {
                 writer = Some(

@@ -1990,6 +1990,75 @@ mod tests {
         );
     }
 
+    /// T0c: a delta base that is not in the new pack makes the delta
+    /// unreadable (the pack reader resolves bases inside the same pack only).
+    #[tokio::test]
+    async fn repack_does_not_delta_against_base_in_another_pack() {
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+        let base: Vec<u8> = b"quarterly report body, mostly unchanged. ".repeat(400);
+        let mut revised = base.clone();
+        revised.extend_from_slice(b"APPENDED TAIL");
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        odb.repack(0, true).await.unwrap(); // base now lives only in pack 1
+
+        let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
+        odb.seed_similarity_from_blob(&base_oid, "report.txt")
+            .await
+            .unwrap();
+        let stats = odb.repack(0, true).await.unwrap();
+        assert_eq!(stats.delta_objects, 0, "base is outside the new pack");
+
+        let fresh = ObjectDatabase::new(storage, 100);
+        assert_eq!(fresh.read(&revised_oid).await.unwrap(), revised);
+    }
+
+    /// T0c: a loose chunk whose bytes do not hash to its id must not be packed,
+    /// in each `MEDIAGIT_REPACK_CHUNKS` mode (separate tests so one mode's
+    /// failure cannot hide the other).
+    #[allow(clippy::await_holding_lock)]
+    async fn assert_corrupt_loose_chunk_skipped(mode: &str) {
+        let _env_lock = REPACK_CHUNKS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("MEDIAGIT_REPACK_CHUNKS", mode) };
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+        let chunk_id = Oid::hash(b"the bytes this id claims");
+        let wrong = odb.compressor.compress(b"different bytes").unwrap();
+        storage
+            .put(&format!("chunks/{}", chunk_id.to_hex()), &wrong)
+            .await
+            .unwrap();
+
+        let stats = odb.repack(0, true).await.unwrap();
+        assert_eq!(stats.objects_packed, 0, "mode {mode}: corrupt chunk packed");
+        assert!(
+            storage
+                .exists(&format!("chunks/{}", chunk_id.to_hex()))
+                .await
+                .unwrap(),
+            "mode {mode}: corrupt loose chunk must stay"
+        );
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("MEDIAGIT_REPACK_CHUNKS") };
+    }
+
+    #[tokio::test]
+    // Deliberately holds the env lock across awaits (see REPACK_CHUNKS_ENV_LOCK).
+    #[allow(clippy::await_holding_lock)]
+    async fn repack_skips_corrupt_loose_chunk_mode_0() {
+        assert_corrupt_loose_chunk_skipped("0").await;
+    }
+
+    #[tokio::test]
+    // Deliberately holds the env lock across awaits (see REPACK_CHUNKS_ENV_LOCK).
+    #[allow(clippy::await_holding_lock)]
+    async fn repack_skips_corrupt_loose_chunk_mode_1() {
+        assert_corrupt_loose_chunk_skipped("1").await;
+    }
+
     /// QA-006b: `put_compressed_chunk` must decompress + hash-verify the
     /// payload against its declared chunk_id before persisting anything.
     #[tokio::test]
