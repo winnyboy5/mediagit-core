@@ -1971,47 +1971,7 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
 
     // Step 5: Repack loose objects if requested
     if opts.repack {
-        if !opts.quiet {
-            println!("\n{} Repacking loose objects...", style("→").cyan());
-        }
-
-        // Create ODB for repack operation. Loose objects are written via
-        // `with_smart_compression` (zstd/brotli/zlib) by add/commit, so the
-        // repack reader must use the same compressor — `ObjectDatabase::new`
-        // is plain-zlib-only and fails to decompress every zstd/brotli loose
-        // object, silently packing 0 objects.
-        use mediagit_versioning::ObjectDatabase;
-        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
-
-        match odb.repack(opts.max_pack_size, !opts.dry_run).await {
-            Ok(repack_stats) => {
-                if !opts.quiet {
-                    println!(
-                        "{} Packed {} objects into pack file ({} deltas)",
-                        style("✓").green(),
-                        repack_stats.objects_packed,
-                        repack_stats.delta_objects
-                    );
-                    println!(
-                        "   Pack size: {}, Saved: {}",
-                        GcStats::format_bytes(repack_stats.pack_size),
-                        GcStats::format_bytes(repack_stats.bytes_saved)
-                    );
-                    if repack_stats.loose_objects_removed > 0 {
-                        println!(
-                            "   Removed {} loose objects",
-                            repack_stats.loose_objects_removed
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                if !opts.quiet {
-                    println!("{} Repack failed: {}", style("✗").red(), e);
-                }
-                stats.errors.push(format!("Repack error: {}", e));
-            }
-        }
+        repack_step(&storage, opts, &mut stats).await;
     }
 
     // Step 8: Bitmap maintenance (M3, #2b) — regenerate branch-tip bitmaps,
@@ -2045,6 +2005,61 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
     Ok(stats)
 }
 
+/// `gc --repack`. A dry run (CLI flag, GUI Preview) writes nothing: repack
+/// would put a pack before any delete decision.
+async fn repack_step(storage: &Arc<dyn StorageBackend>, opts: &GcOptions, stats: &mut GcStats) {
+    if opts.dry_run {
+        if !opts.quiet {
+            println!(
+                "\n{} Dry run: skipping repack (it would write a pack)",
+                style("ℹ").blue()
+            );
+        }
+        return;
+    }
+    if !opts.quiet {
+        println!("\n{} Repacking loose objects...", style("→").cyan());
+    }
+
+    // Create ODB for repack operation. Loose objects are written via
+    // `with_smart_compression` (zstd/brotli/zlib) by add/commit, so the
+    // repack reader must use the same compressor — `ObjectDatabase::new`
+    // is plain-zlib-only and fails to decompress every zstd/brotli loose
+    // object, silently packing 0 objects.
+    use mediagit_versioning::ObjectDatabase;
+    let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+
+    match odb.repack(opts.max_pack_size, true).await {
+        Ok(repack_stats) => {
+            if !opts.quiet {
+                println!(
+                    "{} Packed {} objects into pack file ({} deltas)",
+                    style("✓").green(),
+                    repack_stats.objects_packed,
+                    repack_stats.delta_objects
+                );
+                println!(
+                    "   Pack size: {}, Saved: {}",
+                    GcStats::format_bytes(repack_stats.pack_size),
+                    GcStats::format_bytes(repack_stats.bytes_saved)
+                );
+                if repack_stats.loose_objects_removed > 0 {
+                    println!(
+                        "   Removed {} loose objects",
+                        repack_stats.loose_objects_removed
+                    );
+                }
+            }
+        }
+        Err(e) => {
+            if !opts.quiet {
+                println!("{} Repack failed: {}", style("✗").red(), e);
+            }
+            stats.errors.push(format!("Repack error: {}", e));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2060,6 +2075,39 @@ mod tests {
         let missing = Oid::hash(b"manifest that vanished");
         let err = gc.reachable_chunk_ids(&[missing]).await.unwrap_err();
         assert!(err.to_string().contains("aborting gc"), "{err}");
+    }
+
+    /// `gc --dry-run --repack` (and the GUI Preview, which sends `--dry-run`)
+    /// must write nothing: no pack, and the loose set unchanged.
+    #[tokio::test]
+    async fn gc_dry_run_repack_writes_no_pack() {
+        let storage: Arc<dyn StorageBackend> = Arc::new(mediagit_storage::mock::MockBackend::new());
+        let odb = mediagit_versioning::ObjectDatabase::with_smart_compression(storage.clone(), 100);
+        let oid = odb
+            .write(ObjectType::Blob, b"loose object a preview must not pack")
+            .await
+            .unwrap();
+        let opts = GcOptions {
+            dry_run: true,
+            repack: true,
+            quiet: true,
+            ..Default::default()
+        };
+        repack_step(&storage, &opts, &mut GcStats::default()).await;
+        assert!(
+            storage.list_objects("packs/").await.unwrap().is_empty(),
+            "dry run wrote a pack"
+        );
+        assert!(storage.exists(&oid.to_hex()).await.unwrap());
+
+        // Control: without dry run the same call does pack, so the assertion
+        // above is measuring the dry-run guard and not an empty repack.
+        let opts = GcOptions {
+            dry_run: false,
+            ..opts
+        };
+        repack_step(&storage, &opts, &mut GcStats::default()).await;
+        assert!(!storage.list_objects("packs/").await.unwrap().is_empty());
     }
 
     /// A backend that cannot report age (every cloud backend before 0.6.1)
