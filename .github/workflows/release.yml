@@ -87,7 +87,7 @@ jobs:
 
           # macOS Apple Silicon
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             archive-name: mediagit-${{ needs.plan.outputs.version }}-aarch64-macos.tar.gz
 
           # Windows x86_64
