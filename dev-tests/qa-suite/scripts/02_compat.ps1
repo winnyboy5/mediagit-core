@@ -1,9 +1,9 @@
-# 02_compat.ps1 - wire/persisted-format freeze gate (J4).
-# Clones+fscks the compat fixture at dev-tests/compat-fixture/repo, whose
-# bytes were produced once, at the format-freeze commit, by that build's release
-# binary. A future build that can no longer read those bytes (a pack/manifest/
-# chunk-delta/LAYOUT format regression) fails fsck here instead of silently
-# breaking clones of pre-freeze repositories. See docs/FORMATS.md sec 11-12.
+# 02_compat.ps1 - persisted-format gate (J4).
+# Fscks the compat fixture at dev-tests/compat-fixture/repo. The fixture is
+# regenerated in the same commit as any persisted-format change (see its
+# README), by the build that makes the change. A build that can no longer read
+# those bytes (a pack/manifest/chunk-delta/LAYOUT/ZP format regression) fails
+# fsck here instead of silently breaking existing repositories.
 #
 # fsck is the enforceable half (it parses every persisted format); the wire/clone
 # transfer path is exercised continuously by 06_remote against live repos.

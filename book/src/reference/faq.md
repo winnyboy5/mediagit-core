@@ -75,6 +75,8 @@ For `.safetensors` checkpoints there is an experimental opt-in mode, `MEDIAGIT_T
 
 Delta chains are capped at depth 10 to prevent slow reads.
 
+`mediagit gc --repack` adds one more step. It stores older versions of a file as differences from the next newer version, and keeps the newest version whole. This runs only when you ask for it, never on `add`. Every read of such a version is checked against its hash. `push` and `clone` send whole objects.
+
 ---
 
 ## Does MediaGit work with Git?

@@ -11,11 +11,11 @@ Last regenerated for the ZP delta entry in packs (`gc --repack`).
 
 ## What it holds
 
-`repo/.mediagit/` is a real local MediaGit repository (3 commits of a 6 MB chunked
-safetensors file and a small text file, edited across versions, then `gc --repack`), deliberately built to contain one instance of each
-persisted format:
+`repo/.mediagit/` is a real local MediaGit repository: 3 commits of a 6 MB
+chunked safetensors file and a small text file, edited across versions, then
+`gc --repack`. It is built to contain one instance of each persisted format:
 
-| Format | Where | Frozen contract (FORMATS.md) |
+| Format | Where | Spec (`docs/FORMATS.md` section, local-only) |
 |---|---|---|
 | Pack v3 (13-byte header, `PACK` sig, `PackKind` byte) | `objects/repo/packs/*.pack` | §2 |
 | ZP v1 delta in pack (`DELTA` + base oid + `ZP` + version 1 + zstd frame) | `objects/repo/packs/pa/pack-*.pack` | `delta.rs` |

@@ -260,12 +260,12 @@ Over time, unreachable objects accumulate (orphaned by branch deletion, rebases,
 ### What Gets Collected
 - Objects not reachable from any branch or tag
 - Dangling blobs from incomplete operations
-- Long delta chains (recompressed)
+- Unreachable delta objects
 
 ### GC Process
 1. **Mark Phase**: Traverse from all refs, mark reachable objects
 2. **Sweep Phase**: Delete unmarked objects
-3. **Repack Phase**: Optimize delta chains, recompress
+3. **Repack Phase** (only with `--repack`): move loose objects into a pack and store older versions as differences from the next newer version
 
 ### Safety
 - Dry-run mode to preview deletions (`mediagit gc --dry-run`)
