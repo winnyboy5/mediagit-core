@@ -1008,7 +1008,8 @@ pub(crate) mod delta;
 pub struct RepackStats {
     /// Number of loose objects found
     pub loose_objects_found: usize,
-    /// Number of objects successfully packed
+    /// Number of objects in the new pack. This includes `carried_objects`,
+    /// which came from rewritten old packs and were not loose.
     pub objects_packed: usize,
     /// Number of objects stored as deltas
     pub delta_objects: usize,
@@ -1018,6 +1019,13 @@ pub struct RepackStats {
     pub bytes_saved: u64,
     /// Number of loose objects removed
     pub loose_objects_removed: usize,
+    /// Objects copied into the new pack from old packs that were rewritten
+    pub carried_objects: usize,
+    /// Old whole-object packs replaced by the new pack
+    pub packs_rewritten: usize,
+    /// Problems the caller should show, in plain words (for example an old
+    /// pack that was kept because the read-back check failed)
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1844,11 +1852,10 @@ mod tests {
     }
 
     /// T6: a legacy pack (`MEDIAGIT_REPACK_CHUNKS=0`) holds chunk entries. The
-    /// rewrite carries them into the new pack and every chunk still reads back.
-    #[tokio::test]
-    // Deliberately holds the env lock across awaits (see REPACK_CHUNKS_ENV_LOCK).
+    /// rewrite carries them into the new pack byte for byte, without a
+    /// decompress and recompress, and every chunk still reads back.
     #[allow(clippy::await_holding_lock)]
-    async fn rewrite_legacy_pack_with_chunks() {
+    async fn assert_legacy_chunks_survive_rewrite(smart: bool) {
         let _env_lock = REPACK_CHUNKS_ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -1856,15 +1863,32 @@ mod tests {
         unsafe { std::env::set_var("MEDIAGIT_REPACK_CHUNKS", "0") };
 
         let storage = Arc::new(MockBackend::new());
-        let odb = ObjectDatabase::new(storage, 100);
+        let mk = || {
+            if smart {
+                ObjectDatabase::with_smart_compression(storage.clone(), 100)
+            } else {
+                ObjectDatabase::new(storage.clone(), 100)
+            }
+        };
+        let odb = mk();
         let mut chunks = Vec::new();
         for i in 0..3u8 {
             let content = vec![i + 1; 4096 + i as usize * 31];
             let id = Oid::hash(&content);
-            let compressed = odb.compressor.compress(&content).unwrap();
+            let compressed = if smart {
+                odb.smart_compressor
+                    .as_ref()
+                    .unwrap()
+                    .compress_typed(&content, mediagit_compression::ObjectType::Unknown)
+                    .unwrap()
+            } else {
+                odb.compressor.compress(&content).unwrap()
+            };
             odb.put_compressed_chunk(&id, &compressed).await.unwrap();
-            chunks.push((id, content));
+            chunks.push((id, content, compressed));
         }
+        // A whole object in the same legacy pack gives the rewrite a reason to run.
+        let a = odb.write(ObjectType::Blob, b"older version").await.unwrap();
         odb.repack(0, true).await.unwrap();
         let packs = |keys: Vec<String>| -> Vec<String> {
             keys.into_iter().filter(|k| k.ends_with(".pack")).collect()
@@ -1872,22 +1896,39 @@ mod tests {
         let old = packs(odb.storage.list_objects("packs/").await.unwrap());
         assert_eq!(old.len(), 1);
 
-        let a = odb.write(ObjectType::Blob, b"older version").await.unwrap();
         let b = odb.write(ObjectType::Blob, b"newer version").await.unwrap();
-        odb.repack_with_bases(0, true, &std::collections::HashMap::from([(a, b)]))
+        let stats = odb
+            .repack_with_bases(0, true, &std::collections::HashMap::from([(a, b)]))
             .await
             .unwrap();
+        assert_eq!(stats.packs_rewritten, 1);
 
         let new = packs(odb.storage.list_objects("packs/").await.unwrap());
         assert_eq!(new.len(), 1, "old pack replaced");
         assert_ne!(new, old);
-        let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
-        for (id, content) in &chunks {
+        let reader = crate::pack::PackReader::new(storage.get(&new[0]).await.unwrap()).unwrap();
+        let fresh = mk();
+        for (id, content, compressed) in &chunks {
+            assert_eq!(
+                &reader.get_object(id).unwrap(),
+                compressed,
+                "chunk entry must be carried byte for byte"
+            );
             assert_eq!(&fresh.get_chunk(id).await.unwrap(), content);
         }
 
         // FIXME: Audit that the environment access only happens in single-threaded code.
         unsafe { std::env::remove_var("MEDIAGIT_REPACK_CHUNKS") };
+    }
+
+    #[tokio::test]
+    async fn rewrite_legacy_pack_with_chunks() {
+        assert_legacy_chunks_survive_rewrite(false).await;
+    }
+
+    #[tokio::test]
+    async fn rewrite_legacy_pack_with_chunks_smart_compressor() {
+        assert_legacy_chunks_survive_rewrite(true).await;
     }
 
     /// Storage wrapper that fails `put()` for any key containing

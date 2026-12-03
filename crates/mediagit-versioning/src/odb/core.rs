@@ -825,40 +825,67 @@ impl ObjectDatabase {
             chunks_to_pack
         };
 
-        // Rewrite: gc --repack (a non-empty map, and loose objects removed)
-        // also carries every entry of the old whole-object packs into the new
-        // pack, so versions packed by an earlier run are re-encoded against
-        // newer ones. Every entry is carried, reachable or not: dropping any
-        // here would be a silent prune. Chunk entries ride along too: they
-        // are stored with the same compression as whole objects and read
-        // back through the same pack path.
-        let (old_packs, old_pack_oids) = if remove_loose && !next_newer.is_empty() {
-            self.read_old_whole_object_packs().await?
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let all_objects: Vec<Oid> = {
-            let mut seen: std::collections::HashSet<Oid> =
-                objects_to_pack.iter().copied().collect();
-            let carried = old_pack_oids.iter().filter(|o| seen.insert(**o));
-            objects_to_pack.iter().chain(carried).copied().collect()
-        };
-        let objects_to_pack = &all_objects[..];
-
         // Create pack writer
         let mut pack_writer = PackWriter::new();
         let mut packed_oids = Vec::new();
 
         // Track sizes for statistics
         let mut total_original_size = 0u64;
+        let mut entry_depth: HashMap<Oid, u8> = HashMap::new();
+        let mut entry_base: HashMap<Oid, Oid> = HashMap::new();
+
+        // Rewrite: gc --repack (a non-empty map, and loose objects removed)
+        // also replaces the old whole-object packs that can gain from it, so
+        // versions packed by an earlier run are re-encoded against newer ones.
+        // A pack with nothing to gain is not read at all. Every entry of a
+        // rewritten pack is carried, reachable or not: dropping any here would
+        // be a silent prune.
+        let plan = if remove_loose && !next_newer.is_empty() {
+            self.plan_rewrite(objects_to_pack, next_newer, max_objects)
+                .await?
+        } else {
+            RewritePlan::default()
+        };
+        // Full entries that are not re-encoded (chunks, tips, unrelated
+        // objects) are copied byte for byte, one entry in memory at a time:
+        // no decompress, no recompress. The read-back check below hashes every
+        // one of them from the new pack before an old pack is deleted.
+        let mut reencode: Vec<Oid> = Vec::new();
+        for (oid, key, offset, len) in &plan.entries {
+            if next_newer.contains_key(oid) {
+                reencode.push(*oid);
+                continue;
+            }
+            match self.storage.get_range(key, *offset, *len as u64).await {
+                Ok(e) if e.len() >= 5 && &e[..5] != b"DELTA" => {
+                    if let Some(t) = ObjectType::from_u8(e[0]) {
+                        total_original_size += (e.len() - 5) as u64;
+                        pack_writer.add_object(*oid, t, &e[5..]);
+                        packed_oids.push(*oid);
+                        entry_depth.insert(*oid, 0);
+                    } else {
+                        reencode.push(*oid);
+                    }
+                }
+                _ => reencode.push(*oid),
+            }
+        }
+        let all_objects: Vec<Oid> = objects_to_pack
+            .iter()
+            .chain(reencode.iter())
+            .copied()
+            .collect();
+        let objects_to_pack = &all_objects[..];
 
         // Objects nearest the head of their version chain go first, so a
         // delta's base is already in the pack (and its depth known) when the
         // delta is considered.
-        let in_pack: std::collections::HashSet<Oid> = objects_to_pack.iter().copied().collect();
+        let in_pack: std::collections::HashSet<Oid> = objects_to_pack
+            .iter()
+            .copied()
+            .chain(packed_oids.iter().copied())
+            .collect();
         let ordered = order_by_chain_distance(objects_to_pack, next_newer, &in_pack);
-        let mut entry_depth: HashMap<Oid, u8> = HashMap::new();
-        let mut entry_base: HashMap<Oid, Oid> = HashMap::new();
         // Add objects to the pack. One object (plus its base while encoding)
         // is held at a time; only the finished entries accumulate in the writer.
         for oid in &ordered {
@@ -985,10 +1012,15 @@ impl ObjectDatabase {
             // from the NEW pack (a read through the generic path could be
             // satisfied by the old copy). The key check keeps a rewrite that
             // reproduced an old pack byte for byte from deleting itself.
-            if !old_packs.is_empty() {
+            if !plan.packs.is_empty() {
                 let packed: std::collections::HashSet<Oid> = packed_oids.iter().copied().collect();
+                stats.carried_objects = plan
+                    .entries
+                    .iter()
+                    .filter(|e| packed.contains(&e.0))
+                    .count();
                 let mut intact = true;
-                for oid in &old_pack_oids {
+                for oid in &plan.all_oids {
                     if !packed.contains(oid) || !self.packed_copy_in_is_intact(oid, &pack_key).await
                     {
                         warn!(oid = %oid, "Rewrite incomplete; keeping old packs");
@@ -997,12 +1029,19 @@ impl ObjectDatabase {
                     }
                 }
                 if intact {
-                    for key in old_packs.iter().filter(|k| **k != pack_key) {
-                        if let Err(e) = self.storage.delete(key).await {
-                            warn!(pack = %key, error = %e, "Failed to remove rewritten pack");
+                    for key in plan.packs.iter().filter(|k| **k != pack_key) {
+                        match self.storage.delete(key).await {
+                            Ok(()) => stats.packs_rewritten += 1,
+                            Err(e) => {
+                                warn!(pack = %key, error = %e, "Failed to remove rewritten pack")
+                            }
                         }
                     }
                     *self.pack_membership.write().await = None;
+                } else {
+                    stats
+                        .warnings
+                        .push("Old pack kept: read-back check failed".to_string());
                 }
             }
 
@@ -1371,33 +1410,104 @@ impl ObjectDatabase {
         Ok(oids)
     }
 
-    /// Keys and entry oids of the whole-object packs a rewrite may replace.
+    /// Choose the old whole-object packs a rewrite replaces.
+    ///
     /// Only `packs/pack-<64 hex>.pack` qualifies; cloud and server packs
-    /// (`packs/<64 hex>`) are never read here. A pack whose index cannot be
-    /// read is left alone.
-    async fn read_old_whole_object_packs(&self) -> anyhow::Result<(Vec<String>, Vec<Oid>)> {
+    /// (`packs/<64 hex>`) are never read here, and a pack whose index cannot
+    /// be read is left alone. A pack is rewritten only when it holds an
+    /// object that can gain: one whose next newer version is available and
+    /// that is not already stored as a delta on it, or that next newer
+    /// version itself (the base a new delta needs in the same pack). Packs
+    /// are taken in key order while `max_objects` (0 = no limit) allows.
+    async fn plan_rewrite(
+        &self,
+        loose: &[Oid],
+        next_newer: &HashMap<Oid, Oid>,
+        max_objects: usize,
+    ) -> anyhow::Result<RewritePlan> {
+        use std::collections::HashSet;
         let is_whole_object_pack = |key: &str| {
             key.strip_prefix("packs/pack-")
                 .and_then(|k| k.strip_suffix(".pack"))
                 .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
         };
-        let mut keys = Vec::new();
-        let mut oids = Vec::new();
+        let mut packs = Vec::new();
         for key in self.storage.list_objects("packs/").await? {
             if !is_whole_object_pack(&key) {
                 continue;
             }
             match self.read_pack_index(&key).await {
-                Ok(entries) => {
-                    oids.extend(entries.into_iter().map(|(oid, _, _)| oid));
-                    keys.push(key);
-                }
+                Ok(entries) => packs.push((key, entries)),
                 Err(e) => {
                     warn!(pack = %key, error = %e, "Old pack index unreadable; not rewriting")
                 }
             }
         }
-        Ok((keys, oids))
+        if packs.is_empty() {
+            return Ok(RewritePlan::default());
+        }
+        packs.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let loose_set: HashSet<Oid> = loose.iter().copied().collect();
+        let known: HashSet<Oid> = loose_set
+            .iter()
+            .copied()
+            .chain(packs.iter().flat_map(|(_, e)| e.iter().map(|x| x.0)))
+            .collect();
+        let has_base = |oid: &Oid| {
+            next_newer
+                .get(oid)
+                .is_some_and(|b| b != oid && known.contains(b))
+        };
+        // Objects that would be re-encoded against their next newer version.
+        let mut needers: HashSet<Oid> = loose.iter().filter(|o| has_base(o)).copied().collect();
+        for (key, entries) in &packs {
+            for (oid, offset, len) in entries {
+                if loose_set.contains(oid) || !has_base(oid) {
+                    continue;
+                }
+                let base = next_newer[oid];
+                // Already a delta on that base: nothing to gain.
+                let head = self
+                    .storage
+                    .get_range(key, *offset, u64::from(*len).min(37))
+                    .await;
+                let on_base = matches!(&head, Ok(h)
+                    if h.len() >= 37 && &h[..5] == b"DELTA" && h[5..37] == *base.as_bytes());
+                if !on_base {
+                    needers.insert(*oid);
+                }
+            }
+        }
+        let needed_bases: HashSet<Oid> = needers
+            .iter()
+            .filter_map(|o| next_newer.get(o).copied())
+            .collect();
+
+        let mut plan = RewritePlan::default();
+        let mut count = loose.len();
+        let mut seen = loose_set;
+        for (key, entries) in packs {
+            if !entries
+                .iter()
+                .any(|(o, _, _)| needers.contains(o) || needed_bases.contains(o))
+            {
+                continue;
+            }
+            if max_objects > 0 && count + entries.len() > max_objects {
+                warn!(pack = %key, "Old pack not rewritten: over the object limit");
+                continue;
+            }
+            count += entries.len();
+            plan.packs.push(key.clone());
+            for (oid, offset, len) in entries {
+                plan.all_oids.push(oid);
+                if seen.insert(oid) {
+                    plan.entries.push((oid, key.clone(), offset, len));
+                }
+            }
+        }
+        Ok(plan)
     }
 
     /// List all loose chunks in the object database
@@ -1425,6 +1535,18 @@ impl ObjectDatabase {
         debug!(count = oids.len(), "Listed loose chunks");
         Ok(oids)
     }
+}
+
+/// The old whole-object packs one repack replaces.
+#[derive(Default)]
+struct RewritePlan {
+    /// Keys of the packs to replace.
+    packs: Vec<String>,
+    /// Every oid those packs hold: each must read back from the new pack.
+    all_oids: Vec<Oid>,
+    /// Entries to carry, once each and never loose ones:
+    /// (oid, pack key, entry offset, entry length).
+    entries: Vec<(Oid, String, u64, u32)>,
 }
 
 /// Steps from `oid` to the head of its chain through `next_newer`, counting

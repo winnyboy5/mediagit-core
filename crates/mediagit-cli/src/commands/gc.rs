@@ -1696,7 +1696,9 @@ pub struct GcReport {
     pub deltas_deleted: u64,
     #[cfg_attr(test, ts(type = "number"))]
     pub delta_bytes_reclaimed: u64,
-    /// `--repack`: objects written to the new pack (0 on a preview).
+    /// `--repack`: objects in the new pack (0 on a preview). This includes
+    /// objects carried over from old packs that were rewritten, so it can be
+    /// larger than the number of loose objects.
     #[cfg_attr(test, ts(type = "number"))]
     pub packed_objects: u64,
     /// `--repack`: of `packed_objects`, those stored as differences from a newer version.
@@ -2124,6 +2126,18 @@ async fn repack_step(gc: &GarbageCollector, opts: &GcOptions, stats: &mut GcStat
                         repack_stats.loose_objects_removed
                     );
                 }
+                if repack_stats.carried_objects > 0 {
+                    println!(
+                        "   {} of them came from old packs that were rewritten",
+                        repack_stats.carried_objects
+                    );
+                }
+            }
+            for w in &repack_stats.warnings {
+                if !opts.quiet {
+                    println!("{} {}", style("✗").red(), w);
+                }
+                stats.errors.push(w.clone());
             }
         }
         Err(e) => {
@@ -2758,6 +2772,47 @@ mod tests {
             let cut = text.find("#[cfg(test)]\nmod tests").unwrap_or(text.len());
             text[..cut].to_string()
         }
+        // Drop comments and string literals (line, block and "..." with
+        // escapes), so only code is searched.
+        fn code_only(text: &str) -> String {
+            let b = text.as_bytes();
+            let mut out = String::with_capacity(text.len());
+            let mut i = 0;
+            while i < b.len() {
+                if b[i] == b'/' && b.get(i + 1) == Some(&b'/') {
+                    while i < b.len() && b[i] != b'\n' {
+                        i += 1;
+                    }
+                } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                    i += 2;
+                    while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                        i += 1;
+                    }
+                    i += 2;
+                } else if b[i] == b'"' {
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        i += if b[i] == b'\\' { 2 } else { 1 };
+                    }
+                    i += 1;
+                    out.push(' ');
+                } else {
+                    out.push(b[i] as char);
+                    i += 1;
+                }
+            }
+            out
+        }
+        // A call is the name followed by `(`, with any whitespace between, and
+        // not a definition (`fn name`).
+        fn calls_repack_with_bases(text: &str) -> bool {
+            let code = code_only(text);
+            code.match_indices("repack_with_bases").any(|(i, name)| {
+                let after = code[i + name.len()..].trim_start();
+                let before = code[..i].trim_end();
+                after.starts_with('(') && !before.ends_with("fn")
+            })
+        }
         // This file's own production text must be cut at its test module;
         // otherwise the scan would count this test's source as a caller.
         let this = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/gc.rs");
@@ -2769,23 +2824,43 @@ mod tests {
             "test-module marker not found in gc.rs"
         );
         assert!(production_text(&this).len() < whole.len());
+        // The detector itself: spaced, split and UFCS calls count; text does not.
+        assert!(calls_repack_with_bases(
+            "odb.repack_with_bases (0, true, &m)"
+        ));
+        assert!(calls_repack_with_bases(
+            "odb\n    .repack_with_bases\n    (0)"
+        ));
+        assert!(calls_repack_with_bases(
+            "ObjectDatabase::repack_with_bases(&odb)"
+        ));
+        assert!(!calls_repack_with_bases(
+            "// odb.repack_with_bases(0)\nlet s = \"x.repack_with_bases(\";"
+        ));
+        assert!(!calls_repack_with_bases("pub async fn repack_with_bases("));
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut callers = Vec::new();
         let mut scanned = Vec::new();
         for krate in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
-            if krate.file_name() == "mediagit-versioning" {
-                continue;
-            }
-            scanned.push(krate.file_name().to_string_lossy().into_owned());
-            let mut files = Vec::new();
-            rs_files(&krate.path().join("src"), &mut files);
-            for f in files {
-                if production_text(&f).contains(".repack_with_bases(") {
-                    let rel = f.strip_prefix(root.join("crates")).unwrap();
-                    callers.push(format!(
-                        "crates/{}",
-                        rel.to_string_lossy().replace('\\', "/")
-                    ));
+            let name = krate.file_name().to_string_lossy().into_owned();
+            // The versioning crate defines it; its own tests may call it.
+            let dirs: &[&str] = if name == "mediagit-versioning" {
+                &[]
+            } else {
+                &["src", "tests", "benches", "examples"]
+            };
+            scanned.push(name);
+            for d in dirs {
+                let mut files = Vec::new();
+                rs_files(&krate.path().join(d), &mut files);
+                for f in files {
+                    if calls_repack_with_bases(&production_text(&f)) {
+                        let rel = f.strip_prefix(root.join("crates")).unwrap();
+                        callers.push(format!(
+                            "crates/{}",
+                            rel.to_string_lossy().replace('\\', "/")
+                        ));
+                    }
                 }
             }
         }

@@ -11,7 +11,9 @@ export type GcReport = {
  */
 dry_run: boolean, objects_scanned: number, reachable_objects: number, unreachable_objects: number, objects_deleted: number, bytes_reclaimed: number, manifests_deleted: number, chunks_deleted: number, chunk_bytes_reclaimed: number, deltas_deleted: number, delta_bytes_reclaimed: number, 
 /**
- * `--repack`: objects written to the new pack (0 on a preview).
+ * `--repack`: objects in the new pack (0 on a preview). This includes
+ * objects carried over from old packs that were rewritten, so it can be
+ * larger than the number of loose objects.
  */
 packed_objects: number, 
 /**

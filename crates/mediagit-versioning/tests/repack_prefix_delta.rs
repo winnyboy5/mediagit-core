@@ -287,12 +287,19 @@ async fn rewrite_keeps_old_pack_when_readback_fails() {
         good: vec![old_key.clone()],
     });
     let odb = ObjectDatabase::with_smart_compression(wrapped.clone(), 100);
-    odb.repack_with_bases(0, true, &chain_map(&oids))
+    let stats = odb
+        .repack_with_bases(0, true, &chain_map(&oids))
         .await
         .unwrap();
     assert!(
         storage.exists(&old_key).await.unwrap(),
         "old pack deleted although the new pack does not read back"
+    );
+    assert_eq!(stats.packs_rewritten, 0);
+    assert!(
+        stats.warnings.iter().any(|w| w.contains("Old pack kept")),
+        "the failed read-back must reach the report: {:?}",
+        stats.warnings
     );
     let fresh = ObjectDatabase::with_smart_compression(wrapped, 100);
     for (i, oid) in oids.iter().enumerate() {
@@ -451,5 +458,113 @@ async fn rewrite_leaves_chunked_files_alone() {
     let fresh = mk();
     for (oid, body) in oids.iter().zip(&bodies) {
         assert_eq!(&fresh.read(oid).await.unwrap(), body);
+    }
+}
+
+#[tokio::test]
+async fn rewrite_skips_packs_with_nothing_to_gain() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (oids, _) = old_pack_then_loose(&storage, &odb, true).await;
+    let map = chain_map(&oids);
+    let first = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let packs_after_first = pack_keys(&storage).await;
+    assert_eq!(packs_after_first.len(), 1);
+    let bytes_after_first = storage.get(&packs_after_first[0]).await.unwrap();
+
+    // Nothing new: nothing is read or written.
+    let idle = odb.repack_with_bases(0, true, &map).await.unwrap();
+    assert_eq!(pack_keys(&storage).await, packs_after_first);
+
+    // Something new that is unrelated to the old versions: the old pack has
+    // nothing to gain, so it is left byte for byte as it was.
+    let extra = odb
+        .write(ObjectType::Blob, &xorshift(5, 10_000))
+        .await
+        .unwrap();
+    let third = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let keys = pack_keys(&storage).await;
+    assert!(
+        keys.contains(&packs_after_first[0]),
+        "old pack was rewritten for nothing"
+    );
+    assert_eq!(keys.len(), 2, "one new pack beside the old one");
+    assert_eq!(
+        storage.get(&packs_after_first[0]).await.unwrap(),
+        bytes_after_first
+    );
+    assert_eq!(
+        new_odb(&storage).read(&extra).await.unwrap(),
+        xorshift(5, 10_000)
+    );
+    assert_reads_back(&storage, &oids).await;
+    assert_eq!(first.packs_rewritten, 1);
+    assert_eq!(idle.packs_rewritten, 0);
+    assert_eq!(third.packs_rewritten, 0);
+    assert_eq!(third.carried_objects, 0);
+}
+
+/// Ranged reads of one pack key fail, so its index cannot be read.
+#[derive(Debug)]
+struct FailRangeOn {
+    inner: Arc<MockBackend>,
+    key: String,
+}
+
+#[async_trait::async_trait]
+impl StorageBackend for FailRangeOn {
+    async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+        self.inner.get(key).await
+    }
+    async fn get_range(&self, key: &str, offset: u64, len: u64) -> anyhow::Result<Vec<u8>> {
+        if key == self.key {
+            anyhow::bail!("injected: range read of {key} fails");
+        }
+        self.inner.get_range(key, offset, len).await
+    }
+    async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+        self.inner.put(key, data).await
+    }
+    async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+        self.inner.exists(key).await
+    }
+    async fn delete(&self, key: &str) -> anyhow::Result<()> {
+        self.inner.delete(key).await
+    }
+    async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+        self.inner.list_objects(prefix).await
+    }
+    async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+        self.inner.head(key).await
+    }
+}
+
+#[tokio::test]
+async fn rewrite_leaves_pack_with_unreadable_index_alone() {
+    let storage = Arc::new(MockBackend::new());
+    let (oids, old_key) = old_pack_then_loose(&storage, &new_odb(&storage), false).await;
+    let old_bytes = storage.get(&old_key).await.unwrap();
+    let wrapped: Arc<dyn StorageBackend> = Arc::new(FailRangeOn {
+        inner: storage.clone(),
+        key: old_key.clone(),
+    });
+    let odb = ObjectDatabase::with_smart_compression(wrapped, 100);
+    let stats = odb
+        .repack_with_bases(0, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    // v1 (the base of nothing here) and v0 live in the unreadable pack, so v2
+    // has no base in the new pack: it stays full, and the old pack stays.
+    assert_eq!(stats.delta_objects, 0);
+    assert_eq!(stats.packs_rewritten, 0);
+    assert_eq!(storage.get(&old_key).await.unwrap(), old_bytes);
+    assert_reads_back_keeping_old(&storage, &oids).await;
+}
+
+/// `assert_reads_back` without the loose check (v0 and v1 were never loose here).
+async fn assert_reads_back_keeping_old(storage: &Arc<MockBackend>, oids: &[Oid]) {
+    let fresh = new_odb(storage);
+    for (i, oid) in oids.iter().enumerate() {
+        assert_eq!(fresh.read(oid).await.unwrap(), version(i), "version {i}");
     }
 }
