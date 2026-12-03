@@ -2286,25 +2286,21 @@ impl ObjectDatabase {
     /// bytes, leaving the caller's BLAKE3 check to reject them.
     async fn decompress_packed_lossy(&self, compressed_data: Vec<u8>) -> Vec<u8> {
         if let Some(smart_comp) = &self.smart_compressor {
-            match decompress_typed_blocking(smart_comp.clone(), compressed_data.clone()).await {
+            let (first, back) = decompress_typed_keep(smart_comp.clone(), compressed_data).await;
+            match first {
                 Ok(d) => d,
                 Err(_) => {
                     // Fallback to standard decompression
-                    match decompress_blocking(self.compressor.clone(), compressed_data.clone())
-                        .await
-                    {
-                        Ok(d) => d,
-                        Err(_) => compressed_data, // Use raw data as last resort
-                    }
+                    let (second, back) = decompress_keep(self.compressor.clone(), back).await;
+                    // Raw data as last resort
+                    second.unwrap_or(back)
                 }
             }
         } else if self.compression_enabled
             || (compressed_data.len() >= 2 && compressed_data[0] == 0x78)
         {
-            match decompress_blocking(self.compressor.clone(), compressed_data.clone()).await {
-                Ok(d) => d,
-                Err(_) => compressed_data,
-            }
+            let (first, back) = decompress_keep(self.compressor.clone(), compressed_data).await;
+            first.unwrap_or(back)
         } else {
             compressed_data
         }
@@ -2400,7 +2396,9 @@ impl ObjectDatabase {
             if entry.len() < ENTRY_HEADER || ObjectType::from_u8(entry[0]).is_none() {
                 anyhow::bail!("Invalid packed entry for {} in {}", oid, loc.pack_key);
             }
-            let mut data = entry[ENTRY_HEADER..].to_vec();
+            // The entry buffer becomes the payload: no second copy of it.
+            let mut data = entry;
+            data.drain(..ENTRY_HEADER);
             if deltas.is_empty() {
                 return Ok((data, false));
             }
@@ -2408,9 +2406,10 @@ impl ObjectDatabase {
             // stored base first. Never fall back to raw bytes: a delta applied
             // to undecoded bytes is never a valid base.
             data = if let Some(smart_comp) = &self.smart_compressor {
-                match decompress_typed_blocking(smart_comp.clone(), data.clone()).await {
+                let (first, back) = decompress_typed_keep(smart_comp.clone(), data).await;
+                match first {
                     Ok(d) => d,
-                    Err(_) => decompress_blocking(self.compressor.clone(), data).await?,
+                    Err(_) => decompress_keep(self.compressor.clone(), back).await.0?,
                 }
             } else if self.compression_enabled {
                 decompress_blocking(self.compressor.clone(), data).await?
@@ -2418,18 +2417,19 @@ impl ObjectDatabase {
                 // Uncompressed repo: a 0x78 start is only a zlib guess, and
                 // raw text is a legitimate base. Not a silent fallback: a wrong
                 // base makes the final BLAKE3 check on the reassembled object fail.
-                match decompress_blocking(self.compressor.clone(), data.clone()).await {
-                    Ok(d) => d,
-                    Err(_) => data,
-                }
+                let (first, back) = decompress_keep(self.compressor.clone(), data).await;
+                first.unwrap_or(back)
             } else {
                 data
             };
             // Apply deltas base-first. The delta bytes may be sealed at rest.
-            for (target_oid, sealed) in deltas.iter().rev() {
-                let raw = mediagit_compression::open_at_rest(sealed)?;
+            // Each one is dropped as it is applied, so only the base and the
+            // output are alive at a time.
+            while let Some((target_oid, sealed)) = deltas.pop() {
+                let raw = mediagit_compression::open_at_rest(&sealed)?;
                 let delta = crate::delta::Delta::from_bytes(&raw)?;
-                data = crate::delta::DeltaDecoder::apply_for_oid(&data, &delta, target_oid)?;
+                drop(sealed);
+                data = crate::delta::DeltaDecoder::apply_for_oid(&data, &delta, &target_oid)?;
             }
             return Ok((data, true));
         }

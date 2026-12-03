@@ -302,6 +302,50 @@ async fn decompress_typed_blocking(
     }
 }
 
+/// Run `f` on the blocking pool for a large `data` (same gate as
+/// `decompress_blocking`), giving `data` back with the result so a caller
+/// that falls back to another decoder (or to the raw bytes) needs no copy.
+async fn keep_blocking<T: Send + 'static>(
+    data: Vec<u8>,
+    f: impl FnOnce(&[u8]) -> mediagit_compression::CompressionResult<T> + Send + 'static,
+) -> (mediagit_compression::CompressionResult<T>, Vec<u8>) {
+    let enabled = std::env::var("MEDIAGIT_DECOMPRESS_BLOCKING")
+        .as_deref()
+        .unwrap_or("1")
+        != "0";
+    let threshold: usize = std::env::var("MEDIAGIT_DECOMPRESS_BLOCKING_THRESHOLD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(262144);
+    if enabled && data.len() >= threshold {
+        match tokio::task::spawn_blocking(move || (f(&data), data)).await {
+            Ok(done) => done,
+            Err(e) => (
+                Err(mediagit_compression::CompressionError::decompression_failed(e.to_string())),
+                Vec::new(),
+            ),
+        }
+    } else {
+        (f(&data), data)
+    }
+}
+
+/// `decompress_typed_blocking` that returns `data` too (no clone to keep it).
+async fn decompress_typed_keep(
+    compressor: std::sync::Arc<SmartCompressor>,
+    data: Vec<u8>,
+) -> (mediagit_compression::CompressionResult<Vec<u8>>, Vec<u8>) {
+    keep_blocking(data, move |d| compressor.decompress_typed(d)).await
+}
+
+/// `decompress_blocking` that returns `data` too (no clone to keep it).
+async fn decompress_keep(
+    compressor: std::sync::Arc<dyn Compressor>,
+    data: Vec<u8>,
+) -> (mediagit_compression::CompressionResult<Vec<u8>>, Vec<u8>) {
+    keep_blocking(data, move |d| compressor.decompress(d)).await
+}
+
 /// Same gate as `decompress_typed_blocking` (`MEDIAGIT_DECOMPRESS_BLOCKING`,
 /// `MEDIAGIT_DECOMPRESS_BLOCKING_THRESHOLD`) applied to a payload of `len`
 /// bytes: should its CPU work run on the blocking pool?
