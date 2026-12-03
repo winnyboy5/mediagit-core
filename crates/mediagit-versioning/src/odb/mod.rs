@@ -305,10 +305,11 @@ async fn decompress_typed_blocking(
 /// Run `f` on the blocking pool for a large `data` (same gate as
 /// `decompress_blocking`), giving `data` back with the result so a caller
 /// that falls back to another decoder (or to the raw bytes) needs no copy.
+/// A failed blocking task loses `data`, so it is the outer error.
 async fn keep_blocking<T: Send + 'static>(
     data: Vec<u8>,
     f: impl FnOnce(&[u8]) -> mediagit_compression::CompressionResult<T> + Send + 'static,
-) -> (mediagit_compression::CompressionResult<T>, Vec<u8>) {
+) -> anyhow::Result<(mediagit_compression::CompressionResult<T>, Vec<u8>)> {
     let enabled = std::env::var("MEDIAGIT_DECOMPRESS_BLOCKING")
         .as_deref()
         .unwrap_or("1")
@@ -318,15 +319,11 @@ async fn keep_blocking<T: Send + 'static>(
         .and_then(|v| v.parse().ok())
         .unwrap_or(262144);
     if enabled && data.len() >= threshold {
-        match tokio::task::spawn_blocking(move || (f(&data), data)).await {
-            Ok(done) => done,
-            Err(e) => (
-                Err(mediagit_compression::CompressionError::decompression_failed(e.to_string())),
-                Vec::new(),
-            ),
-        }
+        tokio::task::spawn_blocking(move || (f(&data), data))
+            .await
+            .map_err(|e| anyhow::anyhow!("decode task failed: {e}"))
     } else {
-        (f(&data), data)
+        Ok((f(&data), data))
     }
 }
 
@@ -334,7 +331,7 @@ async fn keep_blocking<T: Send + 'static>(
 async fn decompress_typed_keep(
     compressor: std::sync::Arc<SmartCompressor>,
     data: Vec<u8>,
-) -> (mediagit_compression::CompressionResult<Vec<u8>>, Vec<u8>) {
+) -> anyhow::Result<(mediagit_compression::CompressionResult<Vec<u8>>, Vec<u8>)> {
     keep_blocking(data, move |d| compressor.decompress_typed(d)).await
 }
 
@@ -342,7 +339,7 @@ async fn decompress_typed_keep(
 async fn decompress_keep(
     compressor: std::sync::Arc<dyn Compressor>,
     data: Vec<u8>,
-) -> (mediagit_compression::CompressionResult<Vec<u8>>, Vec<u8>) {
+) -> anyhow::Result<(mediagit_compression::CompressionResult<Vec<u8>>, Vec<u8>)> {
     keep_blocking(data, move |d| compressor.decompress(d)).await
 }
 
@@ -2891,5 +2888,23 @@ mod streaming_verify_hash_parity_tests {
             .expect("hash");
 
         assert_eq!(digest, Oid::hash(&raw));
+    }
+}
+
+#[cfg(test)]
+mod keep_blocking_tests {
+    use super::*;
+
+    /// A panic on the blocking pool must surface as a "decode task failed"
+    /// error, not as an empty buffer for the caller's hash check to reject.
+    #[tokio::test]
+    async fn join_failure_is_a_decode_task_error() {
+        let data = vec![0u8; 300_000]; // over the 256 KiB blocking threshold
+        let res = keep_blocking(data, |_d| -> mediagit_compression::CompressionResult<()> {
+            panic!("boom")
+        })
+        .await;
+        let msg = res.unwrap_err().to_string();
+        assert!(msg.contains("decode task failed"), "got: {msg}");
     }
 }

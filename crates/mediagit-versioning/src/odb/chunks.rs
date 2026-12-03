@@ -2284,25 +2284,25 @@ impl ObjectDatabase {
 
     /// Decompress a packed entry's payload. On failure it returns the raw
     /// bytes, leaving the caller's BLAKE3 check to reject them.
-    async fn decompress_packed_lossy(&self, compressed_data: Vec<u8>) -> Vec<u8> {
+    async fn decompress_packed_lossy(&self, compressed_data: Vec<u8>) -> anyhow::Result<Vec<u8>> {
         if let Some(smart_comp) = &self.smart_compressor {
-            let (first, back) = decompress_typed_keep(smart_comp.clone(), compressed_data).await;
+            let (first, back) = decompress_typed_keep(smart_comp.clone(), compressed_data).await?;
             match first {
-                Ok(d) => d,
+                Ok(d) => Ok(d),
                 Err(_) => {
                     // Fallback to standard decompression
-                    let (second, back) = decompress_keep(self.compressor.clone(), back).await;
+                    let (second, back) = decompress_keep(self.compressor.clone(), back).await?;
                     // Raw data as last resort
-                    second.unwrap_or(back)
+                    Ok(second.unwrap_or(back))
                 }
             }
         } else if self.compression_enabled
             || (compressed_data.len() >= 2 && compressed_data[0] == 0x78)
         {
-            let (first, back) = decompress_keep(self.compressor.clone(), compressed_data).await;
-            first.unwrap_or(back)
+            let (first, back) = decompress_keep(self.compressor.clone(), compressed_data).await?;
+            Ok(first.unwrap_or(back))
         } else {
-            compressed_data
+            Ok(compressed_data)
         }
     }
 
@@ -2318,7 +2318,7 @@ impl ObjectDatabase {
         let data = if already_plain {
             compressed_data
         } else {
-            self.decompress_packed_lossy(compressed_data).await
+            self.decompress_packed_lossy(compressed_data).await?
         };
 
         // Verify integrity
@@ -2406,10 +2406,10 @@ impl ObjectDatabase {
             // stored base first. Never fall back to raw bytes: a delta applied
             // to undecoded bytes is never a valid base.
             data = if let Some(smart_comp) = &self.smart_compressor {
-                let (first, back) = decompress_typed_keep(smart_comp.clone(), data).await;
+                let (first, back) = decompress_typed_keep(smart_comp.clone(), data).await?;
                 match first {
                     Ok(d) => d,
-                    Err(_) => decompress_keep(self.compressor.clone(), back).await.0?,
+                    Err(_) => decompress_keep(self.compressor.clone(), back).await?.0?,
                 }
             } else if self.compression_enabled {
                 decompress_blocking(self.compressor.clone(), data).await?
@@ -2417,7 +2417,7 @@ impl ObjectDatabase {
                 // Uncompressed repo: a 0x78 start is only a zlib guess, and
                 // raw text is a legitimate base. Not a silent fallback: a wrong
                 // base makes the final BLAKE3 check on the reassembled object fail.
-                let (first, back) = decompress_keep(self.compressor.clone(), data).await;
+                let (first, back) = decompress_keep(self.compressor.clone(), data).await?;
                 first.unwrap_or(back)
             } else {
                 data
