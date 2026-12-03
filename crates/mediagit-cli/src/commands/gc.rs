@@ -2751,16 +2751,32 @@ mod tests {
         }
         // Non-test part of a source file: this test's own text is not a caller.
         fn production_text(path: &std::path::Path) -> String {
-            let text = std::fs::read_to_string(path).unwrap_or_default();
+            // CRLF checkouts: match on LF text.
+            let text = std::fs::read_to_string(path)
+                .unwrap_or_default()
+                .replace("\r\n", "\n");
             let cut = text.find("#[cfg(test)]\nmod tests").unwrap_or(text.len());
             text[..cut].to_string()
         }
+        // This file's own production text must be cut at its test module;
+        // otherwise the scan would count this test's source as a caller.
+        let this = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands/gc.rs");
+        let whole = std::fs::read_to_string(&this)
+            .unwrap()
+            .replace("\r\n", "\n");
+        assert!(
+            whole.contains("#[cfg(test)]\nmod tests"),
+            "test-module marker not found in gc.rs"
+        );
+        assert!(production_text(&this).len() < whole.len());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut callers = Vec::new();
+        let mut scanned = Vec::new();
         for krate in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
             if krate.file_name() == "mediagit-versioning" {
                 continue;
             }
+            scanned.push(krate.file_name().to_string_lossy().into_owned());
             let mut files = Vec::new();
             rs_files(&krate.path().join("src"), &mut files);
             for f in files {
@@ -2773,6 +2789,9 @@ mod tests {
                 }
             }
         }
+        // The desktop app (Tauri) is the crate `mediagit-desktop`; there is no
+        // separate src-tauri tree, so the loop above covers it.
+        assert!(scanned.iter().any(|c| c == "mediagit-desktop"));
         assert_eq!(
             callers,
             ["crates/mediagit-cli/src/commands/gc.rs"],
