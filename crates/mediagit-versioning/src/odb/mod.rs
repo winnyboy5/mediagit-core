@@ -1023,6 +1023,9 @@ pub struct RepackStats {
     pub carried_objects: usize,
     /// Old whole-object packs replaced by the new pack
     pub packs_rewritten: usize,
+    /// Objects from old packs that were decoded and encoded again. Entries
+    /// copied byte for byte are not counted.
+    pub reencoded: usize,
     /// Problems the caller should show, in plain words (for example an old
     /// pack that was kept because the read-back check failed)
     pub warnings: Vec<String>,
@@ -1929,6 +1932,55 @@ mod tests {
     #[tokio::test]
     async fn rewrite_legacy_pack_with_chunks_smart_compressor() {
         assert_legacy_chunks_survive_rewrite(true).await;
+    }
+
+    /// T6: the rewrite takes old packs only while their entries fit the byte
+    /// budget. A pack that does not fit is left untouched.
+    #[tokio::test]
+    async fn rewrite_plan_respects_byte_budget() {
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 100);
+        let body = |i: u64| -> Vec<u8> {
+            let mut x: u64 = 0x2545_F491_4F6C_DD1D + i;
+            (0..200_000)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 7;
+                    x ^= x << 17;
+                    (x >> 24) as u8
+                })
+                .collect()
+        };
+        // Two packs, each holding the older versions of its own chain, and the
+        // newest version of each chain still loose.
+        let mut oids = Vec::new();
+        for chain in 0..2u64 {
+            for k in 0..2u64 {
+                oids.push(
+                    odb.write(ObjectType::Blob, &body(chain * 3 + k))
+                        .await
+                        .unwrap(),
+                );
+            }
+            odb.repack(0, true).await.unwrap();
+        }
+        let tip_a = odb.write(ObjectType::Blob, &body(2)).await.unwrap();
+        let tip_b = odb.write(ObjectType::Blob, &body(5)).await.unwrap();
+        let map: std::collections::HashMap<Oid, Oid> = [
+            (oids[0], oids[1]),
+            (oids[1], tip_a),
+            (oids[2], oids[3]),
+            (oids[3], tip_b),
+        ]
+        .into();
+        let loose = [tip_a, tip_b];
+
+        let all = odb.plan_rewrite(&loose, &map, 0, u64::MAX).await.unwrap();
+        assert_eq!(all.packs.len(), 2);
+        let one = odb.plan_rewrite(&loose, &map, 0, 500_000).await.unwrap();
+        assert_eq!(one.packs.len(), 1, "only one pack fits the budget");
+        let none = odb.plan_rewrite(&loose, &map, 0, 1_000).await.unwrap();
+        assert!(none.packs.is_empty());
     }
 
     /// Storage wrapper that fails `put()` for any key containing

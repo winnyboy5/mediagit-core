@@ -84,8 +84,9 @@ async fn repack_depth_keyframe() {
     let odb = new_odb(&storage);
     let (oids, map) = write_chain(&odb, 13).await;
     let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
-    // Distances 1..=10 from the tip are deltas; distance 11 is a keyframe
-    // (its base is already at depth 10); distance 12 deltas against it.
+    // Keyframes sit at fixed places counted from the oldest version: index 9
+    // (v9) is whole, so v0..v8 chain to it and v10, v11 chain to the tip v12.
+    // 13 versions, 2 whole, 11 deltas.
     assert_eq!(stats.delta_objects, 11);
     assert_eq!(zp_entries(&storage).await, 11);
     assert_reads_back(&storage, &oids).await;
@@ -472,9 +473,24 @@ async fn rewrite_skips_packs_with_nothing_to_gain() {
     assert_eq!(packs_after_first.len(), 1);
     let bytes_after_first = storage.get(&packs_after_first[0]).await.unwrap();
 
-    // Nothing new: nothing is read or written.
+    // A loose object that cannot gain: the old pack is not rewritten.
+    let idle_obj = odb
+        .write(ObjectType::Blob, &xorshift(4, 10_000))
+        .await
+        .unwrap();
     let idle = odb.repack_with_bases(0, true, &map).await.unwrap();
-    assert_eq!(pack_keys(&storage).await, packs_after_first);
+    assert!(pack_keys(&storage).await.contains(&packs_after_first[0]));
+    assert_eq!(idle.carried_objects, 0);
+    assert_eq!(
+        new_odb(&storage).read(&idle_obj).await.unwrap(),
+        xorshift(4, 10_000)
+    );
+
+    // Nothing loose at all: nothing is read or written.
+    let before = pack_keys(&storage).await;
+    let nothing = odb.repack_with_bases(0, true, &map).await.unwrap();
+    assert_eq!(pack_keys(&storage).await, before);
+    assert_eq!(nothing.packs_rewritten, 0);
 
     // Something new that is unrelated to the old versions: the old pack has
     // nothing to gain, so it is left byte for byte as it was.
@@ -488,7 +504,7 @@ async fn rewrite_skips_packs_with_nothing_to_gain() {
         keys.contains(&packs_after_first[0]),
         "old pack was rewritten for nothing"
     );
-    assert_eq!(keys.len(), 2, "one new pack beside the old one");
+    assert_eq!(keys.len(), 3, "one new pack per run beside the old one");
     assert_eq!(
         storage.get(&packs_after_first[0]).await.unwrap(),
         bytes_after_first
@@ -567,4 +583,34 @@ async fn assert_reads_back_keeping_old(storage: &Arc<MockBackend>, oids: &[Oid])
     for (i, oid) in oids.iter().enumerate() {
         assert_eq!(fresh.read(oid).await.unwrap(), version(i), "version {i}");
     }
+}
+
+#[tokio::test]
+async fn rewrite_reencodes_a_constant_number_per_run() {
+    // Repack after every commit. Keyframes sit at fixed places along the
+    // chain (every 10th version counted from the oldest), so existing entries
+    // never change form: each run re-encodes at most the old tip. Everything
+    // else is copied as it is, and reads stay within the depth cap.
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let mut oids = Vec::new();
+    let mut counts = Vec::new();
+    for i in 0..25 {
+        oids.push(odb.write(ObjectType::Blob, &version(i)).await.unwrap());
+        let s = odb
+            .repack_with_bases(0, true, &chain_map(&oids))
+            .await
+            .unwrap();
+        counts.push(s.reencoded);
+    }
+    assert_eq!(counts[0], 0, "first run: nothing in an old pack");
+    assert!(
+        counts.iter().all(|c| *c <= 2),
+        "re-encodes per run grew with history: {counts:?}"
+    );
+    // About one full copy per 10 versions, plus the tip.
+    let full = 25 - zp_entries(&storage).await;
+    assert!(full <= 25usize.div_ceil(10) + 1, "{full} full entries");
+    // Every version reads back, within the chain-depth cap of the reader.
+    assert_reads_back(&storage, &oids).await;
 }

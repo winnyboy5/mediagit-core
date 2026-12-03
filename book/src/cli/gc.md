@@ -215,6 +215,10 @@ $ mediagit gc --repack --max-pack-size=500
   kept, reachable or not. An old pack is deleted only after every object in it
   has been read back from the new pack. If that check fails, the old pack is
   kept and `gc` reports "Old pack kept: read-back check failed".
+  A version that is already stored as a difference from its newer version is
+  copied as it is, so the work of a rewrite does not grow with history. The
+  new pack is built in memory, so old packs are taken only while they total
+  256 MiB or less; a larger old pack is left as it is.
 - "Packed N objects" counts the objects in the new pack. That includes objects
   carried over from rewritten old packs, so N can be larger than the number of
   loose objects.

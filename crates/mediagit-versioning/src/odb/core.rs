@@ -841,7 +841,7 @@ impl ObjectDatabase {
         // rewritten pack is carried, reachable or not: dropping any here would
         // be a silent prune.
         let plan = if remove_loose && !next_newer.is_empty() {
-            self.plan_rewrite(objects_to_pack, next_newer, max_objects)
+            self.plan_rewrite(objects_to_pack, next_newer, max_objects, MAX_REWRITE_BYTES)
                 .await?
         } else {
             RewritePlan::default()
@@ -850,9 +850,10 @@ impl ObjectDatabase {
         // objects) are copied byte for byte, one entry in memory at a time:
         // no decompress, no recompress. The read-back check below hashes every
         // one of them from the new pack before an old pack is deleted.
+        let keyframes = keyframe_oids(next_newer);
         let mut reencode: Vec<Oid> = Vec::new();
         for (oid, key, offset, len) in &plan.entries {
-            if next_newer.contains_key(oid) {
+            if next_newer.contains_key(oid) && !keyframes.contains(oid) {
                 reencode.push(*oid);
                 continue;
             }
@@ -886,13 +887,49 @@ impl ObjectDatabase {
             .chain(packed_oids.iter().copied())
             .collect();
         let ordered = order_by_chain_distance(objects_to_pack, next_newer, &in_pack);
+        let from_old: std::collections::HashSet<Oid> = reencode.iter().copied().collect();
+        let old_loc: HashMap<Oid, (&String, u64, u32)> = plan
+            .entries
+            .iter()
+            .filter(|e| from_old.contains(&e.0))
+            .map(|e| (e.0, (&e.1, e.2, e.3)))
+            .collect();
         // Add objects to the pack. One object (plus its base while encoding)
         // is held at a time; only the finished entries accumulate in the writer.
         for oid in &ordered {
+            // A delta that is already stored on its next newer version, with
+            // that base in this pack and the chain still within the cap, is
+            // copied as it is: no decode, no encode. The work of a rewrite
+            // then does not grow with history.
+            if let Some((key, offset, len)) = old_loc.get(oid)
+                && let Some((base, depth)) = zp_base(oid, next_newer, &entry_depth, &entry_base)
+                && *len > 37
+                && let Ok(head) = self.storage.get_range(key, *offset, 37).await
+                && head.len() == 37
+                && &head[..5] == b"DELTA"
+                && head[5..] == *base.as_bytes()
+                && let Ok(e) = self.storage.get_range(key, *offset, u64::from(*len)).await
+                && e.len() > 37
+            {
+                total_original_size += u64::from(*len);
+                pack_writer.add_delta_object(*oid, base, &e[37..]);
+                stats.delta_objects += 1;
+                entry_depth.insert(*oid, depth + 1);
+                entry_base.insert(*oid, base);
+                packed_oids.push(*oid);
+                continue;
+            }
             match self.read(oid).await {
                 Ok(data) => {
-                    total_original_size += data.len() as u64;
-                    let zp = if self.delta_enabled {
+                    if let Some((_, _, len)) = old_loc.get(oid) {
+                        stats.reencoded += 1;
+                        // Its old size, not the plaintext: the pack it came from
+                        // was already compressed.
+                        total_original_size += u64::from(*len);
+                    } else {
+                        total_original_size += data.len() as u64;
+                    }
+                    let zp = if self.delta_enabled && !keyframes.contains(oid) {
                         self.encode_zp(oid, &data, next_newer, &entry_depth, &entry_base)
                             .await
                     } else {
@@ -1419,11 +1456,12 @@ impl ObjectDatabase {
     /// that is not already stored as a delta on it, or that next newer
     /// version itself (the base a new delta needs in the same pack). Packs
     /// are taken in key order while `max_objects` (0 = no limit) allows.
-    async fn plan_rewrite(
+    pub(super) async fn plan_rewrite(
         &self,
         loose: &[Oid],
         next_newer: &HashMap<Oid, Oid>,
         max_objects: usize,
+        max_bytes: u64,
     ) -> anyhow::Result<RewritePlan> {
         use std::collections::HashSet;
         let is_whole_object_pack = |key: &str| {
@@ -1459,22 +1497,24 @@ impl ObjectDatabase {
                 .get(oid)
                 .is_some_and(|b| b != oid && known.contains(b))
         };
-        // Objects that would be re-encoded against their next newer version.
-        let mut needers: HashSet<Oid> = loose.iter().filter(|o| has_base(o)).copied().collect();
-        for (key, entries) in &packs {
-            for (oid, offset, len) in entries {
-                if loose_set.contains(oid) || !has_base(oid) {
-                    continue;
-                }
-                let base = next_newer[oid];
-                // Already a delta on that base: nothing to gain.
-                let head = self
-                    .storage
-                    .get_range(key, *offset, u64::from(*len).min(37))
-                    .await;
-                let on_base = matches!(&head, Ok(h)
-                    if h.len() >= 37 && &h[..5] == b"DELTA" && h[5..37] == *base.as_bytes());
-                if !on_base {
+        // Objects that will be re-encoded against their next newer version: new
+        // loose ones, and the old tip (its next newer version is loose now).
+        // Everything else in an old pack is already in its final form, so no
+        // entry is read to decide. Keyframes are stored whole and gain nothing.
+        let keyframes = keyframe_oids(next_newer);
+        let mut needers: HashSet<Oid> = HashSet::new();
+        for oid in loose {
+            if has_base(oid) && !keyframes.contains(oid) {
+                needers.insert(*oid);
+            }
+        }
+        for (_, entries) in &packs {
+            for (oid, _, _) in entries {
+                if !loose_set.contains(oid)
+                    && has_base(oid)
+                    && !keyframes.contains(oid)
+                    && loose_set.contains(&next_newer[oid])
+                {
                     needers.insert(*oid);
                 }
             }
@@ -1486,6 +1526,7 @@ impl ObjectDatabase {
 
         let mut plan = RewritePlan::default();
         let mut count = loose.len();
+        let mut bytes = 0u64;
         let mut seen = loose_set;
         for (key, entries) in packs {
             if !entries
@@ -1498,7 +1539,13 @@ impl ObjectDatabase {
                 warn!(pack = %key, "Old pack not rewritten: over the object limit");
                 continue;
             }
+            let pack_bytes: u64 = entries.iter().map(|e| u64::from(e.2)).sum();
+            if bytes + pack_bytes > max_bytes {
+                warn!(pack = %key, "Old pack not rewritten: over the memory limit");
+                continue;
+            }
             count += entries.len();
+            bytes += pack_bytes;
             plan.packs.push(key.clone());
             for (oid, offset, len) in entries {
                 plan.all_oids.push(oid);
@@ -1537,16 +1584,96 @@ impl ObjectDatabase {
     }
 }
 
+/// Versions that are always stored whole, so no chain is longer than the
+/// depth cap and a rewrite never has to change an existing entry's form.
+///
+/// Each path's versions form a chain along `next_newer`. A version's index is
+/// its distance from the oldest version of the chain (the longest one, where
+/// branches join); it does not change when newer versions are added. Every
+/// version whose index leaves a remainder of `MAX_DELTA_DEPTH - 1` is a
+/// keyframe, so the entries between two keyframes chain at most
+/// `MAX_DELTA_DEPTH - 1` deep. The newest version is whole anyway.
+fn keyframe_oids(next_newer: &HashMap<Oid, Oid>) -> std::collections::HashSet<Oid> {
+    let mut indegree: HashMap<Oid, usize> = HashMap::new();
+    for (older, newer) in next_newer {
+        indegree.entry(*older).or_insert(0);
+        *indegree.entry(*newer).or_insert(0) += 1;
+    }
+    let mut index: HashMap<Oid, usize> = HashMap::new();
+    let mut ready: Vec<Oid> = indegree
+        .iter()
+        .filter(|(_, d)| **d == 0)
+        .map(|(o, _)| *o)
+        .collect();
+    for o in &ready {
+        index.insert(*o, 0);
+    }
+    // Kahn's order; a version inside a loop is never reached and stays out.
+    while let Some(cur) = ready.pop() {
+        let Some(newer) = next_newer.get(&cur) else {
+            continue;
+        };
+        let here = index[&cur] + 1;
+        let slot = index.entry(*newer).or_insert(0);
+        *slot = (*slot).max(here);
+        let d = indegree
+            .get_mut(newer)
+            .expect("every newer version is counted");
+        *d -= 1;
+        if *d == 0 {
+            ready.push(*newer);
+        }
+    }
+    index
+        .into_iter()
+        .filter(|(o, i)| {
+            next_newer.contains_key(o)
+                && i % super::MAX_DELTA_DEPTH as usize == super::MAX_DELTA_DEPTH as usize - 1
+        })
+        .map(|(o, _)| o)
+        .collect()
+}
+
+/// The base `oid` may be stored as a delta on, and its depth: its next newer
+/// version, already in the new pack, with a chain (as it will be packed) that
+/// stays within the depth cap and never reaches `oid`.
+fn zp_base(
+    oid: &Oid,
+    next_newer: &HashMap<Oid, Oid>,
+    entry_depth: &HashMap<Oid, u8>,
+    entry_base: &HashMap<Oid, Oid>,
+) -> Option<(Oid, u8)> {
+    let base = *next_newer.get(oid)?;
+    let base_depth = *entry_depth.get(&base)?;
+    if base_depth >= super::MAX_DELTA_DEPTH || chain_loops(oid, next_newer) {
+        return None;
+    }
+    let (mut cur, mut hops) = (base, 0u8);
+    while let Some(next) = entry_base.get(&cur) {
+        hops += 1;
+        if next == oid || hops >= super::MAX_DELTA_DEPTH {
+            return None;
+        }
+        cur = *next;
+    }
+    Some((base, base_depth))
+}
+
+/// Memory bound for one rewrite: the new pack is built in memory, so old packs
+/// are taken only while their entries fit this many bytes. A pack that does
+/// not fit is left as it is.
+const MAX_REWRITE_BYTES: u64 = 256 * 1024 * 1024;
+
 /// The old whole-object packs one repack replaces.
 #[derive(Default)]
-struct RewritePlan {
+pub(super) struct RewritePlan {
     /// Keys of the packs to replace.
-    packs: Vec<String>,
+    pub(super) packs: Vec<String>,
     /// Every oid those packs hold: each must read back from the new pack.
-    all_oids: Vec<Oid>,
+    pub(super) all_oids: Vec<Oid>,
     /// Entries to carry, once each and never loose ones:
     /// (oid, pack key, entry offset, entry length).
-    entries: Vec<(Oid, String, u64, u32)>,
+    pub(super) entries: Vec<(Oid, String, u64, u32)>,
 }
 
 /// Steps from `oid` to the head of its chain through `next_newer`, counting
@@ -1603,21 +1730,7 @@ impl ObjectDatabase {
         entry_depth: &HashMap<Oid, u8>,
         entry_base: &HashMap<Oid, Oid>,
     ) -> Option<(Oid, Vec<u8>, u8)> {
-        let base = *next_newer.get(oid)?;
-        let base_depth = *entry_depth.get(&base)?;
-        if base_depth >= super::MAX_DELTA_DEPTH || chain_loops(oid, next_newer) {
-            return None;
-        }
-        // The base's own chain, as it will be packed, must not reach `oid`
-        // and must stay within the depth cap.
-        let (mut cur, mut hops) = (base, 0u8);
-        while let Some(next) = entry_base.get(&cur) {
-            hops += 1;
-            if next == oid || hops >= super::MAX_DELTA_DEPTH {
-                return None;
-            }
-            cur = *next;
-        }
+        let (base, base_depth) = zp_base(oid, next_newer, entry_depth, entry_base)?;
         let base_data = self.read(&base).await.ok()?;
         let delta = DeltaEncoder::encode_prefix(&base_data, data)?;
         drop(base_data);

@@ -2789,6 +2789,38 @@ mod tests {
                         i += 1;
                     }
                     i += 2;
+                } else if b[i] == b'\''
+                    && (b.get(i + 2) == Some(&b'\'')
+                        || (b.get(i + 1) == Some(&b'\\') && b.get(i + 3) == Some(&b'\'')))
+                {
+                    // Char literal such as '"' or '\n'; a lifetime has no
+                    // closing quote. Long escapes ('\u{..}') are not handled.
+                    i += if b[i + 1] == b'\\' { 4 } else { 3 };
+                } else if b[i] == b'r'
+                    && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+                    && {
+                        let mut j = i + 1;
+                        while b.get(j) == Some(&b'#') {
+                            j += 1;
+                        }
+                        b.get(j) == Some(&b'"')
+                    }
+                {
+                    // Raw string r"..." or r#"..."#.
+                    let mut hashes = 0;
+                    i += 1;
+                    while b[i] == b'#' {
+                        hashes += 1;
+                        i += 1;
+                    }
+                    i += 1;
+                    while i < b.len()
+                        && !(b[i] == b'"' && b[i + 1..].starts_with(&b"#".repeat(hashes)))
+                    {
+                        i += 1;
+                    }
+                    i += 1 + hashes;
+                    out.push(' ');
                 } else if b[i] == b'"' {
                     i += 1;
                     while i < b.len() && b[i] != b'"' {
@@ -2838,6 +2870,16 @@ mod tests {
             "// odb.repack_with_bases(0)\nlet s = \"x.repack_with_bases(\";"
         ));
         assert!(!calls_repack_with_bases("pub async fn repack_with_bases("));
+        // A quote in a char literal or a raw string must not hide a real call.
+        assert!(calls_repack_with_bases(
+            "let q = '\"'; odb.repack_with_bases(0)"
+        ));
+        assert!(calls_repack_with_bases(
+            "let q = r#\"x\"#; odb.repack_with_bases(0)"
+        ));
+        assert!(!calls_repack_with_bases(
+            "let q = r#\"odb.repack_with_bases(0)\"#;"
+        ));
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut callers = Vec::new();
         let mut scanned = Vec::new();
