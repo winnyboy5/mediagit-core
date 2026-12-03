@@ -125,7 +125,7 @@ pub use pack::{
     DEFAULT_PACK_BYTES, DEFAULT_PACK_CHUNKS, PackHeader, PackIndex, PackKind, PackMetadata,
     PackObjectEntry, PackReader, PackWriter, pack_bytes_cap, pack_chunks_cap,
 };
-pub use reachability::walk_reachable;
+pub use reachability::{next_newer_versions, walk_reachable};
 pub use reflog::{Reflog, ReflogEntry};
 pub use refs::{Ref, RefDatabase, RefType, normalize_ref_name};
 pub use revision::{RevRange, resolve_revision, split_range};

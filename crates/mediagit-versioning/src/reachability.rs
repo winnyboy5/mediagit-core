@@ -13,7 +13,7 @@
 //! stale haves from clients and must not fail the whole walk on one bad OID.
 
 use crate::{Commit, ObjectDatabase, Oid, Tag, Tree};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Walk the full object closure reachable from `roots`, stopping at any OID
 /// present in `stop_at`.
@@ -110,6 +110,121 @@ where
     }
 
     Ok(visited)
+}
+
+/// Map each blob version to the next newer version of the same path, for
+/// reverse-delta repacking (old version stored as a delta against the next
+/// newer one).
+///
+/// Walks commits from `tips` (commit or tag oids; tags are peeled) and, for
+/// every parent-to-child edge, diffs the two trees by path, descending only
+/// into subtrees whose oids differ. A path present in both with different
+/// blobs yields `parent_blob -> child_blob`; the first insert wins, so the
+/// result is a function. Renames are not linked.
+///
+/// Deterministic: tips are sorted, and each commit's parents are visited in
+/// oid order, so one history always yields one map. Every blob reachable in a
+/// tip tree is removed as a key, so each tip version stays stored whole.
+///
+/// Strict, unlike [`walk_reachable`]: an unreadable commit or tree is an
+/// error and the caller skips delta repacking rather than guessing.
+pub async fn next_newer_versions(
+    odb: &ObjectDatabase,
+    tips: &[Oid],
+) -> anyhow::Result<HashMap<Oid, Oid>> {
+    let mut tip_commits: Vec<Oid> = Vec::new();
+    for tip in tips {
+        tip_commits.extend(peel_to_commit(odb, *tip).await?);
+    }
+    tip_commits.sort();
+    tip_commits.dedup();
+    let mut tip_trees: Vec<Oid> = Vec::new();
+    for c in &tip_commits {
+        tip_trees.push(Commit::read(odb, c).await?.tree);
+    }
+
+    let mut map: HashMap<Oid, Oid> = HashMap::new();
+    let mut seen: HashSet<Oid> = tip_commits.iter().copied().collect();
+    let mut queue: VecDeque<Oid> = tip_commits.into();
+    while let Some(oid) = queue.pop_front() {
+        let commit = Commit::read(odb, &oid).await?;
+        let mut parents = commit.parents.clone();
+        parents.sort();
+        for parent_oid in parents {
+            let parent = Commit::read(odb, &parent_oid).await?;
+            diff_trees(odb, parent.tree, commit.tree, &mut map).await?;
+            if seen.insert(parent_oid) {
+                queue.push_back(parent_oid);
+            }
+        }
+    }
+
+    // Tip versions stay full: drop any key that is a blob in a tip tree.
+    let mut tip_blobs: HashSet<Oid> = HashSet::new();
+    let mut seen_trees: HashSet<Oid> = HashSet::new();
+    let mut stack = tip_trees;
+    while let Some(t) = stack.pop() {
+        if !seen_trees.insert(t) {
+            continue;
+        }
+        for e in Tree::read(odb, &t).await?.iter() {
+            if e.is_tree() {
+                stack.push(e.oid);
+            } else {
+                tip_blobs.insert(e.oid);
+            }
+        }
+    }
+    map.retain(|k, _| !tip_blobs.contains(k));
+    Ok(map)
+}
+
+/// Follow tags to a commit. `None` for a tag whose target is not a commit.
+async fn peel_to_commit(odb: &ObjectDatabase, mut oid: Oid) -> anyhow::Result<Option<Oid>> {
+    for _ in 0..16 {
+        let data = odb.read(&oid).await?;
+        if Commit::deserialize(&data).is_ok() {
+            return Ok(Some(oid));
+        }
+        match Tag::deserialize(&data) {
+            Ok(tag) => oid = tag.target,
+            Err(_) => return Ok(None),
+        }
+    }
+    anyhow::bail!("tag chain too deep at {oid}")
+}
+
+/// Record `parent_blob -> child_blob` for every path whose blob changed,
+/// descending only into directories whose oids differ.
+async fn diff_trees(
+    odb: &ObjectDatabase,
+    parent: Oid,
+    child: Oid,
+    map: &mut HashMap<Oid, Oid>,
+) -> anyhow::Result<()> {
+    let mut pending = vec![(parent, child)];
+    while let Some((p, c)) = pending.pop() {
+        if p == c {
+            continue;
+        }
+        let (pt, ct) = (Tree::read(odb, &p).await?, Tree::read(odb, &c).await?);
+        for (name, pe) in &pt.entries {
+            let Some(ce) = ct.entries.get(name) else {
+                continue;
+            };
+            if pe.oid == ce.oid {
+                continue;
+            }
+            match (pe.is_tree(), ce.is_tree()) {
+                (true, true) => pending.push((pe.oid, ce.oid)),
+                (false, false) => {
+                    map.entry(pe.oid).or_insert(ce.oid);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 #[inline]
@@ -285,5 +400,131 @@ mod tests {
         assert!(visited.contains(&c1));
         assert!(visited.contains(&t1));
         assert!(visited.contains(&b1));
+    }
+
+    // ---- next_newer_versions ----
+
+    /// Commit a snapshot of `files` (`"d/x"` puts `x` in subdirectory `d`).
+    /// Returns the commit and each file's blob oid, in input order.
+    async fn commit_files(
+        odb: &ObjectDatabase,
+        files: &[(&str, &[u8])],
+        parents: Vec<Oid>,
+    ) -> (Oid, Vec<Oid>) {
+        let mut blobs = Vec::new();
+        let mut root = Tree::new();
+        let mut dirs: std::collections::BTreeMap<String, Tree> = Default::default();
+        for (path, content) in files {
+            let blob = odb.write(ObjectType::Blob, content).await.unwrap();
+            blobs.push(blob);
+            match path.split_once('/') {
+                Some((dir, name)) => dirs
+                    .entry(dir.to_string())
+                    .or_default()
+                    .add_entry(TreeEntry::new(name.to_string(), FileMode::Regular, blob)),
+                None => root.add_entry(TreeEntry::new(path.to_string(), FileMode::Regular, blob)),
+            }
+        }
+        for (name, tree) in dirs {
+            let oid = tree.write(odb).await.unwrap();
+            root.add_entry(TreeEntry::new(name, FileMode::Directory, oid));
+        }
+        let tree_oid = root.write(odb).await.unwrap();
+        let author = Signature::now("t".to_string(), "t@e".to_string());
+        let mut commit = Commit::new(tree_oid, author.clone(), author, "msg".to_string());
+        commit.parents = parents;
+        (commit.write(odb).await.unwrap(), blobs)
+    }
+
+    #[tokio::test]
+    async fn next_newer_linear_chain() {
+        let (_tmp, odb) = make_odb().await;
+        let (c1, b1) = commit_files(&odb, &[("f", b"v1")], vec![]).await;
+        let (c2, b2) = commit_files(&odb, &[("f", b"v2")], vec![c1]).await;
+        let (c3, b3) = commit_files(&odb, &[("f", b"v3")], vec![c2]).await;
+        let map = next_newer_versions(&odb, &[c3]).await.unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map[&b1[0]], b2[0]);
+        assert_eq!(map[&b2[0]], b3[0]);
+        assert!(!map.contains_key(&b3[0]), "tip blob must stay full");
+    }
+
+    #[tokio::test]
+    async fn next_newer_revert_no_cycle() {
+        let (_tmp, odb) = make_odb().await;
+        let (c1, a) = commit_files(&odb, &[("f", b"A")], vec![]).await;
+        let (c2, b) = commit_files(&odb, &[("f", b"B")], vec![c1]).await;
+        let (c3, _) = commit_files(&odb, &[("f", b"A")], vec![c2]).await;
+        let map = next_newer_versions(&odb, &[c3]).await.unwrap();
+        assert_eq!(map.len(), 1);
+        assert_eq!(map[&b[0]], a[0]);
+        assert!(!map.contains_key(&a[0]), "A is at the tip");
+    }
+
+    #[tokio::test]
+    async fn next_newer_skips_unchanged_subtree() {
+        let (_tmp, odb) = make_odb().await;
+        let (c1, b1) = commit_files(&odb, &[("d/x", b"X"), ("f", b"1")], vec![]).await;
+        let (c2, b2) = commit_files(&odb, &[("d/x", b"X"), ("f", b"2")], vec![c1]).await;
+        let map = next_newer_versions(&odb, &[c2]).await.unwrap();
+        assert_eq!(map.len(), 1);
+        assert_eq!(map[&b1[1]], b2[1]);
+    }
+
+    #[tokio::test]
+    async fn next_newer_rename_not_linked() {
+        let (_tmp, odb) = make_odb().await;
+        let (c1, _) = commit_files(&odb, &[("a", b"one")], vec![]).await;
+        let (c2, _) = commit_files(&odb, &[("b", b"two")], vec![c1]).await;
+        assert!(next_newer_versions(&odb, &[c2]).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn next_newer_merge_deterministic() {
+        let (_tmp, odb) = make_odb().await;
+        let (c0, _) = commit_files(&odb, &[("f", b"0")], vec![]).await;
+        let (p1, _) = commit_files(&odb, &[("f", b"1")], vec![c0]).await;
+        let (p2, _) = commit_files(&odb, &[("f", b"2")], vec![c0]).await;
+        let (m_a, _) = commit_files(&odb, &[("f", b"3")], vec![p1, p2]).await;
+        let (m_b, _) = commit_files(&odb, &[("f", b"3")], vec![p2, p1]).await;
+        assert_ne!(m_a, m_b, "merges differ only in parent order");
+        let a = next_newer_versions(&odb, &[m_a]).await.unwrap();
+        let b = next_newer_versions(&odb, &[m_b]).await.unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.len(), 3, "0 gets one successor, 1 and 2 go to 3");
+    }
+
+    #[tokio::test]
+    async fn next_newer_tag_tip_stays_full() {
+        let (_tmp, odb) = make_odb().await;
+        let (c1, b1) = commit_files(&odb, &[("f", b"v1")], vec![]).await;
+        let (c2, b2) = commit_files(&odb, &[("f", b"v2")], vec![c1]).await;
+        let (c3, b3) = commit_files(&odb, &[("f", b"v3")], vec![c2]).await;
+        let author = Signature::now("t".to_string(), "t@e".to_string());
+        let tag = crate::Tag::new(
+            c1,
+            crate::ObjectType::Commit,
+            "v1".to_string(),
+            author,
+            "release".to_string(),
+        );
+        let tag_oid = tag.write(&odb).await.unwrap();
+        let map = next_newer_versions(&odb, &[c3, tag_oid]).await.unwrap();
+        assert!(!map.contains_key(&b1[0]), "the tagged version stays full");
+        assert_eq!(map[&b2[0]], b3[0]);
+        assert_eq!(map.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn next_newer_unreadable_commit_errors() {
+        let (_tmp, odb) = make_odb().await;
+        let missing = Oid::hash(b"no such commit");
+        assert!(next_newer_versions(&odb, &[missing]).await.is_err());
+        let (c1, _) = commit_files(&odb, &[("f", b"v1")], vec![]).await;
+        let (c2, _) = commit_files(&odb, &[("f", b"v2")], vec![missing, c1]).await;
+        assert!(
+            next_newer_versions(&odb, &[c2]).await.is_err(),
+            "missing parent"
+        );
     }
 }
