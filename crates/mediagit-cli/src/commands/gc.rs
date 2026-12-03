@@ -192,6 +192,8 @@ struct GcStats {
     pack_bytes: u64,
     /// Bytes saved by packing
     pack_bytes_saved: u64,
+    /// Loose objects deleted after packing
+    loose_objects_removed: u64,
     /// Time taken for operation
     duration_secs: f64,
 
@@ -400,7 +402,6 @@ impl GarbageCollector {
         self.storage.head(key).await.ok().flatten().unwrap_or(0)
     }
 
-    /// Build reachability graph from all branch refs AND current index
     /// Every ref tip: HEAD, branches and tags. A tag may name a Tag object;
     /// `next_newer_versions` peels it.
     async fn collect_tips(&self) -> Result<Vec<Oid>> {
@@ -427,6 +428,7 @@ impl GarbageCollector {
         Ok(tips)
     }
 
+    /// Build reachability graph from all branch refs AND current index
     async fn build_reachability_set(&self, repo_root: &Path) -> Result<HashSet<Oid>> {
         info!("Building reachability graph from refs");
         let mut reachable = HashSet::new();
@@ -1652,6 +1654,7 @@ impl GcCmd {
                 stored_as_differences: s.stored_as_differences,
                 pack_bytes: s.pack_bytes,
                 pack_bytes_saved: s.pack_bytes_saved,
+                loose_objects_removed: s.loose_objects_removed,
                 duration_secs: s.duration_secs,
                 errors: s.errors.clone(),
             })?;
@@ -1703,6 +1706,8 @@ pub struct GcReport {
     pub pack_bytes: u64,
     #[cfg_attr(test, ts(type = "number"))]
     pub pack_bytes_saved: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub loose_objects_removed: u64,
     pub duration_secs: f64,
     pub errors: Vec<String>,
 }
@@ -2085,7 +2090,9 @@ async fn repack_step(gc: &GarbageCollector, opts: &GcOptions, stats: &mut GcStat
         Err(e) => Err(e),
     }
     .unwrap_or_else(|e| {
-        stats.errors.push(format!("Repack deltas skipped: {e}"));
+        stats
+            .errors
+            .push(format!("Repack differences skipped: {e}"));
         Default::default()
     });
 
@@ -2098,6 +2105,7 @@ async fn repack_step(gc: &GarbageCollector, opts: &GcOptions, stats: &mut GcStat
             stats.stored_as_differences = repack_stats.delta_objects as u64;
             stats.pack_bytes = repack_stats.pack_size;
             stats.pack_bytes_saved = repack_stats.bytes_saved;
+            stats.loose_objects_removed = repack_stats.loose_objects_removed as u64;
             if !opts.quiet {
                 println!(
                     "{} Packed {} objects ({} stored as differences from a newer version)",
@@ -2112,7 +2120,7 @@ async fn repack_step(gc: &GarbageCollector, opts: &GcOptions, stats: &mut GcStat
                 );
                 if repack_stats.loose_objects_removed > 0 {
                     println!(
-                        "   Removed {} loose objects",
+                        "   Loose objects removed: {}",
                         repack_stats.loose_objects_removed
                     );
                 }
@@ -2722,12 +2730,17 @@ mod tests {
     }
 
     /// Only `gc --repack` may build deltas: outside the versioning crate the
-    /// sole caller of `repack_with_bases` is this file, and auto-gc never
-    /// sets `repack`. (A grep-style test: the call graph is the contract.)
+    /// sole caller of `repack_with_bases` is gc.rs's non-test code, and
+    /// auto-gc never sets `repack`. A grep-style gate: the call graph is the
+    /// contract. Deleting the gc.rs call fails it too, so `--repack` cannot
+    /// silently stop making differences.
     #[test]
     fn only_gc_repack_calls_repack_with_bases() {
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     rs_files(&p, out);
@@ -2736,23 +2749,38 @@ mod tests {
                 }
             }
         }
-        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        // Non-test part of a source file: this test's own text is not a caller.
+        fn production_text(path: &std::path::Path) -> String {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let cut = text.find("#[cfg(test)]\nmod tests").unwrap_or(text.len());
+            text[..cut].to_string()
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut callers = Vec::new();
-        for krate in std::fs::read_dir(&crates).unwrap().flatten() {
+        for krate in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
             if krate.file_name() == "mediagit-versioning" {
                 continue;
             }
             let mut files = Vec::new();
             rs_files(&krate.path().join("src"), &mut files);
             for f in files {
-                if std::fs::read_to_string(&f).is_ok_and(|t| t.contains(".repack_with_bases(")) {
-                    callers.push(f.file_name().unwrap().to_string_lossy().into_owned());
+                if production_text(&f).contains(".repack_with_bases(") {
+                    let rel = f.strip_prefix(root.join("crates")).unwrap();
+                    callers.push(format!(
+                        "crates/{}",
+                        rel.to_string_lossy().replace('\\', "/")
+                    ));
                 }
             }
         }
-        assert_eq!(callers, ["gc.rs"], "unexpected repack_with_bases callers");
+        assert_eq!(
+            callers,
+            ["crates/mediagit-cli/src/commands/gc.rs"],
+            "repack_with_bases callers"
+        );
         assert!(!GcOptions::default().repack, "repack must be opt-in");
-        let auto = std::fs::read_to_string(crates.join("mediagit-cli/src/auto_gc.rs")).unwrap();
+        let auto =
+            std::fs::read_to_string(root.join("crates/mediagit-cli/src/auto_gc.rs")).unwrap();
         assert!(!auto.contains("repack"), "auto-gc must not repack");
     }
 
@@ -2774,6 +2802,7 @@ mod tests {
             stored_as_differences: 2,
             pack_bytes: 100,
             pack_bytes_saved: 40,
+            loose_objects_removed: 9,
             duration_secs: 0.0,
             errors: vec![],
         })
@@ -2783,6 +2812,7 @@ mod tests {
             "stored_as_differences",
             "pack_bytes",
             "pack_bytes_saved",
+            "loose_objects_removed",
         ] {
             assert!(v.get(k).is_some_and(|x| x.is_u64()), "missing {k}");
         }

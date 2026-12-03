@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   builds reading such packs.
 - `gc --dry-run --repack` now writes nothing.
 - `gc --machine` reports `packed_objects`, `stored_as_differences`,
-  `pack_bytes` and `pack_bytes_saved`. The desktop Maintenance view shows them.
+  `pack_bytes`, `pack_bytes_saved` and `loose_objects_removed`. The desktop Maintenance view shows them.
 
 ## [v0.8.0-rc.1] - 2026-12-01
 

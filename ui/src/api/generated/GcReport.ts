@@ -17,4 +17,4 @@ packed_objects: number,
 /**
  * `--repack`: of `packed_objects`, those stored as differences from a newer version.
  */
-stored_as_differences: number, pack_bytes: number, pack_bytes_saved: number, duration_secs: number, errors: Array<string>, };
+stored_as_differences: number, pack_bytes: number, pack_bytes_saved: number, loose_objects_removed: number, duration_secs: number, errors: Array<string>, };

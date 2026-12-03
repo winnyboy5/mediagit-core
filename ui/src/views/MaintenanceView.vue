@@ -154,7 +154,9 @@ function runGc() {
             <template v-if="m.gc.report.packed_objects">
               <dt>Packed</dt><dd class="mono">{{ n(m.gc.report.packed_objects) }}</dd>
               <dt>Stored as differences</dt><dd class="mono">{{ n(m.gc.report.stored_as_differences) }}</dd>
-              <dt>Saved by packing</dt><dd class="mono">{{ formatBytes(m.gc.report.pack_bytes_saved) }}</dd>
+              <dt>Pack size</dt><dd class="mono">{{ formatBytes(m.gc.report.pack_bytes) }}</dd>
+              <dt>Saved</dt><dd class="mono">{{ formatBytes(m.gc.report.pack_bytes_saved) }}</dd>
+              <dt>Loose objects removed</dt><dd class="mono">{{ n(m.gc.report.loose_objects_removed) }}</dd>
             </template>
           </dl>
           <ul v-if="m.gc.report.errors.length" class="issues" aria-label="Clean-up problems">

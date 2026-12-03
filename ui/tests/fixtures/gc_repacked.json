@@ -14,6 +14,7 @@
   "stored_as_differences": 800,
   "pack_bytes": 734003200,
   "pack_bytes_saved": 300000000,
+  "loose_objects_removed": 1200,
   "duration_secs": 1.5,
   "errors": []
 }

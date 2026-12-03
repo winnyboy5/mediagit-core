@@ -62,7 +62,9 @@ test.describe('Maintenance: states', () => {
     const res = page.getByTestId('gc-result')
     await expect(res.locator('dt', { hasText: 'Packed' })).toBeVisible()
     await expect(res.locator('dt', { hasText: 'Stored as differences' }).locator('+ dd')).toHaveText('800')
-    await expect(res.locator('dt', { hasText: 'Saved by packing' }).locator('+ dd')).toHaveText('300 MB')
+    await expect(res.locator('dt', { hasText: 'Pack size' }).locator('+ dd')).toHaveText('734 MB')
+    await expect(res.locator('dt', { hasText: /^Saved$/ }).locator('+ dd')).toHaveText('300 MB')
+    await expect(res.locator('dt', { hasText: 'Loose objects removed' }).locator('+ dd')).toHaveText('1,200')
     await expectNoAxeViolations(page)
   })
 

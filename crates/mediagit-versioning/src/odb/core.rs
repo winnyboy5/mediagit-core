@@ -851,30 +851,54 @@ impl ObjectDatabase {
                     } else {
                         None
                     };
-                    // Today's form, for the size gate and the no-delta case.
-                    let object_data = if self.compression_enabled {
-                        let compressed = if let Some(smart_comp) = &self.smart_compressor {
-                            smart_comp.compress_typed(&data, CompressionObjectType::Unknown)?
-                        } else {
-                            self.compressor.compress(&data)?
-                        };
-                        // The plaintext is not needed past this point: only
-                        // the stored forms (full, ZP) are alive at once.
-                        drop(data);
-                        compressed
+                    // Size gate: ZP must beat what is stored today. The loose
+                    // object's stored length is exactly that (sealed alike when
+                    // the repo is keyed), so a winning ZP never recompresses
+                    // the full object. With no loose length to compare (a
+                    // backend that cannot `head`), fall back to compressing.
+                    let stored_len = if zp.is_some() {
+                        self.storage.head(&oid.to_hex()).await.ok().flatten()
                     } else {
-                        data
+                        None
                     };
-                    match zp {
-                        Some((base_oid, sealed, depth)) if sealed.len() < object_data.len() => {
-                            pack_writer.add_delta_object(*oid, base_oid, &sealed);
-                            stats.delta_objects += 1;
-                            entry_depth.insert(*oid, depth);
-                            entry_base.insert(*oid, base_oid);
-                        }
-                        _ => {
-                            pack_writer.add_object(*oid, ObjectType::Blob, &object_data);
-                            entry_depth.insert(*oid, 0);
+                    let zp_wins = match (&zp, stored_len) {
+                        (Some((_, sealed, _)), Some(n)) => (sealed.len() as u64) < n,
+                        _ => false,
+                    };
+                    if zp_wins {
+                        let (base_oid, sealed, depth) = zp.expect("zp_wins implies Some");
+                        drop(data);
+                        pack_writer.add_delta_object(*oid, base_oid, &sealed);
+                        stats.delta_objects += 1;
+                        entry_depth.insert(*oid, depth);
+                        entry_base.insert(*oid, base_oid);
+                    } else {
+                        let object_data = if self.compression_enabled {
+                            let compressed = if let Some(smart_comp) = &self.smart_compressor {
+                                smart_comp.compress_typed(&data, CompressionObjectType::Unknown)?
+                            } else {
+                                self.compressor.compress(&data)?
+                            };
+                            // The plaintext is not needed past this point.
+                            drop(data);
+                            compressed
+                        } else {
+                            data
+                        };
+                        match zp {
+                            // No loose length to compare: gate on the fresh form.
+                            Some((base_oid, sealed, depth))
+                                if stored_len.is_none() && sealed.len() < object_data.len() =>
+                            {
+                                pack_writer.add_delta_object(*oid, base_oid, &sealed);
+                                stats.delta_objects += 1;
+                                entry_depth.insert(*oid, depth);
+                                entry_base.insert(*oid, base_oid);
+                            }
+                            _ => {
+                                pack_writer.add_object(*oid, ObjectType::Blob, &object_data);
+                                entry_depth.insert(*oid, 0);
+                            }
                         }
                     }
                     packed_oids.push(*oid);

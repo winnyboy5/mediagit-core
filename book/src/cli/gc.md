@@ -184,6 +184,8 @@ $ mediagit gc --repack
 ✓ Packed 11 objects (2 stored as differences from a newer version)
    Pack size 14.75 KB, saved 450.08 KB
 ```
+The numbers are from a real run on a 3-commit test repository (a 6 MB
+model file and a small text file). Your numbers will differ.
 A `--dry-run` with `--repack` writes nothing and says so.
 
 With a pack-size limit:
@@ -217,9 +219,9 @@ $ echo $?
 ```
 
 ## Machine output
-With `--machine`, the `gc` report has four more fields, all numbers:
-`packed_objects`, `stored_as_differences`, `pack_bytes` and
-`pack_bytes_saved`. They are 0 unless `--repack` ran, and always 0 on a
+With `--machine`, the `gc` report has five more fields, all numbers:
+`packed_objects`, `stored_as_differences`, `pack_bytes`, `pack_bytes_saved`
+and `loose_objects_removed`. They are 0 unless `--repack` ran, and always 0 on a
 `--dry-run`.
 
 ## Exit Status
