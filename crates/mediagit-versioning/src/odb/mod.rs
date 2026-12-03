@@ -1009,7 +1009,7 @@ pub struct RepackStats {
     /// Number of loose objects found
     pub loose_objects_found: usize,
     /// Number of objects in the new pack. This includes `carried_objects`,
-    /// which came from rewritten old packs and were not loose.
+    /// which came from rewritten old packs.
     pub objects_packed: usize,
     /// Number of objects stored as deltas
     pub delta_objects: usize,
@@ -1977,10 +1977,13 @@ mod tests {
 
         let all = odb.plan_rewrite(&loose, &map, 0, u64::MAX).await.unwrap();
         assert_eq!(all.packs.len(), 2);
+        assert_eq!(all.skipped, 0);
         let one = odb.plan_rewrite(&loose, &map, 0, 500_000).await.unwrap();
         assert_eq!(one.packs.len(), 1, "only one pack fits the budget");
+        assert_eq!(one.skipped, 1);
         let none = odb.plan_rewrite(&loose, &map, 0, 1_000).await.unwrap();
         assert!(none.packs.is_empty());
+        assert_eq!(none.skipped, 2);
     }
 
     /// Storage wrapper that fails `put()` for any key containing

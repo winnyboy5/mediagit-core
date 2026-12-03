@@ -225,21 +225,27 @@ async fn rewrite_carries_unreachable_entries() {
 }
 
 #[tokio::test]
-async fn rewrite_decodes_old_delta_entries() {
+async fn rewrite_keeps_old_delta_entries_as_stored() {
     let storage = Arc::new(MockBackend::new());
     let odb = new_odb(&storage);
     // Old pack: v0 is a ZP delta against v1.
     let (oids, _) = old_pack_then_loose(&storage, &odb, true).await;
     assert_eq!(zp_entries(&storage).await, 1);
-    // New map points both old versions at v2: v0 must be re-encoded.
+    // The map now points both old versions at v2. v0 stays a delta on v1
+    // (a valid stored form is not decided again); v1, the old tip, becomes a
+    // delta on v2.
     let map = HashMap::from([(oids[0], oids[2]), (oids[1], oids[2])]);
-    odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    assert_eq!(stats.reencoded, 1, "only the old tip");
     let bytes = storage.get(&pack_keys(&storage).await[0]).await.unwrap();
-    let on_v2 = bytes
-        .windows(40)
-        .filter(|w| &w[..5] == b"DELTA" && w[5..37] == *oids[2].as_bytes())
-        .count();
-    assert_eq!(on_v2, 2, "v0 and v1 are both deltas against v2");
+    let on = |base: &Oid| {
+        bytes
+            .windows(40)
+            .filter(|w| &w[..5] == b"DELTA" && w[5..37] == *base.as_bytes())
+            .count()
+    };
+    assert_eq!(on(&oids[1]), 1, "v0 still on v1");
+    assert_eq!(on(&oids[2]), 1, "v1 on v2");
     assert_reads_back(&storage, &oids).await;
 }
 
@@ -587,10 +593,10 @@ async fn assert_reads_back_keeping_old(storage: &Arc<MockBackend>, oids: &[Oid])
 
 #[tokio::test]
 async fn rewrite_reencodes_a_constant_number_per_run() {
-    // Repack after every commit. Keyframes sit at fixed places along the
-    // chain (every 10th version counted from the oldest), so existing entries
-    // never change form: each run re-encodes at most the old tip. Everything
-    // else is copied as it is, and reads stay within the depth cap.
+    // Repack after every commit. A stored entry never changes form: the old
+    // tip becomes a delta on the new one unless that would make a chain
+    // deeper than the cap (then it stays whole, a keyframe, about one per 10
+    // versions). Each run re-encodes at most the old tip.
     let storage = Arc::new(MockBackend::new());
     let odb = new_odb(&storage);
     let mut oids = Vec::new();
@@ -613,4 +619,196 @@ async fn rewrite_reencodes_a_constant_number_per_run() {
     assert!(full <= 25usize.div_ceil(10) + 1, "{full} full entries");
     // Every version reads back, within the chain-depth cap of the reader.
     assert_reads_back(&storage, &oids).await;
+}
+
+// ---- Review: the rewrite follows what is STORED, not the current map ----
+
+/// Stored chain depth of every packed oid (0 = full), read from the pack
+/// entries themselves: `DELTA` + 32-byte base, or a full entry.
+async fn stored_depths(storage: &Arc<MockBackend>) -> HashMap<Oid, usize> {
+    let mut base: HashMap<Oid, Option<Oid>> = HashMap::new();
+    for key in pack_keys(storage).await {
+        let bytes = storage.get(&key).await.unwrap();
+        let reader = PackReader::new(bytes.clone()).unwrap();
+        for (oid, (off, len)) in reader.index().iter() {
+            let e = &bytes[*off as usize..*off as usize + *len as usize];
+            let b = (e.len() > 37 && &e[..5] == b"DELTA")
+                .then(|| Oid::from(<[u8; 32]>::try_from(&e[5..37]).unwrap()));
+            base.insert(*oid, b);
+        }
+    }
+    base.keys()
+        .map(|o| {
+            let (mut d, mut cur) = (0usize, *o);
+            while let Some(Some(b)) = base.get(&cur) {
+                d += 1;
+                cur = *b;
+                assert!(d <= 64, "delta loop in pack");
+            }
+            (*o, d)
+        })
+        .collect()
+}
+
+/// Raw bytes of one oid's entry in the (single) whole-object pack.
+async fn entry_bytes(storage: &Arc<MockBackend>, oid: &Oid) -> Vec<u8> {
+    let keys = pack_keys(storage).await;
+    assert_eq!(keys.len(), 1);
+    let bytes = storage.get(&keys[0]).await.unwrap();
+    let reader = PackReader::new(bytes.clone()).unwrap();
+    let (off, len) = reader.index().lookup(oid).unwrap();
+    bytes[off as usize..off as usize + len as usize].to_vec()
+}
+
+#[tokio::test]
+async fn rewrite_copies_old_delta_that_has_no_link_any_more() {
+    // v0 is stored as a delta on v1. The map no longer links v0 (its branch
+    // was deleted): its entry must be copied as it is, not decoded and
+    // stored whole. Only v1 (the old tip, now with a loose newer version)
+    // is re-encoded.
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (oids, _) = old_pack_then_loose(&storage, &odb, true).await;
+    let v0_before = entry_bytes(&storage, &oids[0]).await;
+    assert_eq!(&v0_before[..5], b"DELTA");
+    let map: HashMap<Oid, Oid> = [(oids[1], oids[2])].into();
+    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    assert_eq!(stats.reencoded, 1, "only the old tip");
+    assert_eq!(entry_bytes(&storage, &oids[0]).await, v0_before);
+    assert_reads_back(&storage, &oids).await;
+}
+
+#[tokio::test]
+async fn rewrite_stays_flat_when_links_drop_out_of_the_map() {
+    // The map handed to each run differs: links of old, already-delta
+    // versions come and go (deleted branches, rebases). Stored entries must
+    // not change form, so the work per run stays constant.
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let mut oids = Vec::new();
+    let mut counts = Vec::new();
+    for i in 0..25usize {
+        oids.push(odb.write(ObjectType::Blob, &version(i)).await.unwrap());
+        let map: HashMap<Oid, Oid> = oids
+            .windows(2)
+            .enumerate()
+            .filter(|(k, _)| *k + 3 >= i || (*k + i) % 2 == 1)
+            .map(|(_, w)| (w[0], w[1]))
+            .collect();
+        counts.push(
+            odb.repack_with_bases(0, true, &map)
+                .await
+                .unwrap()
+                .reencoded,
+        );
+    }
+    assert!(
+        counts.iter().all(|c| *c <= 2),
+        "re-encodes per run: {counts:?}"
+    );
+    let depths = stored_depths(&storage).await;
+    assert!(depths.values().all(|d| *d <= 10), "{depths:?}");
+    let full = depths.values().filter(|d| **d == 0).count();
+    assert!(full <= 25usize.div_ceil(10) + 3, "{full} full entries");
+    assert_reads_back(&storage, &oids).await;
+}
+
+#[tokio::test]
+async fn rewrite_stays_flat_across_reverts() {
+    // Contents go 0, 1, 0, 2, 0, 3 ...: the map links each version to the
+    // next newer one, and the revert makes loops (v0 -> v1 -> v0).
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let mut all = Vec::new();
+    let mut map: HashMap<Oid, Oid> = HashMap::new();
+    let mut counts = Vec::new();
+    let mut prev: Option<Oid> = None;
+    for i in 1..13usize {
+        for content in [i, 0] {
+            let oid = odb
+                .write(ObjectType::Blob, &version(content))
+                .await
+                .unwrap();
+            if !all.contains(&oid) {
+                all.push(oid);
+            }
+            if let Some(p) = prev.filter(|p| *p != oid) {
+                map.insert(p, oid);
+            }
+            prev = Some(oid);
+            counts.push(
+                odb.repack_with_bases(0, true, &map)
+                    .await
+                    .unwrap()
+                    .reencoded,
+            );
+        }
+    }
+    assert!(
+        counts.iter().all(|c| *c <= 2),
+        "re-encodes per run: {counts:?}"
+    );
+    let depths = stored_depths(&storage).await;
+    assert!(depths.values().all(|d| *d <= 10), "{depths:?}");
+    // (A loop in the map is never delta-encoded, so the number of full
+    // entries is not bounded in this shape; see the next test for that.)
+    let fresh = new_odb(&storage);
+    for oid in &all {
+        fresh.read(oid).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn rewrite_warns_when_the_size_limit_stops_it() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (oids, old_key) = old_pack_then_loose(&storage, &odb, true).await;
+    // The old pack holds 2 objects and 1 is loose: 3 do not fit in 2.
+    let stats = odb
+        .repack_with_bases(2, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    assert!(
+        stats
+            .warnings
+            .iter()
+            .any(|w| w.contains("Pack rewrite stopped at the size limit")),
+        "{:?}",
+        stats.warnings
+    );
+    assert!(
+        pack_keys(&storage).await.contains(&old_key),
+        "old pack kept"
+    );
+}
+
+#[tokio::test]
+async fn rewrite_revert_does_not_flip_stored_entries() {
+    // 12 versions packed one by one, then the map says v11 -> v5 (a revert:
+    // v5 .. v11 now form a loop). Nothing stored changes form.
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let mut oids = Vec::new();
+    for i in 0..12 {
+        oids.push(odb.write(ObjectType::Blob, &version(i)).await.unwrap());
+        odb.repack_with_bases(0, true, &chain_map(&oids))
+            .await
+            .unwrap();
+    }
+    let zp_before = zp_entries(&storage).await;
+    let depths_before = stored_depths(&storage).await;
+    let mut map = chain_map(&oids);
+    map.insert(oids[11], oids[5]);
+    // An unrelated new object makes the run happen.
+    let other = odb.write(ObjectType::Blob, &version(20)).await.unwrap();
+    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    assert_eq!(stats.reencoded, 0, "nothing old is decided again");
+    assert_eq!(zp_entries(&storage).await, zp_before);
+    let depths = stored_depths(&storage).await;
+    for oid in &oids {
+        assert_eq!(depths[oid], depths_before[oid], "form of {oid} changed");
+    }
+    assert!(depths.values().all(|d| *d <= 10));
+    assert_reads_back(&storage, &oids).await;
+    assert_eq!(new_odb(&storage).read(&other).await.unwrap(), version(20));
 }
