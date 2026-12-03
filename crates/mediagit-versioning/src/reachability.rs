@@ -482,16 +482,53 @@ mod tests {
     #[tokio::test]
     async fn next_newer_merge_deterministic() {
         let (_tmp, odb) = make_odb().await;
-        let (c0, _) = commit_files(&odb, &[("f", b"0")], vec![]).await;
-        let (p1, _) = commit_files(&odb, &[("f", b"1")], vec![c0]).await;
-        let (p2, _) = commit_files(&odb, &[("f", b"2")], vec![c0]).await;
-        let (m_a, _) = commit_files(&odb, &[("f", b"3")], vec![p1, p2]).await;
+        let (c0, b0) = commit_files(&odb, &[("f", b"0")], vec![]).await;
+        let (p1, b1) = commit_files(&odb, &[("f", b"1")], vec![c0]).await;
+        let (p2, b2) = commit_files(&odb, &[("f", b"2")], vec![c0]).await;
+        let (m_a, b3) = commit_files(&odb, &[("f", b"3")], vec![p1, p2]).await;
         let (m_b, _) = commit_files(&odb, &[("f", b"3")], vec![p2, p1]).await;
         assert_ne!(m_a, m_b, "merges differ only in parent order");
         let a = next_newer_versions(&odb, &[m_a]).await.unwrap();
         let b = next_newer_versions(&odb, &[m_b]).await.unwrap();
         assert_eq!(a, b);
         assert_eq!(a.len(), 3, "0 gets one successor, 1 and 2 go to 3");
+        assert_eq!(a[&b1[0]], b3[0]);
+        assert_eq!(a[&b2[0]], b3[0]);
+        // Parents are visited in oid order, so the smaller parent commit
+        // reaches the shared base first and wins.
+        let winner = if p1 < p2 { b1[0] } else { b2[0] };
+        assert_eq!(a[&b0[0]], winner);
+    }
+
+    /// Follow every chain to its end; a repeat means a cycle.
+    fn assert_acyclic(map: &HashMap<Oid, Oid>) {
+        for start in map.keys() {
+            let mut seen = HashSet::from([*start]);
+            let mut cur = *start;
+            while let Some(next) = map.get(&cur) {
+                assert!(seen.insert(*next), "cycle through {next}");
+                cur = *next;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn next_newer_two_branches_reverting_to_same_blobs_has_no_cycle() {
+        let (_tmp, odb) = make_odb().await;
+        // main: X -> Y -> X, side: Y -> X -> Y (disjoint histories).
+        let mut tips = Vec::new();
+        for versions in [[b"X", b"Y", b"X"], [b"Y", b"X", b"Y"]] {
+            let mut parents = vec![];
+            for v in versions {
+                let (c, _) = commit_files(&odb, &[("f", v.as_slice())], parents).await;
+                parents = vec![c];
+            }
+            tips.push(parents[0]);
+        }
+        let map = next_newer_versions(&odb, &tips).await.unwrap();
+        assert_acyclic(&map);
+        // Each blob is the tip of one branch, so neither may be a key.
+        assert!(map.is_empty(), "{map:?}");
     }
 
     #[tokio::test]
