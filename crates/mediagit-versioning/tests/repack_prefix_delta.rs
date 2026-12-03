@@ -6,7 +6,7 @@
 
 use mediagit_storage::StorageBackend;
 use mediagit_storage::mock::MockBackend;
-use mediagit_versioning::{ObjectDatabase, ObjectType, Oid, PackReader, PackWriter};
+use mediagit_versioning::{DeltaEncoder, ObjectDatabase, ObjectType, Oid, PackReader, PackWriter};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -125,6 +125,23 @@ async fn repack_cycle_in_map_stays_full() {
         "a base chain must never reach itself"
     );
     assert_reads_back(&storage, &oids).await;
+}
+
+#[tokio::test]
+async fn repack_warns_about_versions_kept_whole_by_a_loop() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (oids, _) = write_chain(&odb, 3).await;
+    // v0 <-> v1 loop; v2 has no link.
+    let cyc = HashMap::from([(oids[0], oids[1]), (oids[1], oids[0])]);
+    let stats = odb.repack_with_bases(0, true, &cyc).await.unwrap();
+    assert!(
+        stats
+            .warnings
+            .contains(&"2 versions kept whole: their history links loop".to_string()),
+        "{:?}",
+        stats.warnings
+    );
 }
 
 #[tokio::test]
@@ -811,4 +828,71 @@ async fn rewrite_revert_does_not_flip_stored_entries() {
     assert!(depths.values().all(|d| *d <= 10));
     assert_reads_back(&storage, &oids).await;
     assert_eq!(new_odb(&storage).read(&other).await.unwrap(), version(20));
+}
+
+#[tokio::test]
+async fn rewrite_over_deep_stored_chain_never_loses_data() {
+    // A hand-made old pack: v11 whole, v10 on v11, ... v0 on v1, so v0 sits
+    // 11 deep (past the cap). A delta on a base at depth 10 cannot be copied;
+    // whatever could be read before the rewrite must read back after it, and
+    // either every chain is within the cap or the old pack is kept.
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let tip = odb.write(ObjectType::Blob, &version(11)).await.unwrap();
+    odb.repack_with_bases(0, true, &HashMap::new())
+        .await
+        .unwrap();
+    let full = entry_bytes(&storage, &tip).await;
+    storage.delete(&pack_keys(&storage).await[0]).await.unwrap();
+    let mut oids = Vec::new();
+    for i in 0..11 {
+        let o = odb.write(ObjectType::Blob, &version(i)).await.unwrap();
+        storage.delete(&o.to_hex()).await.unwrap();
+        oids.push(o);
+    }
+    oids.push(tip);
+    let mut w = PackWriter::new();
+    w.add_object(tip, ObjectType::from_u8(full[0]).unwrap(), &full[5..]);
+    for k in (0..11).rev() {
+        let d = DeltaEncoder::encode_prefix(&version(k + 1), &version(k)).unwrap();
+        let sealed = mediagit_compression::seal_at_rest(&d.to_bytes())
+            .unwrap()
+            .into_owned();
+        w.add_delta_object(oids[k], oids[k + 1], &sealed);
+    }
+    let data = w.finalize();
+    let old_key = format!("packs/pack-{}.pack", Oid::hash(&data).to_hex());
+    storage.put(&old_key, &data).await.unwrap();
+
+    let mut readable = Vec::new();
+    for (i, o) in oids.iter().enumerate() {
+        if let Ok(d) = new_odb(&storage).read(o).await {
+            assert_eq!(d, version(i));
+            readable.push(i);
+        }
+    }
+    assert!(
+        readable.contains(&1) && readable.contains(&11),
+        "{readable:?}"
+    );
+
+    let newest = odb.write(ObjectType::Blob, &version(12)).await.unwrap();
+    let mut map = chain_map(&oids);
+    map.insert(tip, newest);
+    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+
+    let fresh = new_odb(&storage);
+    for i in &readable {
+        assert_eq!(fresh.read(&oids[*i]).await.unwrap(), version(*i), "v{i}");
+    }
+    let old_kept = pack_keys(&storage).await.contains(&old_key);
+    let depths = stored_depths(&storage).await;
+    assert!(old_kept || depths.values().all(|d| *d <= 10), "{depths:?}");
+    if old_kept {
+        assert!(
+            stats.warnings.iter().any(|w| w.contains("Old pack kept")),
+            "{:?}",
+            stats.warnings
+        );
+    }
 }

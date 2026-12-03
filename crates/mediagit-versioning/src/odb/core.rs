@@ -905,6 +905,7 @@ impl ObjectDatabase {
         let mut work = order_by_chain_distance(&all_objects, next_newer, &in_pack);
         work.reverse();
         let mut waiting: std::collections::HashSet<Oid> = std::collections::HashSet::new();
+        let mut looped = 0usize;
         // Add objects to the pack. One object (plus its base while encoding)
         // is held at a time besides the staged old entries, which move into
         // the writer one by one.
@@ -964,6 +965,9 @@ impl ObjectDatabase {
                     } else {
                         None
                     };
+                    if zp.is_none() && self.delta_enabled && chain_loops(&oid, next_newer) {
+                        looped += 1;
+                    }
                     // Size gate: ZP must beat what is stored today. The loose
                     // object's stored length is exactly that (sealed alike when
                     // the repo is keyed), so a winning ZP never recompresses
@@ -1020,6 +1024,11 @@ impl ObjectDatabase {
                     warn!(oid = %oid, error = %e, "Failed to read object for packing");
                 }
             }
+        }
+        if looped > 0 {
+            stats.warnings.push(format!(
+                "{looped} versions kept whole: their history links loop"
+            ));
         }
         // Add loose chunks to the pack (legacy path only — empty when
         // `chunks_cloud_mode` is active; see prelude above). Chunks are
