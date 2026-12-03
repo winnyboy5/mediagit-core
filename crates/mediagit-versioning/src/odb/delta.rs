@@ -345,6 +345,12 @@ impl ObjectDatabase {
     /// # Returns
     ///
     /// The delta chain depth (0 = full object, 1+ = delta depth)
+    /// Reconstruct a `deltas/<oid>` blob and check its BLAKE3 (every hop is
+    /// checked on the way). The cache is not consulted for `oid` itself.
+    pub async fn verify_blob_delta(&self, oid: &Oid) -> anyhow::Result<()> {
+        self.read_delta(oid).await.map(|_| ())
+    }
+
     async fn get_delta_depth(&self, oid: &Oid) -> anyhow::Result<u8> {
         let meta_key = format!("deltas/{}.meta", oid.to_hex());
 
@@ -361,8 +367,9 @@ impl ObjectDatabase {
 
         // Parse format: "base:{oid}:depth:{n}" or legacy "base:{oid}"
         if let Some(depth_part) = meta_str.split(":depth:").nth(1) {
-            // Trim to handle any trailing whitespace/newlines
-            let trimmed = depth_part.trim();
+            // Digits up to the next ':' (a `:size:` field may follow); trim
+            // handles trailing whitespace/newlines.
+            let trimmed = depth_part.split(':').next().unwrap_or("").trim();
             match trimmed.parse::<u8>() {
                 Ok(depth) => Ok(depth),
                 Err(e) => {
@@ -530,7 +537,7 @@ impl ObjectDatabase {
         let delta = Delta::from_bytes(&delta_bytes)
             .map_err(|e| anyhow::anyhow!("Failed to parse delta: {}", e))?;
 
-        let reconstructed = DeltaDecoder::apply(&base_data, &delta)
+        let reconstructed = DeltaDecoder::apply_for_oid(&base_data, &delta, oid)
             .map_err(|e| anyhow::anyhow!("Failed to apply delta: {}", e))?;
 
         // Verify integrity
@@ -609,6 +616,13 @@ impl ObjectDatabase {
                 return Ok((*cached).clone());
             }
 
+            // Manifest first: a stale `deltas/<oid>` next to a manifest (an
+            // aborted conversion) must never shadow the intact chunked copy.
+            let manifest_key = format!("manifests/{}", oid.to_hex());
+            if self.storage.exists(&manifest_key).await? {
+                return self.read_chunked(&oid).await;
+            }
+
             // Check if this is also a delta
             let meta_key = format!("deltas/{}.meta", oid.to_hex());
             if self.storage.exists(&meta_key).await? {
@@ -642,21 +656,21 @@ impl ObjectDatabase {
                 };
 
                 let delta = Delta::from_bytes(&delta_bytes)?;
-                let reconstructed = DeltaDecoder::apply(&base_data, &delta)?;
+                drop(delta_bytes);
+                let reconstructed = DeltaDecoder::apply_for_oid(&base_data, &delta, &oid)?;
+                drop(base_data);
+                drop(delta);
 
-                // Cache and return
-                self.cache
-                    .insert(oid, Arc::new(reconstructed.clone()))
-                    .await;
+                // Cache (small objects only) and return
+                if reconstructed.len() <= MAX_CACHEABLE_OBJECT_SIZE {
+                    self.cache
+                        .insert(oid, Arc::new(reconstructed.clone()))
+                        .await;
+                }
                 return Ok(reconstructed);
             }
 
             // Not a delta - try other storage methods
-            // Check chunk manifest
-            let manifest_key = format!("manifests/{}", oid.to_hex());
-            if self.storage.exists(&manifest_key).await? {
-                return self.read_chunked(&oid).await;
-            }
 
             // Try loose object
             let key = oid.to_hex();
@@ -682,6 +696,13 @@ impl ObjectDatabase {
             self.read_packed_object(&oid).await
         })
     }
+}
+
+/// The `:size:<n>` field of a delta meta, if present.
+// Read by the size-without-decode path (plan T1); parsed and tested here first.
+#[allow(dead_code)]
+pub(crate) fn meta_size(meta: &str) -> Option<u64> {
+    meta.split(":size:").nth(1)?.trim().parse().ok()
 }
 
 #[cfg(test)]
@@ -791,5 +812,197 @@ mod phash_delta_tests {
         let target_oid = Oid::hash(&target);
         let meta_key = format!("deltas/{}.meta", target_oid.to_hex());
         assert!(!odb.storage.exists(&meta_key).await.unwrap());
+    }
+
+    // ---- ZP (prefix) blob deltas in `deltas/` ----
+
+    fn varied(len: usize, seed: u8) -> Vec<u8> {
+        (0..len)
+            .map(|i| ((i * 31 + (i >> 7) * 17) as u8).wrapping_add(seed))
+            .collect()
+    }
+
+    /// Store `target` as a ZP delta of `base` under `deltas/`, with `meta`.
+    async fn put_zp(odb: &ObjectDatabase, base: &[u8], target: &[u8], meta: &str) -> Oid {
+        let oid = Oid::hash(target);
+        let bytes = DeltaEncoder::encode_prefix(base, target)
+            .expect("encode")
+            .to_bytes();
+        let packed = if let Some(sc) = &odb.smart_compressor {
+            sc.compress_typed(&bytes, CompressionObjectType::Unknown)
+                .unwrap()
+        } else {
+            odb.compressor.compress(&bytes).unwrap()
+        };
+        odb.storage
+            .put(&format!("deltas/{}", oid.to_hex()), &packed)
+            .await
+            .unwrap();
+        odb.storage
+            .put(&format!("deltas/{}.meta", oid.to_hex()), meta.as_bytes())
+            .await
+            .unwrap();
+        oid
+    }
+
+    #[tokio::test]
+    async fn zp_blob_delta_reads_back() {
+        let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
+        let base = varied(50_000, 1);
+        let mut target = base.clone();
+        target[20_000..20_100].fill(7);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let oid = put_zp(
+            &odb,
+            &base,
+            &target,
+            &format!("base:{}:depth:1", base_oid.to_hex()),
+        )
+        .await;
+        odb.invalidate_cache(&oid).await;
+        assert_eq!(odb.read(&oid).await.unwrap(), target);
+    }
+
+    #[tokio::test]
+    async fn zp_blob_delta_chain_of_four() {
+        let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
+        let mut cur = varied(50_000, 2);
+        let mut prev = odb.write(ObjectType::Blob, &cur).await.unwrap();
+        for depth in 1..=4u8 {
+            let mut next = cur.clone();
+            next[depth as usize * 5_000..][..64].fill(depth);
+            prev = put_zp(
+                &odb,
+                &cur,
+                &next,
+                &format!("base:{}:depth:{}", prev.to_hex(), depth),
+            )
+            .await;
+            cur = next;
+        }
+        let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
+        assert_eq!(fresh.read(&prev).await.unwrap(), cur);
+    }
+
+    #[tokio::test]
+    async fn zp_blob_delta_wrong_base_is_hash_error() {
+        let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
+        let base = varied(50_000, 3);
+        let other = varied(50_000, 4); // same length, other bytes
+        let mut target = base.clone();
+        target[100..200].fill(9);
+        let other_oid = odb.write(ObjectType::Blob, &other).await.unwrap();
+        let oid = put_zp(
+            &odb,
+            &base,
+            &target,
+            &format!("base:{}:depth:1", other_oid.to_hex()),
+        )
+        .await;
+        let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
+        let err = fresh.read(&oid).await.unwrap_err().to_string();
+        assert!(!err.contains("apply_verified"), "got: {err}");
+        assert!(
+            err.contains("mismatch") || err.contains("zstd"),
+            "got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn deep_read_prefers_manifest() {
+        use crate::chunking::ChunkStrategy;
+        let storage = StdArc::new(MockBackend::new());
+        let mk = || {
+            ObjectDatabase::with_optimizations(
+                storage.clone(),
+                100,
+                Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+                false,
+                0,
+            )
+        };
+        let base = varied(2 * 1024 * 1024, 5);
+        let base_oid = mk()
+            .write_chunked(ObjectType::Blob, &base, "big.bin")
+            .await
+            .unwrap();
+        // A stale, corrupt aborted-convert leftover next to the manifest.
+        storage
+            .put(&format!("deltas/{}", base_oid.to_hex()), b"garbage")
+            .await
+            .unwrap();
+        storage
+            .put(
+                &format!("deltas/{}.meta", base_oid.to_hex()),
+                format!("base:{}:depth:1", Oid::hash(b"nowhere").to_hex()).as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut top = base.clone();
+        top[1000..1100].fill(1);
+        let odb = mk();
+        let top_oid = put_zp(
+            &odb,
+            &base,
+            &top,
+            &format!("base:{}:depth:2", base_oid.to_hex()),
+        )
+        .await;
+        assert_eq!(mk().read(&top_oid).await.unwrap(), top);
+    }
+
+    #[tokio::test]
+    async fn deep_delta_read_skips_cache_for_large() {
+        let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
+        let size = 12 * 1024 * 1024;
+        let v0 = varied(size, 6);
+        let mut v1 = v0.clone();
+        v1[10..20].fill(1);
+        let mut v2 = v1.clone();
+        v2[30..40].fill(2);
+        let o0 = odb.write(ObjectType::Blob, &v0).await.unwrap();
+        let o1 = put_zp(&odb, &v0, &v1, &format!("base:{}:depth:1", o0.to_hex())).await;
+        let o2 = put_zp(&odb, &v1, &v2, &format!("base:{}:depth:2", o1.to_hex())).await;
+        let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
+        assert_eq!(fresh.read(&o2).await.unwrap().len(), size);
+        assert!(fresh.cache.get(&o1).await.is_none(), "hop cached");
+        assert!(fresh.cache.get(&o2).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn meta_size_parsed_and_depth_still_parsed() {
+        let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
+        let oid = Oid::hash(b"x");
+        let meta = format!("base:{}:depth:3:size:9000000", Oid::hash(b"y").to_hex());
+        odb.storage
+            .put(&format!("deltas/{}.meta", oid.to_hex()), meta.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(odb.get_delta_depth(&oid).await.unwrap(), 3);
+        assert_eq!(meta_size(&meta), Some(9_000_000));
+        assert_eq!(meta_size("base:ab:depth:3"), None);
+    }
+
+    #[tokio::test]
+    async fn verify_blob_delta_catches_corruption() {
+        let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
+        let base = varied(50_000, 8);
+        let mut target = base.clone();
+        target[500..600].fill(3);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let oid = put_zp(
+            &odb,
+            &base,
+            &target,
+            &format!("base:{}:depth:1", base_oid.to_hex()),
+        )
+        .await;
+        odb.verify_blob_delta(&oid).await.unwrap();
+        let key = format!("deltas/{}", oid.to_hex());
+        let mut bytes = odb.storage.get(&key).await.unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xFF;
+        odb.storage.put(&key, &bytes).await.unwrap();
+        assert!(odb.verify_blob_delta(&oid).await.is_err());
     }
 }
