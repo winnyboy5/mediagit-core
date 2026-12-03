@@ -184,6 +184,14 @@ struct GcStats {
     /// Orphan chunk-level delta bytes reclaimed
     chunk_delta_bytes_reclaimed: u64,
 
+    /// Objects packed by `--repack`
+    packed_objects: u64,
+    /// Of those, stored as differences from a newer version (ZP)
+    stored_as_differences: u64,
+    /// Size of the pack written by `--repack`
+    pack_bytes: u64,
+    /// Bytes saved by packing
+    pack_bytes_saved: u64,
     /// Time taken for operation
     duration_secs: f64,
 
@@ -393,6 +401,32 @@ impl GarbageCollector {
     }
 
     /// Build reachability graph from all branch refs AND current index
+    /// Every ref tip: HEAD, branches and tags. A tag may name a Tag object;
+    /// `next_newer_versions` peels it.
+    async fn collect_tips(&self) -> Result<Vec<Oid>> {
+        let mut tips = Vec::new();
+        if let Ok(head) = self.refdb.read("HEAD").await {
+            if let Some(oid) = head.oid {
+                tips.push(oid);
+            } else if head.ref_type == RefType::Symbolic
+                && let Ok(oid) = self.refdb.resolve("HEAD").await
+            {
+                tips.push(oid);
+            }
+        }
+        for branch in self.branch_mgr.list().await? {
+            tips.push(branch.oid);
+        }
+        for tag_name in self.branch_mgr.list_tags().await? {
+            if let Ok(tag_ref) = self.refdb.read(&format!("refs/tags/{}", tag_name)).await
+                && let Some(oid) = tag_ref.oid
+            {
+                tips.push(oid);
+            }
+        }
+        Ok(tips)
+    }
+
     async fn build_reachability_set(&self, repo_root: &Path) -> Result<HashSet<Oid>> {
         info!("Building reachability graph from refs");
         let mut reachable = HashSet::new();
@@ -1614,6 +1648,10 @@ impl GcCmd {
                 chunk_bytes_reclaimed: s.chunk_bytes_reclaimed,
                 deltas_deleted: s.blob_deltas_deleted + s.chunk_deltas_deleted,
                 delta_bytes_reclaimed: s.blob_delta_bytes_reclaimed + s.chunk_delta_bytes_reclaimed,
+                packed_objects: s.packed_objects,
+                stored_as_differences: s.stored_as_differences,
+                pack_bytes: s.pack_bytes,
+                pack_bytes_saved: s.pack_bytes_saved,
                 duration_secs: s.duration_secs,
                 errors: s.errors.clone(),
             })?;
@@ -1655,6 +1693,16 @@ pub struct GcReport {
     pub deltas_deleted: u64,
     #[cfg_attr(test, ts(type = "number"))]
     pub delta_bytes_reclaimed: u64,
+    /// `--repack`: objects written to the new pack (0 on a preview).
+    #[cfg_attr(test, ts(type = "number"))]
+    pub packed_objects: u64,
+    /// `--repack`: of `packed_objects`, those stored as differences from a newer version.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub stored_as_differences: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub pack_bytes: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub pack_bytes_saved: u64,
     pub duration_secs: f64,
     pub errors: Vec<String>,
 }
@@ -1971,7 +2019,7 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
 
     // Step 5: Repack loose objects if requested
     if opts.repack {
-        repack_step(&storage, opts, &mut stats).await;
+        repack_step(&gc, opts, &mut stats).await;
     }
 
     // Step 8: Bitmap maintenance (M3, #2b) — regenerate branch-tip bitmaps,
@@ -2007,7 +2055,7 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
 
 /// `gc --repack`. A dry run (CLI flag, GUI Preview) writes nothing: repack
 /// would put a pack before any delete decision.
-async fn repack_step(storage: &Arc<dyn StorageBackend>, opts: &GcOptions, stats: &mut GcStats) {
+async fn repack_step(gc: &GarbageCollector, opts: &GcOptions, stats: &mut GcStats) {
     if opts.dry_run {
         if !opts.quiet {
             println!(
@@ -2027,19 +2075,38 @@ async fn repack_step(storage: &Arc<dyn StorageBackend>, opts: &GcOptions, stats:
     // is plain-zlib-only and fails to decompress every zstd/brotli loose
     // object, silently packing 0 objects.
     use mediagit_versioning::ObjectDatabase;
-    let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+    let odb = ObjectDatabase::with_smart_compression(gc.storage.clone(), 1000);
 
-    match odb.repack(opts.max_pack_size, true).await {
+    // Old versions become deltas on the next newer one. A failure here (an
+    // unreadable commit or tree) only costs the deltas: the objects are
+    // still packed whole.
+    let next_newer = match gc.collect_tips().await {
+        Ok(tips) => mediagit_versioning::next_newer_versions(&odb, &tips).await,
+        Err(e) => Err(e),
+    }
+    .unwrap_or_else(|e| {
+        stats.errors.push(format!("Repack deltas skipped: {e}"));
+        Default::default()
+    });
+
+    match odb
+        .repack_with_bases(opts.max_pack_size, true, &next_newer)
+        .await
+    {
         Ok(repack_stats) => {
+            stats.packed_objects = repack_stats.objects_packed as u64;
+            stats.stored_as_differences = repack_stats.delta_objects as u64;
+            stats.pack_bytes = repack_stats.pack_size;
+            stats.pack_bytes_saved = repack_stats.bytes_saved;
             if !opts.quiet {
                 println!(
-                    "{} Packed {} objects into pack file ({} deltas)",
+                    "{} Packed {} objects ({} stored as differences from a newer version)",
                     style("✓").green(),
                     repack_stats.objects_packed,
                     repack_stats.delta_objects
                 );
                 println!(
-                    "   Pack size: {}, Saved: {}",
+                    "   Pack size {}, saved {}",
                     GcStats::format_bytes(repack_stats.pack_size),
                     GcStats::format_bytes(repack_stats.bytes_saved)
                 );
@@ -2081,7 +2148,9 @@ mod tests {
     /// must write nothing: no pack, and the loose set unchanged.
     #[tokio::test]
     async fn gc_dry_run_repack_writes_no_pack() {
+        let tmp = tempfile::TempDir::new().unwrap();
         let storage: Arc<dyn StorageBackend> = Arc::new(mediagit_storage::mock::MockBackend::new());
+        let gc = GarbageCollector::new(storage.clone(), tmp.path());
         let odb = mediagit_versioning::ObjectDatabase::with_smart_compression(storage.clone(), 100);
         let oid = odb
             .write(ObjectType::Blob, b"loose object a preview must not pack")
@@ -2093,7 +2162,7 @@ mod tests {
             quiet: true,
             ..Default::default()
         };
-        repack_step(&storage, &opts, &mut GcStats::default()).await;
+        repack_step(&gc, &opts, &mut GcStats::default()).await;
         assert!(
             storage.list_objects("packs/").await.unwrap().is_empty(),
             "dry run wrote a pack"
@@ -2106,7 +2175,7 @@ mod tests {
             dry_run: false,
             ..opts
         };
-        repack_step(&storage, &opts, &mut GcStats::default()).await;
+        repack_step(&gc, &opts, &mut GcStats::default()).await;
         assert!(!storage.list_objects("packs/").await.unwrap().is_empty());
     }
 
@@ -2650,5 +2719,72 @@ mod tests {
         );
         let expected = include_str!("gc_parity_expected.txt").replace(char::from(13), "");
         assert_eq!(out, expected);
+    }
+
+    /// Only `gc --repack` may build deltas: outside the versioning crate the
+    /// sole caller of `repack_with_bases` is this file, and auto-gc never
+    /// sets `repack`. (A grep-style test: the call graph is the contract.)
+    #[test]
+    fn only_gc_repack_calls_repack_with_bases() {
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    rs_files(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut callers = Vec::new();
+        for krate in std::fs::read_dir(&crates).unwrap().flatten() {
+            if krate.file_name() == "mediagit-versioning" {
+                continue;
+            }
+            let mut files = Vec::new();
+            rs_files(&krate.path().join("src"), &mut files);
+            for f in files {
+                if std::fs::read_to_string(&f).is_ok_and(|t| t.contains(".repack_with_bases(")) {
+                    callers.push(f.file_name().unwrap().to_string_lossy().into_owned());
+                }
+            }
+        }
+        assert_eq!(callers, ["gc.rs"], "unexpected repack_with_bases callers");
+        assert!(!GcOptions::default().repack, "repack must be opt-in");
+        let auto = std::fs::read_to_string(crates.join("mediagit-cli/src/auto_gc.rs")).unwrap();
+        assert!(!auto.contains("repack"), "auto-gc must not repack");
+    }
+
+    #[test]
+    fn gc_report_has_repack_fields() {
+        let v = serde_json::to_value(GcReport {
+            dry_run: false,
+            objects_scanned: 0,
+            reachable_objects: 0,
+            unreachable_objects: 0,
+            objects_deleted: 0,
+            bytes_reclaimed: 0,
+            manifests_deleted: 0,
+            chunks_deleted: 0,
+            chunk_bytes_reclaimed: 0,
+            deltas_deleted: 0,
+            delta_bytes_reclaimed: 0,
+            packed_objects: 3,
+            stored_as_differences: 2,
+            pack_bytes: 100,
+            pack_bytes_saved: 40,
+            duration_secs: 0.0,
+            errors: vec![],
+        })
+        .unwrap();
+        for k in [
+            "packed_objects",
+            "stored_as_differences",
+            "pack_bytes",
+            "pack_bytes_saved",
+        ] {
+            assert!(v.get(k).is_some_and(|x| x.is_u64()), "missing {k}");
+        }
     }
 }

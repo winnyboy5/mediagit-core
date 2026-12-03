@@ -1934,6 +1934,8 @@ mod tests {
     #[derive(Debug)]
     struct CorruptPackReads {
         inner: Arc<dyn StorageBackend>,
+        /// Only flip the last byte of delta entries (the ZP frame checksum).
+        only_deltas: bool,
     }
 
     #[async_trait::async_trait]
@@ -1943,7 +1945,11 @@ mod tests {
         }
         async fn get_range(&self, key: &str, offset: u64, len: u64) -> anyhow::Result<Vec<u8>> {
             let mut bytes = self.inner.get_range(key, offset, len).await?;
-            if key.starts_with("packs/") {
+            if key.starts_with("packs/") && self.only_deltas {
+                if bytes.starts_with(b"DELTA") {
+                    *bytes.last_mut().unwrap() ^= 0xFF;
+                }
+            } else if key.starts_with("packs/") {
                 bytes.iter_mut().for_each(|b| *b ^= 0xFF);
             }
             Ok(bytes)
@@ -1971,6 +1977,7 @@ mod tests {
         let inner = Arc::new(MockBackend::new());
         let storage: Arc<dyn StorageBackend> = Arc::new(CorruptPackReads {
             inner: inner.clone(),
+            only_deltas: false,
         });
         let odb = ObjectDatabase::new(storage, 100);
         let oid = odb
@@ -1986,6 +1993,34 @@ mod tests {
         assert!(
             inner.exists(&oid.to_hex()).await.unwrap(),
             "loose copy must survive an unreadable pack"
+        );
+    }
+
+    /// A ZP entry that fails its read-back (corrupt frame) must keep its loose
+    /// copy; the intact full entry may still replace its own.
+    #[tokio::test]
+    async fn repack_keeps_loose_when_zp_entry_is_corrupt() {
+        let inner = Arc::new(MockBackend::new());
+        let storage: Arc<dyn StorageBackend> = Arc::new(CorruptPackReads {
+            inner: inner.clone(),
+            only_deltas: true,
+        });
+        let odb = ObjectDatabase::with_smart_compression(storage, 100);
+        let base: Vec<u8> = b"quarterly report body, mostly unchanged. ".repeat(400);
+        let mut revised = base.clone();
+        revised.extend_from_slice(b"APPENDED TAIL");
+        let old = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let new = odb.write(ObjectType::Blob, &revised).await.unwrap();
+        let next_newer = std::collections::HashMap::from([(old, new)]);
+        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
+        assert_eq!(stats.delta_objects, 1, "the old version is a ZP delta");
+        assert!(
+            inner.exists(&old.to_hex()).await.unwrap(),
+            "corrupt ZP: keep loose"
+        );
+        assert!(
+            !inner.exists(&new.to_hex()).await.unwrap(),
+            "intact full entry replaces loose"
         );
     }
 

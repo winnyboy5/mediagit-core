@@ -853,11 +853,15 @@ impl ObjectDatabase {
                     };
                     // Today's form, for the size gate and the no-delta case.
                     let object_data = if self.compression_enabled {
-                        if let Some(smart_comp) = &self.smart_compressor {
+                        let compressed = if let Some(smart_comp) = &self.smart_compressor {
                             smart_comp.compress_typed(&data, CompressionObjectType::Unknown)?
                         } else {
                             self.compressor.compress(&data)?
-                        }
+                        };
+                        // The plaintext is not needed past this point: only
+                        // the stored forms (full, ZP) are alive at once.
+                        drop(data);
+                        compressed
                     } else {
                         data
                     };

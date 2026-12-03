@@ -9,4 +9,12 @@ export type GcReport = {
 /**
  * `--dry-run`: the `*_deleted` / `*_reclaimed` figures are what would be.
  */
-dry_run: boolean, objects_scanned: number, reachable_objects: number, unreachable_objects: number, objects_deleted: number, bytes_reclaimed: number, manifests_deleted: number, chunks_deleted: number, chunk_bytes_reclaimed: number, deltas_deleted: number, delta_bytes_reclaimed: number, duration_secs: number, errors: Array<string>, };
+dry_run: boolean, objects_scanned: number, reachable_objects: number, unreachable_objects: number, objects_deleted: number, bytes_reclaimed: number, manifests_deleted: number, chunks_deleted: number, chunk_bytes_reclaimed: number, deltas_deleted: number, delta_bytes_reclaimed: number, 
+/**
+ * `--repack`: objects written to the new pack (0 on a preview).
+ */
+packed_objects: number, 
+/**
+ * `--repack`: of `packed_objects`, those stored as differences from a newer version.
+ */
+stored_as_differences: number, pack_bytes: number, pack_bytes_saved: number, duration_secs: number, errors: Array<string>, };

@@ -10,6 +10,10 @@
   "chunk_bytes_reclaimed": 0,
   "deltas_deleted": 0,
   "delta_bytes_reclaimed": 0,
+  "packed_objects": 0,
+  "stored_as_differences": 0,
+  "pack_bytes": 0,
+  "pack_bytes_saved": 0,
   "duration_secs": 1.5,
   "errors": []
 }

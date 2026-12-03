@@ -54,6 +54,25 @@ test.describe('Maintenance: states', () => {
     expect((await ipcCalls(page, 'repo_gc')).map((c) => c.args)).toMatchObject([{ dryRun: false, confirmed: true }])
   })
 
+  test('packing shows what was packed and how much was stored as differences; a plain run does not', async ({ page }) => {
+    await boot(page, { repo_gc: fixture('gc_repacked') })
+    await card(page, 'gc').getByRole('checkbox', { name: 'Preview only' }).click()
+    await card(page, 'gc').getByRole('button', { name: 'Clean up…' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up', exact: true }).click()
+    const res = page.getByTestId('gc-result')
+    await expect(res.locator('dt', { hasText: 'Packed' })).toBeVisible()
+    await expect(res.locator('dt', { hasText: 'Stored as differences' }).locator('+ dd')).toHaveText('800')
+    await expect(res.locator('dt', { hasText: 'Saved by packing' }).locator('+ dd')).toHaveText('300 MB')
+    await expectNoAxeViolations(page)
+  })
+
+  test('a result with nothing packed has no packing rows', async ({ page }) => {
+    await boot(page)
+    await card(page, 'gc').getByRole('button', { name: 'Preview clean-up' }).click()
+    await expect(page.getByTestId('gc-result')).toContainText('Objects looked at')
+    await expect(page.getByTestId('gc-result')).not.toContainText('Stored as differences')
+  })
+
   test('after a preview, "Clean up now" goes through the same confirm', async ({ page }) => {
     await boot(page)
     await card(page, 'gc').getByRole('button', { name: 'Preview clean-up' }).click()
