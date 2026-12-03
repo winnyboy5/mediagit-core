@@ -1671,13 +1671,12 @@ mod tests {
         revised.extend_from_slice(b"APPENDED TAIL");
         let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
         let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
-        odb.seed_similarity_from_blob(&base_oid, "report.txt")
-            .await
-            .unwrap();
-        let stats = odb.repack(0, true).await.unwrap();
+        let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
+        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
         assert!(stats.delta_objects > 0, "delta branch must run");
 
         // Loose copies gone, or the fresh read would never touch the pack.
+        assert!(!storage.exists(&base_oid.to_hex()).await.unwrap());
         assert!(!storage.exists(&revised_oid.to_hex()).await.unwrap());
         let fresh = ObjectDatabase::with_smart_compression(storage, 100);
         assert_eq!(fresh.read(&base_oid).await.unwrap(), base);
@@ -1999,18 +1998,16 @@ mod tests {
         let base: Vec<u8> = b"quarterly report body, mostly unchanged. ".repeat(400);
         let mut revised = base.clone();
         revised.extend_from_slice(b"APPENDED TAIL");
-        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
-        odb.repack(0, true).await.unwrap(); // base now lives only in pack 1
-
         let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
-        odb.seed_similarity_from_blob(&base_oid, "report.txt")
-            .await
-            .unwrap();
-        let stats = odb.repack(0, true).await.unwrap();
+        odb.repack(0, true).await.unwrap(); // newer version lives only in pack 1
+
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
+        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
         assert_eq!(stats.delta_objects, 0, "base is outside the new pack");
 
         let fresh = ObjectDatabase::new(storage, 100);
-        assert_eq!(fresh.read(&revised_oid).await.unwrap(), revised);
+        assert_eq!(fresh.read(&base_oid).await.unwrap(), base);
     }
 
     /// T0c: a loose chunk whose bytes do not hash to its id must not be packed,

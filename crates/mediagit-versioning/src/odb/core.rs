@@ -2,6 +2,7 @@
 // Copyright (C) 2025-2026 Aswin Krishnamoorthy
 
 use super::*;
+use std::collections::HashMap;
 
 /// `MEDIAGIT_REPACK_CHUNKS` — gate for consolidating loose chunks into
 /// Track-F-style cloud packs during `gc --repack` (GA I9). Default enabled;
@@ -753,6 +754,23 @@ impl ObjectDatabase {
         max_objects: usize,
         remove_loose: bool,
     ) -> anyhow::Result<RepackStats> {
+        self.repack_with_bases(max_objects, remove_loose, &HashMap::new())
+            .await
+    }
+
+    /// `repack`, storing each object listed in `next_newer` as a ZP prefix
+    /// delta against its mapped newer version when that is smaller.
+    ///
+    /// The base must be packed in the same pack, its chain must stay within
+    /// `MAX_DELTA_DEPTH`, and the map must not lead the object back to
+    /// itself; otherwise the object is stored whole. Only `gc --repack`
+    /// passes a non-empty map.
+    pub async fn repack_with_bases(
+        &self,
+        max_objects: usize,
+        remove_loose: bool,
+        next_newer: &HashMap<Oid, Oid>,
+    ) -> anyhow::Result<RepackStats> {
         use crate::pack::PackWriter;
 
         info!(max_objects, remove_loose, "Starting repack operation");
@@ -814,71 +832,26 @@ impl ObjectDatabase {
         // Track sizes for statistics
         let mut total_original_size = 0u64;
 
-        // Add objects to pack with delta compression
-        for oid in objects_to_pack {
+        // Objects nearest the head of their version chain go first, so a
+        // delta's base is already in the pack (and its depth known) when the
+        // delta is considered.
+        let in_pack: std::collections::HashSet<Oid> = objects_to_pack.iter().copied().collect();
+        let ordered = order_by_chain_distance(objects_to_pack, next_newer, &in_pack);
+        let mut entry_depth: HashMap<Oid, u8> = HashMap::new();
+        let mut entry_base: HashMap<Oid, Oid> = HashMap::new();
+        // Add objects to the pack. One object (plus its base while encoding)
+        // is held at a time; only the finished entries accumulate in the writer.
+        for oid in &ordered {
             match self.read(oid).await {
                 Ok(data) => {
                     total_original_size += data.len() as u64;
-
-                    // Try to find similar object for delta encoding
-                    if self.delta_enabled {
-                        let mut metadata = crate::similarity::ObjectMetadata::new(
-                            *oid,
-                            data.len(),
-                            ObjectType::Blob, // Assume blob for now
-                            None,
-                        );
-                        metadata.generate_samples(&data);
-
-                        let detector = self.similarity_detector.read().await;
-                        if let Some((base_oid, score)) = detector
-                            .find_similar(&metadata, crate::similarity::MIN_SIMILARITY_THRESHOLD)
-                        {
-                            drop(detector);
-
-                            // The pack reader resolves a delta base only inside
-                            // the same pack, so the base must be packed with it.
-                            if !objects_to_pack.contains(&base_oid) {
-                                debug!(oid = %oid, base = %base_oid, "Delta base is not in this pack; storing whole");
-                            } else if let Ok(base_data) = self.read(&base_oid).await {
-                                let delta = DeltaEncoder::encode(&base_data, &data);
-                                let delta_data = delta.to_bytes();
-
-                                // Use delta if beneficial
-                                let delta_ratio = delta_data.len() as f64 / data.len() as f64;
-                                if delta_ratio < 0.80 {
-                                    debug!(
-                                        oid = %oid,
-                                        base = %base_oid,
-                                        similarity = score.score,
-                                        delta_size = delta_data.len(),
-                                        original_size = data.len(),
-                                        "Using delta encoding in pack"
-                                    );
-
-                                    // DC-7: the pack copy REPLACES the loose
-                                    // sealed object (deleted below when
-                                    // `remove_loose`), so it has to carry the
-                                    // same protection. The regular-object
-                                    // branch gets this from `compress_typed`;
-                                    // a delta never reaches the compressor, so
-                                    // without this `gc --repack` would quietly
-                                    // and permanently un-encrypt it.
-                                    // `PackReader::read_delta_object` opens it
-                                    // symmetrically.
-                                    let sealed_delta =
-                                        mediagit_compression::seal_at_rest(&delta_data)?;
-                                    pack_writer.add_delta_object(*oid, base_oid, &sealed_delta);
-                                    stats.delta_objects += 1;
-                                    packed_oids.push(*oid);
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-
-                    // Add as regular object (no delta or delta not beneficial)
-                    // Compress if enabled
+                    let zp = if self.delta_enabled {
+                        self.encode_zp(oid, &data, next_newer, &entry_depth, &entry_base)
+                            .await
+                    } else {
+                        None
+                    };
+                    // Today's form, for the size gate and the no-delta case.
                     let object_data = if self.compression_enabled {
                         if let Some(smart_comp) = &self.smart_compressor {
                             smart_comp.compress_typed(&data, CompressionObjectType::Unknown)?
@@ -886,10 +859,20 @@ impl ObjectDatabase {
                             self.compressor.compress(&data)?
                         }
                     } else {
-                        data.clone()
+                        data
                     };
-
-                    pack_writer.add_object(*oid, ObjectType::Blob, &object_data);
+                    match zp {
+                        Some((base_oid, sealed, depth)) if sealed.len() < object_data.len() => {
+                            pack_writer.add_delta_object(*oid, base_oid, &sealed);
+                            stats.delta_objects += 1;
+                            entry_depth.insert(*oid, depth);
+                            entry_base.insert(*oid, base_oid);
+                        }
+                        _ => {
+                            pack_writer.add_object(*oid, ObjectType::Blob, &object_data);
+                            entry_depth.insert(*oid, 0);
+                        }
+                    }
                     packed_oids.push(*oid);
                 }
                 Err(e) => {
@@ -897,7 +880,6 @@ impl ObjectDatabase {
                 }
             }
         }
-
         // Add loose chunks to the pack (legacy path only — empty when
         // `chunks_cloud_mode` is active; see prelude above). Chunks are
         // already compressed on disk and already delta-deduplicated against
@@ -1340,5 +1322,84 @@ impl ObjectDatabase {
 
         debug!(count = oids.len(), "Listed loose chunks");
         Ok(oids)
+    }
+}
+
+/// Steps from `oid` to the head of its chain through `next_newer`, counting
+/// only links whose target is in this pack. A loop counts as 0.
+fn order_by_chain_distance(
+    oids: &[Oid],
+    next_newer: &HashMap<Oid, Oid>,
+    in_pack: &std::collections::HashSet<Oid>,
+) -> Vec<Oid> {
+    let distance = |oid: Oid| {
+        let mut cur = oid;
+        let mut seen = std::collections::HashSet::from([oid]);
+        let mut steps = 0usize;
+        while let Some(&next) = next_newer.get(&cur) {
+            if !in_pack.contains(&next) {
+                break;
+            }
+            if !seen.insert(next) {
+                return 0;
+            }
+            steps += 1;
+            cur = next;
+        }
+        steps
+    };
+    let mut keyed: Vec<(usize, Oid)> = oids.iter().map(|o| (distance(*o), *o)).collect();
+    keyed.sort_by_key(|(d, _)| *d);
+    keyed.into_iter().map(|(_, o)| o).collect()
+}
+
+/// Does following `next_newer` from `oid` ever come back to it (or enter a
+/// loop it cannot leave)?
+fn chain_loops(oid: &Oid, next_newer: &HashMap<Oid, Oid>) -> bool {
+    let mut cur = *oid;
+    for _ in 0..=next_newer.len() {
+        match next_newer.get(&cur) {
+            Some(next) if next == oid => return true,
+            Some(next) => cur = *next,
+            None => return false,
+        }
+    }
+    true
+}
+
+impl ObjectDatabase {
+    /// ZP-encode `data` against its `next_newer` base, if that base is already
+    /// in the pack being built and the chain is safe. Returns
+    /// `(base, sealed delta, depth)`. The base is read, used and dropped here.
+    async fn encode_zp(
+        &self,
+        oid: &Oid,
+        data: &[u8],
+        next_newer: &HashMap<Oid, Oid>,
+        entry_depth: &HashMap<Oid, u8>,
+        entry_base: &HashMap<Oid, Oid>,
+    ) -> Option<(Oid, Vec<u8>, u8)> {
+        let base = *next_newer.get(oid)?;
+        let base_depth = *entry_depth.get(&base)?;
+        if base_depth >= super::MAX_DELTA_DEPTH || chain_loops(oid, next_newer) {
+            return None;
+        }
+        // The base's own chain, as it will be packed, must not reach `oid`
+        // and must stay within the depth cap.
+        let (mut cur, mut hops) = (base, 0u8);
+        while let Some(next) = entry_base.get(&cur) {
+            hops += 1;
+            if next == oid || hops >= super::MAX_DELTA_DEPTH {
+                return None;
+            }
+            cur = *next;
+        }
+        let base_data = self.read(&base).await.ok()?;
+        let delta = DeltaEncoder::encode_prefix(&base_data, data)?;
+        drop(base_data);
+        let sealed = mediagit_compression::seal_at_rest(&delta.to_bytes())
+            .ok()?
+            .into_owned();
+        Some((base, sealed, base_depth + 1))
     }
 }

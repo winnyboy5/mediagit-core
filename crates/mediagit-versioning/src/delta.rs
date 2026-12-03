@@ -414,6 +414,21 @@ impl DeltaDecoder {
         Ok(out)
     }
 
+    /// Decode a delta whose output is known to be object `expected`: ZP goes
+    /// through the BLAKE3 check, older codecs through plain `apply` (their
+    /// callers hash the final object).
+    pub fn apply_for_oid(
+        base: &[u8],
+        delta: &Delta,
+        expected: &crate::Oid,
+    ) -> anyhow::Result<Vec<u8>> {
+        if delta.codec == DeltaCodec::Prefix {
+            Self::apply_verified(base, delta, expected)
+        } else {
+            Self::apply(base, delta)
+        }
+    }
+
     /// ZP decode into one preallocated `result_size` buffer.
     fn apply_prefix(base: &[u8], delta: &Delta) -> anyhow::Result<Vec<u8>> {
         use zstd::zstd_safe::DCtx;

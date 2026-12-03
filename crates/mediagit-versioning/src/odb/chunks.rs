@@ -2351,7 +2351,9 @@ impl ObjectDatabase {
         const DELTA_HEADER: usize = 5 + 32; // "DELTA" + base oid
         const MAX_DELTA_CHAIN_DEPTH: usize = 10;
 
-        let mut deltas: Vec<Vec<u8>> = Vec::new();
+        // (oid this delta reconstructs, sealed delta bytes), newest first.
+        let mut deltas: Vec<(Oid, Vec<u8>)> = Vec::new();
+        let mut cur_oid = *oid;
         let mut cur = loc.clone();
         loop {
             let entry = self
@@ -2366,7 +2368,8 @@ impl ObjectDatabase {
                     anyhow::bail!("Delta entry too small for {} in {}", oid, loc.pack_key);
                 }
                 let base_oid = Oid::from_bytes(entry[5..DELTA_HEADER].try_into()?);
-                deltas.push(entry[DELTA_HEADER..].to_vec());
+                deltas.push((cur_oid, entry[DELTA_HEADER..].to_vec()));
+                cur_oid = base_oid;
                 cur = self
                     .pack_location_in(&base_oid, &loc.pack_key)
                     .await
@@ -2404,10 +2407,10 @@ impl ObjectDatabase {
                 data
             };
             // Apply deltas base-first. The delta bytes may be sealed at rest.
-            for sealed in deltas.iter().rev() {
+            for (target_oid, sealed) in deltas.iter().rev() {
                 let raw = mediagit_compression::open_at_rest(sealed)?;
                 let delta = crate::delta::Delta::from_bytes(&raw)?;
-                data = crate::delta::DeltaDecoder::apply(&data, &delta)?;
+                data = crate::delta::DeltaDecoder::apply_for_oid(&data, &delta, target_oid)?;
             }
             return Ok((data, true));
         }

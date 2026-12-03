@@ -807,7 +807,7 @@ impl PackReader {
             )
         })?;
 
-        let reconstructed = DeltaDecoder::apply(&base_data, &delta).map_err(|e| {
+        let reconstructed = DeltaDecoder::apply_for_oid(&base_data, &delta, oid).map_err(|e| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("Failed to apply delta: {}", e),

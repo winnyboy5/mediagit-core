@@ -272,14 +272,12 @@ async fn a_plain_object_database_seals_once_the_process_is_keyed() {
         .write(ObjectType::Blob, &revised)
         .await
         .expect("revised write");
-    // `repack` only reaches its delta branch when the similarity detector
-    // already knows the base; a plain `write` does not register one.
-    pack_odb
-        .seed_similarity_from_blob(&base_oid, "report.txt")
+    // `repack_with_bases` deltas the old version against the next newer one.
+    let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
+    let stats = pack_odb
+        .repack_with_bases(0, true, &next_newer)
         .await
-        .expect("seeding the similarity detector");
-
-    let stats = pack_odb.repack(0, true).await.expect("repack");
+        .expect("repack");
     assert!(
         stats.delta_objects > 0,
         "this test is only meaningful if the delta branch ran; it packed {} objects with {} deltas",
