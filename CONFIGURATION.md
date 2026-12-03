@@ -240,6 +240,8 @@ There is no `[compression]` section as of v0.4.0. It was removed from `schema.rs
 - Text, JSON, TOML: `brotli` at `Default` level (9; `zstd` above 500 MB)
 - ML checkpoints: `zstd` at `Fast` level (1)
 
+**Differences between versions (ZP) have no setting.** `mediagit gc --repack` stores older versions as differences from the next newer version. There is no config key or environment variable for it. It runs only with `gc --repack`, never on `add` or auto-gc.
+
 ---
 
 ## `[performance]` — performance tuning

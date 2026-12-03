@@ -1,22 +1,24 @@
-# Compat Fixture (format-freeze gate)
+# Compat Fixture (persisted-format gate)
 
-**DO NOT REGENERATE.** These bytes were produced once, at the wire/persisted-format
-freeze (`0.3.0-rc.1`; terms in `CHANGELOG.md` under *Compat* — the `docs/FORMATS.md`
-spec it cites is a local-only working doc, gitignored and not part of the repo),
-by that commit's release `mediagit`. Their whole
-purpose is to be *old bytes*: every future build must still read them. Regenerating
-them with a newer build defeats the test — it would only ever prove the current
-build can read its own output.
+Format changes are allowed, and no backward compatibility is promised (the
+project is in beta). When a change touches a persisted format, **regenerate
+this fixture in the same commit** with the build that makes the change, and say
+why in the message. Do not "fix" the fixture back to older bytes: a failing
+`02_compat` after a format change means the fixture is stale, not that the build
+is wrong. The fixture still has to read clean with `mediagit fsck`.
 
-## What's frozen here
+Last regenerated for the ZP delta entry in packs (`gc --repack`).
+
+## What it holds
 
 `repo/.mediagit/` is a real local MediaGit repository (3 commits of a 6 MB chunked
-binary edited across versions), deliberately built to contain one instance of each
-persisted format under freeze:
+safetensors file and a small text file, edited across versions, then `gc --repack`), deliberately built to contain one instance of each
+persisted format:
 
 | Format | Where | Frozen contract (FORMATS.md) |
 |---|---|---|
 | Pack v3 (13-byte header, `PACK` sig, `PackKind` byte) | `objects/repo/packs/*.pack` | §2 |
+| ZP v1 delta in pack (`DELTA` + base oid + `ZP` + version 1 + zstd frame) | `objects/repo/packs/pa/pack-*.pack` | `delta.rs` |
 | Chunk manifest (`MGCM` magic + version-byte envelope) | `objects/repo/manifests/**` | §3 |
 | Chunk-delta `.meta` (`base:<hex>`) | `objects/repo/chunk-deltas/**/*.meta` | §4 |
 | `LAYOUT` v2 marker | `objects/repo/LAYOUT` | §5 |

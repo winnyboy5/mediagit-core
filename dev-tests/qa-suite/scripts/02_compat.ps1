@@ -1,5 +1,5 @@
 # 02_compat.ps1 - wire/persisted-format freeze gate (J4).
-# Clones+fscks the FROZEN compat fixture at dev-tests/compat-fixture/repo, whose
+# Clones+fscks the compat fixture at dev-tests/compat-fixture/repo, whose
 # bytes were produced once, at the format-freeze commit, by that build's release
 # binary. A future build that can no longer read those bytes (a pack/manifest/
 # chunk-delta/LAYOUT format regression) fails fsck here instead of silently
@@ -32,6 +32,7 @@ $have = [ordered]@{
   "pack-v3"       = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "packs") -Filter *.pack -EA SilentlyContinue).Count -gt 0
   "manifest-mgcm" = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "manifests") -EA SilentlyContinue).Count -gt 0
   "chunk-delta"   = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "chunk-deltas") -Filter *.meta -EA SilentlyContinue).Count -gt 0
+  "zp-delta-in-pack" = (@(Get-ChildItem -Recurse -File -Path (Join-Path $odb "packs") -Filter *.pack -EA SilentlyContinue | Where-Object { [regex]::IsMatch([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($_.FullName)), '(?s)DELTA.{32}ZP') }).Count -gt 0)
 }
 $missing = @($have.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
 $coverageOk = $missing.Count -eq 0

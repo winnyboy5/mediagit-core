@@ -411,7 +411,12 @@ graph LR
 ### GC Process
 1. **Mark**: Traverse from all refs
 2. **Sweep**: Delete unmarked objects
-3. **Repack** (with `--repack`): move loose objects into pack files
+3. **Repack** (with `--repack`): move loose objects into pack files. Older
+   versions of a path are written as ZP deltas against the next newer version
+   (`DELTA` entry, base oid, then `ZP` + version byte `1` + the zstd frame; the
+   base is a zstd refPrefix). Chains are at most 10 deep, a delta is kept only
+   if smaller than the whole object, and every ZP decode is BLAKE3-checked
+   against the object id. A read-back of the pack copy precedes any delete
 4. **Verify**: Check repository integrity
 
 ### Safety Mechanisms

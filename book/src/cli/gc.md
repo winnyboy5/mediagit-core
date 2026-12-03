@@ -18,7 +18,9 @@ Runs garbage collection to reclaim space in the repository:
    unless `--yes` or `--auto`)
 4. Scans for and deletes orphaned chunks and chunk manifests
 5. Scans for and deletes orphaned blob-level and chunk-level deltas
-6. Optionally repacks loose objects into pack files (`--repack`)
+6. Optionally repacks loose objects into pack files (`--repack`). Older
+   versions of a file are stored as differences from the next newer version
+   (see [What `--repack` does](#what---repack-does))
 7. Regenerates/prunes reachability bitmaps, when bitmaps are enabled
 
 By default gc prunes (deletes) everything unreachable it finds; pass
@@ -59,7 +61,7 @@ later run.
 | `-y`, `--yes` | Skip confirmation prompts (auto-confirm deletions) |
 | `-q`, `--quiet` | Quiet mode (minimal output) |
 | `-v`, `--verbose` | Verbose mode (detailed output) |
-| `--repack` | Repack loose objects into pack files |
+| `--repack` | Repack loose objects into pack files; store older versions as differences from the next newer one |
 | `--max-pack-size <N>` | Maximum objects per pack file (0 = unlimited) [default: 0] |
 | `--color <WHEN>` | Colored output: `always`, `auto`, or `never` (default: `auto`) |
 | `-C`, `--repository <PATH>` | Repository path |
@@ -179,15 +181,32 @@ $ mediagit gc --repack
 → Building reachability graph from refs + index...
 ...
 → Repacking loose objects...
-✓ Packed 4,238 objects into pack file (2,847 deltas)
-   Pack size: 127.30 MB, Saved: 89.40 MB
+✓ Packed 11 objects (2 stored as differences from a newer version)
+   Pack size 14.75 KB, saved 450.08 KB
 ```
+A `--dry-run` with `--repack` writes nothing and says so.
 
 With a pack-size limit:
 
 ```bash
 $ mediagit gc --repack --max-pack-size=500
 ```
+
+### What `--repack` does
+`gc --repack` is the only command that stores objects as differences.
+`add`, `commit` and auto-gc never do.
+
+- For each file, an older version is stored as the difference from the next
+  newer version. The newest version stays whole, so checking out the latest
+  version is as fast as before.
+- A chain of differences is at most 10 deep. The version after that is stored
+  whole, and a new chain starts from it.
+- A difference is kept only when it is smaller than the object stored whole.
+- Every read of such a version is checked against its BLAKE3 hash. A mismatch
+  is an error. MediaGit never returns unchecked bytes.
+- The loose copy is deleted only after the packed copy has been read back and
+  matches.
+- `push` and `clone` send whole objects, not differences.
 
 ### Quiet mode
 
@@ -196,6 +215,12 @@ $ mediagit gc --quiet
 $ echo $?
 0
 ```
+
+## Machine output
+With `--machine`, the `gc` report has four more fields, all numbers:
+`packed_objects`, `stored_as_differences`, `pack_bytes` and
+`pack_bytes_saved`. They are 0 unless `--repack` ran, and always 0 on a
+`--dry-run`.
 
 ## Exit Status
 

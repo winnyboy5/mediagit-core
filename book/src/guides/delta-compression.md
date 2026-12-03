@@ -144,8 +144,13 @@ Two consequences:
   "optimizing chains over 20 deep" describes a situation this cap makes
   unreachable.
 - **There is no chain-optimization command**, because there is no unbounded
-  chain to optimize. `mediagit gc --repack` consolidates loose objects into
-  packs, which is a storage-layout operation, not a chain one.
+  chain to optimize.
+- **`mediagit gc --repack` stores older versions as differences from the next
+  newer version** (a second kind of difference, called ZP). It runs only when
+  you ask for it, never on `add` or auto-gc. The newest version stays whole,
+  chains are at most 10 deep, a difference is kept only if it is smaller, and
+  every read is checked against the BLAKE3 hash. `push` and `clone` send
+  whole objects.
 
 To check that chains are actually intact, use the integrity checker:
 
@@ -222,7 +227,8 @@ $ mediagit add --no-parallel large-file.psd
    gate are all tuned per format. The one useful manual override is `--no-delta`
    for a file you know was fully rewritten.
 2. **Run `mediagit gc` periodically** to reclaim unreachable objects, and
-   `gc --repack` to consolidate loose objects into packs.
+   `gc --repack` to consolidate loose objects into packs and store older
+   versions as differences from newer ones.
 3. **Run `mediagit fsck --full` after bulk imports**, which is the check that
    actually reconstructs delta chains.
 4. **Measure with `mediagit stats --compression`** rather than reasoning about

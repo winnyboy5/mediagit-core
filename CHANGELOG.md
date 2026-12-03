@@ -5,6 +5,20 @@ All notable changes to MediaGit will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+### Changed
+- **`gc --repack` stores older versions as differences from the next newer
+  version.** The newest version stays whole. Chains are at most 10 deep, a
+  difference is kept only if it is smaller than the object stored whole, and
+  every read is checked against the BLAKE3 hash. Nothing changes on `add` or
+  auto-gc, and `push` and `clone` send whole objects. This adds a new entry
+  kind in packs (`DELTA` entry whose payload starts with `ZP`), so the compat
+  fixture was regenerated. No backward compatibility is promised for older
+  builds reading such packs.
+- `gc --dry-run --repack` now writes nothing.
+- `gc --machine` reports `packed_objects`, `stored_as_differences`,
+  `pack_bytes` and `pack_bytes_saved`. The desktop Maintenance view shows them.
+
 ## [v0.8.0-rc.1] - 2026-12-01
 
 Validated by two consecutive SCALE QA campaigns on the same binaries
