@@ -208,6 +208,12 @@ $ mediagit gc --repack --max-pack-size=500
   is an error. MediaGit never returns unchecked bytes.
 - The loose copy is deleted only after the packed copy has been read back and
   matches.
+- Each run also rewrites the pack files that an earlier `--repack` made. This
+  lets versions packed earlier become differences from newer versions. Every
+  object in an old pack is kept, reachable or not. An old pack is deleted only
+  after every object in it has been read back from the new pack.
+- Other pack files are never rewritten or deleted. These are packs that `push`
+  and `clone` create and packs of file chunks.
 - `push` and `clone` send whole objects, not differences.
 
 ### Quiet mode

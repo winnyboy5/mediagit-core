@@ -2189,6 +2189,25 @@ impl ObjectDatabase {
             .is_ok_and(|d| Oid::hash(&d) == *oid)
     }
 
+    /// Does the pack at `pack_key` itself hold an intact copy of `oid`?
+    /// `packed_copy_is_intact` may be satisfied by another pack's copy; this
+    /// reads only the named pack (and the bases of its delta entries, which
+    /// live in the same pack).
+    pub(super) async fn packed_copy_in_is_intact(&self, oid: &Oid, pack_key: &str) -> bool {
+        if self.ensure_pack_membership_loaded().await.is_err() {
+            return false;
+        }
+        let mut loc = self.pack_location_in(oid, pack_key).await;
+        if loc.is_none() && self.refresh_pack_locator().await.is_ok() {
+            loc = self.pack_location_in(oid, pack_key).await;
+        }
+        let Some(loc) = loc else { return false };
+        let Ok((payload, plain)) = self.read_packed_payload(&loc, oid).await else {
+            return false;
+        };
+        self.decode_packed(payload, plain, &loc, oid).await.is_ok()
+    }
+
     pub(super) async fn read_from_packs(&self, oid: &Oid) -> anyhow::Result<Vec<u8>> {
         debug!(oid = %oid, "Searching for object in pack files");
 
@@ -2432,7 +2451,10 @@ impl ObjectDatabase {
 
     /// Read one pack's index without fetching the pack body: the trailer
     /// (`chunk_index_offset u64` + 32-byte checksum) gives the index range.
-    async fn read_pack_index(&self, pack_key: &str) -> anyhow::Result<Vec<(Oid, u64, u32)>> {
+    pub(super) async fn read_pack_index(
+        &self,
+        pack_key: &str,
+    ) -> anyhow::Result<Vec<(Oid, u64, u32)>> {
         use crate::pack::{PACK_HEADER_SIZE, PackIndex};
         const TRAILER: u64 = 8 + 32;
         let size = self

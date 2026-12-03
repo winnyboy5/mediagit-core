@@ -6,7 +6,7 @@
 
 use mediagit_storage::StorageBackend;
 use mediagit_storage::mock::MockBackend;
-use mediagit_versioning::{ObjectDatabase, ObjectType, Oid};
+use mediagit_versioning::{ObjectDatabase, ObjectType, Oid, PackReader, PackWriter};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -113,24 +113,6 @@ async fn repack_gate_keeps_full_when_zp_bigger() {
 }
 
 #[tokio::test]
-async fn repack_base_not_in_pack_stays_full() {
-    let storage = Arc::new(MockBackend::new());
-    let odb = new_odb(&storage);
-    let newer = odb.write(ObjectType::Blob, &version(1)).await.unwrap();
-    odb.repack_with_bases(0, true, &HashMap::new())
-        .await
-        .unwrap();
-    let older = odb.write(ObjectType::Blob, &version(0)).await.unwrap();
-    let stats = odb
-        .repack_with_bases(0, true, &HashMap::from([(older, newer)]))
-        .await
-        .unwrap();
-    assert_eq!(stats.delta_objects, 0, "base lives in another pack");
-    assert_eq!(zp_entries(&storage).await, 0);
-    assert_reads_back(&storage, &[older, newer]).await;
-}
-
-#[tokio::test]
 async fn repack_cycle_in_map_stays_full() {
     let storage = Arc::new(MockBackend::new());
     let odb = new_odb(&storage);
@@ -159,4 +141,315 @@ async fn repack_without_bases_makes_no_zp() {
     assert_eq!(stats.delta_objects, 0);
     assert_eq!(zp_entries(&storage).await, 0);
     assert_reads_back(&storage, &oids).await;
+}
+
+// ---- T6: gc --repack rewrites old whole-object packs ----
+
+/// Whole-object pack keys: `packs/pack-<64 hex>.pack`.
+async fn pack_keys(storage: &Arc<MockBackend>) -> Vec<String> {
+    let mut keys: Vec<String> = storage
+        .list_objects("packs/")
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|k| k.ends_with(".pack"))
+        .collect();
+    keys.sort();
+    keys
+}
+
+async fn pack_oids(storage: &Arc<MockBackend>, key: &str) -> Vec<Oid> {
+    PackReader::new(storage.get(key).await.unwrap())
+        .unwrap()
+        .list_objects()
+}
+
+/// v0 -> v1 packed, then v2 written loose. Returns (oids, old pack key).
+async fn old_pack_then_loose(
+    storage: &Arc<MockBackend>,
+    odb: &ObjectDatabase,
+    first_map: bool,
+) -> (Vec<Oid>, String) {
+    let (mut oids, map) = write_chain(odb, 2).await;
+    let m = if first_map { map } else { HashMap::new() };
+    odb.repack_with_bases(0, true, &m).await.unwrap();
+    let old = pack_keys(storage).await;
+    assert_eq!(old.len(), 1);
+    oids.push(odb.write(ObjectType::Blob, &version(2)).await.unwrap());
+    (oids, old[0].clone())
+}
+
+fn chain_map(oids: &[Oid]) -> HashMap<Oid, Oid> {
+    oids.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
+#[tokio::test]
+async fn rewrite_incremental_reencodes_old_versions() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (oids, old_key) = old_pack_then_loose(&storage, &odb, true).await;
+    assert_eq!(zp_entries(&storage).await, 1, "first pack: v0 against v1");
+    let stats = odb
+        .repack_with_bases(0, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    assert_eq!(stats.delta_objects, 2, "v0 and v1 are deltas, v2 is full");
+    let keys = pack_keys(&storage).await;
+    assert_eq!(keys.len(), 1, "old pack must be gone");
+    assert_ne!(keys[0], old_key);
+    assert_eq!(zp_entries(&storage).await, 2);
+    assert_reads_back(&storage, &oids).await;
+}
+
+#[tokio::test]
+async fn rewrite_carries_unreachable_entries() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let stray = odb
+        .write(ObjectType::Blob, &xorshift(99, 20_000))
+        .await
+        .unwrap();
+    let (oids, _) = old_pack_then_loose(&storage, &odb, false).await;
+    // `stray` and v0 appear neither as keys nor as values of the map.
+    let map = HashMap::from([(oids[1], oids[2])]);
+    odb.repack_with_bases(0, true, &map).await.unwrap();
+    let keys = pack_keys(&storage).await;
+    assert_eq!(keys.len(), 1);
+    let held = pack_oids(&storage, &keys[0]).await;
+    for oid in oids.iter().chain([&stray]) {
+        assert!(held.contains(oid), "{oid} dropped by the rewrite");
+    }
+    let fresh = new_odb(&storage);
+    assert_eq!(fresh.read(&stray).await.unwrap(), xorshift(99, 20_000));
+}
+
+#[tokio::test]
+async fn rewrite_decodes_old_delta_entries() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    // Old pack: v0 is a ZP delta against v1.
+    let (oids, _) = old_pack_then_loose(&storage, &odb, true).await;
+    assert_eq!(zp_entries(&storage).await, 1);
+    // New map points both old versions at v2: v0 must be re-encoded.
+    let map = HashMap::from([(oids[0], oids[2]), (oids[1], oids[2])]);
+    odb.repack_with_bases(0, true, &map).await.unwrap();
+    let bytes = storage.get(&pack_keys(&storage).await[0]).await.unwrap();
+    let on_v2 = bytes
+        .windows(40)
+        .filter(|w| &w[..5] == b"DELTA" && w[5..37] == *oids[2].as_bytes())
+        .count();
+    assert_eq!(on_v2, 2, "v0 and v1 are both deltas against v2");
+    assert_reads_back(&storage, &oids).await;
+}
+
+/// Ranged reads of any pack key outside `good` return garbage.
+#[derive(Debug)]
+struct CorruptNewPacks {
+    inner: Arc<MockBackend>,
+    good: Vec<String>,
+}
+
+#[async_trait::async_trait]
+impl StorageBackend for CorruptNewPacks {
+    async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+        self.inner.get(key).await
+    }
+    async fn get_range(&self, key: &str, offset: u64, len: u64) -> anyhow::Result<Vec<u8>> {
+        let mut bytes = self.inner.get_range(key, offset, len).await?;
+        if key.starts_with("packs/") && !self.good.iter().any(|g| g == key) {
+            bytes.iter_mut().for_each(|b| *b ^= 0xFF);
+        }
+        Ok(bytes)
+    }
+    async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+        self.inner.put(key, data).await
+    }
+    async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+        self.inner.exists(key).await
+    }
+    async fn delete(&self, key: &str) -> anyhow::Result<()> {
+        self.inner.delete(key).await
+    }
+    async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+        self.inner.list_objects(prefix).await
+    }
+    async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+        self.inner.head(key).await
+    }
+}
+
+#[tokio::test]
+async fn rewrite_keeps_old_pack_when_readback_fails() {
+    let storage = Arc::new(MockBackend::new());
+    let (oids, old_key) = old_pack_then_loose(&storage, &new_odb(&storage), false).await;
+    let wrapped: Arc<dyn StorageBackend> = Arc::new(CorruptNewPacks {
+        inner: storage.clone(),
+        good: vec![old_key.clone()],
+    });
+    let odb = ObjectDatabase::with_smart_compression(wrapped.clone(), 100);
+    odb.repack_with_bases(0, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    assert!(
+        storage.exists(&old_key).await.unwrap(),
+        "old pack deleted although the new pack does not read back"
+    );
+    let fresh = ObjectDatabase::with_smart_compression(wrapped, 100);
+    for (i, oid) in oids.iter().enumerate() {
+        assert_eq!(fresh.read(oid).await.unwrap(), version(i), "version {i}");
+    }
+}
+
+/// A cloud pack (`packs/<64 hex>`), with or without its `.jsonl` sidecar.
+async fn put_cloud_pack(storage: &Arc<MockBackend>, with_jsonl: bool) -> (Oid, Vec<String>) {
+    let content = xorshift(7, 4096);
+    let oid = Oid::hash(&content);
+    let mut w = PackWriter::new();
+    w.add_object(oid, ObjectType::Blob, &content);
+    let bytes = w.finalize();
+    let hex = Oid::hash(&bytes).to_hex();
+    let mut keys = vec![format!("packs/{hex}")];
+    storage.put(&keys[0], &bytes).await.unwrap();
+    if with_jsonl {
+        let side = format!("packs/{}/{hex}.jsonl", &hex[..2]);
+        storage.put(&side, b"{}\n").await.unwrap();
+        keys.push(side);
+    }
+    (oid, keys)
+}
+
+async fn assert_cloud_pack_untouched(with_jsonl: bool) {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (cloud_oid, keys) = put_cloud_pack(&storage, with_jsonl).await;
+    let mut before = Vec::new();
+    for k in &keys {
+        before.push(storage.get(k).await.unwrap());
+    }
+    let (oids, _) = old_pack_then_loose(&storage, &odb, false).await;
+    odb.repack_with_bases(0, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    for (k, b) in keys.iter().zip(&before) {
+        assert_eq!(&storage.get(k).await.unwrap(), b, "{k} changed");
+    }
+    let keys = pack_keys(&storage).await;
+    assert_eq!(keys.len(), 1);
+    assert!(
+        !pack_oids(&storage, &keys[0]).await.contains(&cloud_oid),
+        "cloud pack entry was pulled into the rewrite"
+    );
+    assert_reads_back(&storage, &oids).await;
+}
+
+#[tokio::test]
+async fn rewrite_never_touches_cloud_packs() {
+    assert_cloud_pack_untouched(true).await;
+}
+
+#[tokio::test]
+async fn rewrite_ignores_orphan_cloud_pack_without_jsonl() {
+    assert_cloud_pack_untouched(false).await;
+}
+
+#[tokio::test]
+async fn rewrite_dedupes_oid_in_two_packs() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(&storage);
+    let (oids, _) = write_chain(&odb, 2).await;
+    // Keep loose copies: two packs now hold v0 and v1 (a crash leftover).
+    odb.repack_with_bases(0, false, &HashMap::new())
+        .await
+        .unwrap();
+    let v2 = odb.write(ObjectType::Blob, &version(2)).await.unwrap();
+    odb.repack_with_bases(0, false, &HashMap::new())
+        .await
+        .unwrap();
+    assert_eq!(pack_keys(&storage).await.len(), 2);
+    let all = [oids[0], oids[1], v2];
+    let stats = odb
+        .repack_with_bases(0, true, &chain_map(&all))
+        .await
+        .unwrap();
+    assert_eq!(stats.objects_packed, 3, "each oid is written once");
+    let keys = pack_keys(&storage).await;
+    assert_eq!(keys.len(), 1, "both old packs deleted");
+    let held = pack_oids(&storage, &keys[0]).await;
+    assert_eq!(held.len(), 3, "each oid exactly once");
+    assert_reads_back(&storage, &all).await;
+}
+
+#[tokio::test]
+async fn rewrite_stale_locator_other_process() {
+    let storage = Arc::new(MockBackend::new());
+    let a = new_odb(&storage);
+    let (oids, _) = old_pack_then_loose(&storage, &a, false).await;
+    // B indexes the old pack, then A rewrites it away.
+    let b = new_odb(&storage);
+    assert_eq!(b.read(&oids[0]).await.unwrap(), version(0));
+    a.repack_with_bases(0, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    b.clear_cache().await;
+    for (i, oid) in oids.iter().enumerate() {
+        assert_eq!(b.read(oid).await.unwrap(), version(i), "version {i}");
+    }
+}
+
+#[tokio::test]
+async fn rewrite_leaves_chunked_files_alone() {
+    // A chunked file is a manifest plus chunks, never a bare whole object, so
+    // it is neither a ZP target nor a ZP base and is never reassembled into a
+    // pack (hook 2 territory).
+    use mediagit_versioning::ChunkStrategy;
+    let storage = Arc::new(MockBackend::new());
+    let mk = || {
+        ObjectDatabase::with_optimizations(
+            storage.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 64 * 1024 }),
+            false,
+            0,
+        )
+    };
+    let odb = mk();
+    let mut oids = Vec::new();
+    let mut bodies = Vec::new();
+    for i in 0..3 {
+        // Over the 1 MiB chunking threshold.
+        let mut body = xorshift(1, 1_200_000);
+        body[i * 1000..i * 1000 + 64].fill(i as u8 + 1);
+        oids.push(
+            odb.write_chunked(ObjectType::Blob, &body, "big.bin")
+                .await
+                .unwrap(),
+        );
+        bodies.push(body);
+    }
+    assert!(
+        odb.is_chunked(&oids[0]).await.unwrap(),
+        "fixture must be chunked"
+    );
+    let stats = odb
+        .repack_with_bases(0, true, &chain_map(&oids))
+        .await
+        .unwrap();
+    assert_eq!(stats.delta_objects, 0);
+    assert_eq!(zp_entries(&storage).await, 0);
+    for key in storage.list_objects("packs/").await.unwrap() {
+        if key.ends_with(".jsonl") {
+            continue; // chunk-pack index sidecar, not a pack
+        }
+        let held = PackReader::new(storage.get(&key).await.unwrap())
+            .unwrap()
+            .list_objects();
+        assert!(
+            oids.iter().all(|o| !held.contains(o)),
+            "{key} holds a reassembled chunked file"
+        );
+    }
+    let fresh = mk();
+    for (oid, body) in oids.iter().zip(&bodies) {
+        assert_eq!(&fresh.read(oid).await.unwrap(), body);
+    }
 }

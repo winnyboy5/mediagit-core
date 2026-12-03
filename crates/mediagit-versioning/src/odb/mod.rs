@@ -1843,6 +1843,53 @@ mod tests {
         unsafe { std::env::remove_var("MEDIAGIT_REPACK_CHUNKS") };
     }
 
+    /// T6: a legacy pack (`MEDIAGIT_REPACK_CHUNKS=0`) holds chunk entries. The
+    /// rewrite carries them into the new pack and every chunk still reads back.
+    #[tokio::test]
+    // Deliberately holds the env lock across awaits (see REPACK_CHUNKS_ENV_LOCK).
+    #[allow(clippy::await_holding_lock)]
+    async fn rewrite_legacy_pack_with_chunks() {
+        let _env_lock = REPACK_CHUNKS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::set_var("MEDIAGIT_REPACK_CHUNKS", "0") };
+
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::new(storage, 100);
+        let mut chunks = Vec::new();
+        for i in 0..3u8 {
+            let content = vec![i + 1; 4096 + i as usize * 31];
+            let id = Oid::hash(&content);
+            let compressed = odb.compressor.compress(&content).unwrap();
+            odb.put_compressed_chunk(&id, &compressed).await.unwrap();
+            chunks.push((id, content));
+        }
+        odb.repack(0, true).await.unwrap();
+        let packs = |keys: Vec<String>| -> Vec<String> {
+            keys.into_iter().filter(|k| k.ends_with(".pack")).collect()
+        };
+        let old = packs(odb.storage.list_objects("packs/").await.unwrap());
+        assert_eq!(old.len(), 1);
+
+        let a = odb.write(ObjectType::Blob, b"older version").await.unwrap();
+        let b = odb.write(ObjectType::Blob, b"newer version").await.unwrap();
+        odb.repack_with_bases(0, true, &std::collections::HashMap::from([(a, b)]))
+            .await
+            .unwrap();
+
+        let new = packs(odb.storage.list_objects("packs/").await.unwrap());
+        assert_eq!(new.len(), 1, "old pack replaced");
+        assert_ne!(new, old);
+        let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
+        for (id, content) in &chunks {
+            assert_eq!(&fresh.get_chunk(id).await.unwrap(), content);
+        }
+
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { std::env::remove_var("MEDIAGIT_REPACK_CHUNKS") };
+    }
+
     /// Storage wrapper that fails `put()` for any key containing
     /// `fail_substring`, used to simulate a crash partway through a
     /// multi-step durable write sequence.
@@ -2024,8 +2071,34 @@ mod tests {
         );
     }
 
+    /// T6: a base packed by an earlier repack is carried into the new pack by
+    /// the rewrite, so the delta is valid. The old pack is gone, and the read
+    /// from a fresh ODB is BLAKE3-verified.
+    #[tokio::test]
+    async fn repack_rewrite_brings_old_pack_base_into_new_pack() {
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+        let base: Vec<u8> = b"quarterly report body, mostly unchanged. ".repeat(400);
+        let mut revised = base.clone();
+        revised.extend_from_slice(b"APPENDED TAIL");
+        let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
+        odb.repack(0, true).await.unwrap(); // newer version lives in pack 1
+
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
+        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
+        assert_eq!(stats.delta_objects, 1, "base was rewritten into this pack");
+        let packs = storage.list_objects("packs/").await.unwrap();
+        assert_eq!(packs.len(), 1, "old pack replaced: {packs:?}");
+
+        let fresh = ObjectDatabase::new(storage, 100);
+        assert_eq!(fresh.read(&base_oid).await.unwrap(), base);
+        assert_eq!(fresh.read(&revised_oid).await.unwrap(), revised);
+    }
+
     /// T0c: a delta base that is not in the new pack makes the delta
     /// unreadable (the pack reader resolves bases inside the same pack only).
+    /// A cloud pack is never rewritten, so a base inside one stays outside.
     #[tokio::test]
     async fn repack_does_not_delta_against_base_in_another_pack() {
         let storage = Arc::new(MockBackend::new());
@@ -2033,13 +2106,22 @@ mod tests {
         let base: Vec<u8> = b"quarterly report body, mostly unchanged. ".repeat(400);
         let mut revised = base.clone();
         revised.extend_from_slice(b"APPENDED TAIL");
-        let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
-        odb.repack(0, true).await.unwrap(); // newer version lives only in pack 1
+        let revised_oid = Oid::hash(&revised);
+        let mut w = crate::pack::PackWriter::new();
+        w.add_object(
+            revised_oid,
+            ObjectType::Blob,
+            &odb.compressor.compress(&revised).unwrap(),
+        );
+        let cloud = w.finalize();
+        let cloud_key = format!("packs/{}", Oid::hash(&cloud).to_hex());
+        storage.put(&cloud_key, &cloud).await.unwrap();
 
         let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
         let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
         let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
         assert_eq!(stats.delta_objects, 0, "base is outside the new pack");
+        assert!(storage.exists(&cloud_key).await.unwrap());
 
         let fresh = ObjectDatabase::new(storage, 100);
         assert_eq!(fresh.read(&base_oid).await.unwrap(), base);

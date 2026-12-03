@@ -825,6 +825,26 @@ impl ObjectDatabase {
             chunks_to_pack
         };
 
+        // Rewrite: gc --repack (a non-empty map, and loose objects removed)
+        // also carries every entry of the old whole-object packs into the new
+        // pack, so versions packed by an earlier run are re-encoded against
+        // newer ones. Every entry is carried, reachable or not: dropping any
+        // here would be a silent prune. Chunk entries ride along too: they
+        // are stored with the same compression as whole objects and read
+        // back through the same pack path.
+        let (old_packs, old_pack_oids) = if remove_loose && !next_newer.is_empty() {
+            self.read_old_whole_object_packs().await?
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let all_objects: Vec<Oid> = {
+            let mut seen: std::collections::HashSet<Oid> =
+                objects_to_pack.iter().copied().collect();
+            let carried = old_pack_oids.iter().filter(|o| seen.insert(**o));
+            objects_to_pack.iter().chain(carried).copied().collect()
+        };
+        let objects_to_pack = &all_objects[..];
+
         // Create pack writer
         let mut pack_writer = PackWriter::new();
         let mut packed_oids = Vec::new();
@@ -960,6 +980,31 @@ impl ObjectDatabase {
                 deltas = stats.delta_objects,
                 "Pack file created"
             );
+
+            // The old packs go only after every entry they held reads back
+            // from the NEW pack (a read through the generic path could be
+            // satisfied by the old copy). The key check keeps a rewrite that
+            // reproduced an old pack byte for byte from deleting itself.
+            if !old_packs.is_empty() {
+                let packed: std::collections::HashSet<Oid> = packed_oids.iter().copied().collect();
+                let mut intact = true;
+                for oid in &old_pack_oids {
+                    if !packed.contains(oid) || !self.packed_copy_in_is_intact(oid, &pack_key).await
+                    {
+                        warn!(oid = %oid, "Rewrite incomplete; keeping old packs");
+                        intact = false;
+                        break;
+                    }
+                }
+                if intact {
+                    for key in old_packs.iter().filter(|k| **k != pack_key) {
+                        if let Err(e) = self.storage.delete(key).await {
+                            warn!(pack = %key, error = %e, "Failed to remove rewritten pack");
+                        }
+                    }
+                    *self.pack_membership.write().await = None;
+                }
+            }
 
             // Remove loose objects if requested
             if remove_loose {
@@ -1324,6 +1369,35 @@ impl ObjectDatabase {
 
         debug!(count = oids.len(), "Listed loose objects");
         Ok(oids)
+    }
+
+    /// Keys and entry oids of the whole-object packs a rewrite may replace.
+    /// Only `packs/pack-<64 hex>.pack` qualifies; cloud and server packs
+    /// (`packs/<64 hex>`) are never read here. A pack whose index cannot be
+    /// read is left alone.
+    async fn read_old_whole_object_packs(&self) -> anyhow::Result<(Vec<String>, Vec<Oid>)> {
+        let is_whole_object_pack = |key: &str| {
+            key.strip_prefix("packs/pack-")
+                .and_then(|k| k.strip_suffix(".pack"))
+                .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        let mut keys = Vec::new();
+        let mut oids = Vec::new();
+        for key in self.storage.list_objects("packs/").await? {
+            if !is_whole_object_pack(&key) {
+                continue;
+            }
+            match self.read_pack_index(&key).await {
+                Ok(entries) => {
+                    oids.extend(entries.into_iter().map(|(oid, _, _)| oid));
+                    keys.push(key);
+                }
+                Err(e) => {
+                    warn!(pack = %key, error = %e, "Old pack index unreadable; not rewriting")
+                }
+            }
+        }
+        Ok((keys, oids))
     }
 
     /// List all loose chunks in the object database
