@@ -510,27 +510,43 @@ impl FsckChecker {
         // Blobs stored as `deltas/<oid>` have no bare key and no manifest, so
         // the listing above never sees them. Reconstruct each one (every hop
         // is BLAKE3-checked), one at a time so only one decode is alive.
-        for key in self.storage.list_objects("deltas/").await? {
-            let Some(hex) = key
-                .strip_prefix("deltas/")
-                .and_then(|k| k.strip_suffix(".meta"))
-            else {
+        let delta_keys: HashSet<String> = self
+            .storage
+            .list_objects("deltas/")
+            .await?
+            .into_iter()
+            .collect();
+        for key in &delta_keys {
+            let Some(hex) = key.strip_prefix("deltas/") else {
                 continue;
             };
-            let Ok(oid) = Oid::from_hex(hex) else {
-                continue;
-            };
-            if let Err(e) = self.odb.verify_blob_delta(&oid).await {
+            if let Some(hex) = hex.strip_suffix(".meta") {
+                let Ok(oid) = Oid::from_hex(hex) else {
+                    continue;
+                };
+                if let Err(e) = self.odb.verify_blob_delta(&oid).await {
+                    report.add_issue(
+                        FsckIssue::new(
+                            IssueSeverity::Error,
+                            IssueCategory::ChecksumMismatch,
+                            format!("Blob delta {oid} fails verification: {e:#}"),
+                        )
+                        .with_oid(oid),
+                    );
+                }
+                report.objects_checked += 1;
+            } else if let Ok(oid) = Oid::from_hex(hex)
+                && !delta_keys.contains(&format!("{key}.meta"))
+            {
                 report.add_issue(
                     FsckIssue::new(
                         IssueSeverity::Error,
-                        IssueCategory::ChecksumMismatch,
-                        format!("Blob delta {oid} fails verification: {e:#}"),
+                        IssueCategory::InvalidFormat,
+                        format!("Blob delta {oid} has a payload but no .meta"),
                     )
                     .with_oid(oid),
                 );
             }
-            report.objects_checked += 1;
         }
 
         Ok(())
@@ -4681,6 +4697,16 @@ mod tests {
         let bytes = storage.get(&key).await.unwrap();
         storage.put(&key, &bytes[..bytes.len() / 2]).await.unwrap();
         assert_full_fsck_errors_on(&storage, v1, "truncated deltas/<v1>").await;
+    }
+
+    #[tokio::test]
+    async fn fsck_full_detects_blob_delta_without_meta() {
+        let (storage, v1) = blob_delta_fixture().await;
+        storage
+            .delete(&format!("deltas/{}.meta", v1.to_hex()))
+            .await
+            .unwrap();
+        assert_full_fsck_errors_on(&storage, v1, "deltas/<v1> without .meta").await;
     }
 
     #[tokio::test]

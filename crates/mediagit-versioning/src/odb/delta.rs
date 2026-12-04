@@ -333,6 +333,18 @@ impl ObjectDatabase {
         Ok(Some(oid))
     }
 
+    /// Reconstruct a `deltas/<oid>` blob and check its BLAKE3 (every hop is
+    /// checked on the way). The cache is not consulted for `oid` itself;
+    /// a failure empties it so no later check passes on a stale base.
+    pub async fn verify_blob_delta(&self, oid: &Oid) -> anyhow::Result<()> {
+        let res = self.read_delta(oid).await.map(|_| ());
+        if res.is_err() {
+            // A failed chain may have cached a base it never verified.
+            self.cache.invalidate_all();
+        }
+        res
+    }
+
     /// Get the delta chain depth for an object
     ///
     /// Returns 0 if object is not a delta (full object).
@@ -345,12 +357,6 @@ impl ObjectDatabase {
     /// # Returns
     ///
     /// The delta chain depth (0 = full object, 1+ = delta depth)
-    /// Reconstruct a `deltas/<oid>` blob and check its BLAKE3 (every hop is
-    /// checked on the way). The cache is not consulted for `oid` itself.
-    pub async fn verify_blob_delta(&self, oid: &Oid) -> anyhow::Result<()> {
-        self.read_delta(oid).await.map(|_| ())
-    }
-
     async fn get_delta_depth(&self, oid: &Oid) -> anyhow::Result<u8> {
         let meta_key = format!("deltas/{}.meta", oid.to_hex());
 
@@ -550,11 +556,15 @@ impl ObjectDatabase {
             );
         }
 
+        let (base_size, delta_size) = (base_data.len(), delta_bytes.len());
+        drop(base_data);
+        drop(delta_bytes);
+        drop(delta);
         info!(
             oid = %oid,
             base_oid = %base_oid,
-            base_size = base_data.len(),
-            delta_size = delta_bytes.len(),
+            base_size,
+            delta_size,
             result_size = reconstructed.len(),
             "Successfully reconstructed delta-encoded object"
         );
@@ -991,6 +1001,28 @@ mod phash_delta_tests {
         assert_eq!(odb.get_delta_depth(&oid).await.unwrap(), 3);
         assert_eq!(meta_size(&meta), Some(9_000_000));
         assert_eq!(meta_size("base:ab:depth:3"), None);
+    }
+
+    #[tokio::test]
+    async fn failed_verify_leaves_no_cached_base() {
+        let storage = StdArc::new(MockBackend::new());
+        let writer = ObjectDatabase::new(storage.clone(), 100);
+        let v0 = varied(50_000, 9);
+        let mut v1 = v0.clone();
+        v1[10..20].fill(1);
+        let mut v2 = v1.clone();
+        v2[30..40].fill(2);
+        let o0 = writer.write(ObjectType::Blob, &v0).await.unwrap();
+        let o1 = put_zp(&writer, &v0, &v1, &format!("base:{}:depth:1", o0.to_hex())).await;
+        let o2 = put_zp(&writer, &v1, &v2, &format!("base:{}:depth:2", o1.to_hex())).await;
+        let key = format!("deltas/{}", o2.to_hex());
+        let mut bytes = storage.get(&key).await.unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xFF;
+        storage.put(&key, &bytes).await.unwrap();
+        let fresh = ObjectDatabase::new(storage, 100);
+        assert!(fresh.verify_blob_delta(&o2).await.is_err());
+        assert!(fresh.cache.get(&o1).await.is_none(), "base left cached");
     }
 
     #[tokio::test]
