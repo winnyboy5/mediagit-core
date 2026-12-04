@@ -90,3 +90,26 @@ async fn read_after_another_instance_rewrote_packs_logs_no_failed_read() {
     let log = String::from_utf8_lossy(&cap.0.lock().unwrap()).to_string();
     assert!(!log.contains("Packed entry read failed"), "log: {log}");
 }
+
+#[tokio::test]
+async fn a_pack_that_is_really_gone_still_warns_and_errors() {
+    let storage = Arc::new(MockBackend::new());
+    let a = odb(&storage);
+    let oid = a.write(ObjectType::Blob, &version(0)).await.unwrap();
+    a.repack_with_bases(0, true, &HashMap::new()).await.unwrap();
+    assert_eq!(a.read(&oid).await.unwrap(), version(0)); // locator loaded
+    a.invalidate_cache(&oid).await;
+    for key in storage.list_objects("packs/").await.unwrap() {
+        storage.delete(&key).await.unwrap(); // no replacement
+    }
+
+    let cap = Capture::default();
+    let sub = tracing_subscriber::fmt()
+        .with_writer(cap.clone())
+        .with_ansi(false)
+        .finish();
+    let _g = tracing::subscriber::set_default(sub);
+    assert!(a.read(&oid).await.is_err());
+    let log = String::from_utf8_lossy(&cap.0.lock().unwrap()).to_string();
+    assert!(log.contains("Packed entry read failed"), "log: {log}");
+}

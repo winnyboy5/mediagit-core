@@ -2213,6 +2213,7 @@ impl ObjectDatabase {
 
         // Attempt 0 uses the cache; attempt 1 follows a locator reset after a
         // stale entry (pack deleted/rewritten by another process).
+        let mut gone_pack: Option<String> = None;
         for attempt in 0..2 {
             self.ensure_pack_membership_loaded().await?;
             let mut locs = self.pack_locations(oid).await;
@@ -2223,6 +2224,10 @@ impl ObjectDatabase {
                 locs = self.pack_locations(oid).await;
             }
             if locs.is_empty() {
+                if let Some(pack) = &gone_pack {
+                    // Attempt 0 only saw it as stale; no replacement holds it.
+                    warn!(pack = %pack, oid = %oid, "Packed entry read failed: pack is gone and no pack holds the object");
+                }
                 let pack_count = self
                     .pack_membership
                     .read()
@@ -2253,11 +2258,14 @@ impl ObjectDatabase {
                     Err(e) => {
                         // A pack that no longer exists was deleted by a
                         // rewrite in another instance: the locator is stale,
-                        // not the data. Re-index below, without a warning.
-                        if self.storage.exists(&loc.pack_key).await.unwrap_or(true) {
+                        // not the data. Re-index below, without a warning;
+                        // on the final attempt the pack is really lost.
+                        if attempt == 1 || self.storage.exists(&loc.pack_key).await.unwrap_or(true)
+                        {
                             warn!(pack = %loc.pack_key, error = %e, "Packed entry read failed");
                         } else {
                             debug!(pack = %loc.pack_key, "Pack gone since indexed; re-indexing");
+                            gone_pack = Some(loc.pack_key.to_string());
                         }
                         all_integrity = false;
                         last_err = Some(e);
