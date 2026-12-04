@@ -2245,16 +2245,25 @@ impl ObjectDatabase {
             let mut last_err = None;
             let mut all_integrity = true;
             for loc in &locs {
-                let (compressed_data, already_plain) =
-                    match self.read_packed_payload(loc, oid).await {
-                        Ok(d) => d,
-                        Err(e) => {
+                let (compressed_data, already_plain) = match self
+                    .read_packed_payload(loc, oid)
+                    .await
+                {
+                    Ok(d) => d,
+                    Err(e) => {
+                        // A pack that no longer exists was deleted by a
+                        // rewrite in another instance: the locator is stale,
+                        // not the data. Re-index below, without a warning.
+                        if self.storage.exists(&loc.pack_key).await.unwrap_or(true) {
                             warn!(pack = %loc.pack_key, error = %e, "Packed entry read failed");
-                            all_integrity = false;
-                            last_err = Some(e);
-                            continue;
+                        } else {
+                            debug!(pack = %loc.pack_key, "Pack gone since indexed; re-indexing");
                         }
-                    };
+                        all_integrity = false;
+                        last_err = Some(e);
+                        continue;
+                    }
+                };
                 match self
                     .decode_packed(compressed_data, already_plain, loc, oid)
                     .await
