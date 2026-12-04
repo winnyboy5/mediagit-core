@@ -507,6 +507,32 @@ impl FsckChecker {
             report.objects_checked += 1;
         }
 
+        // Blobs stored as `deltas/<oid>` have no bare key and no manifest, so
+        // the listing above never sees them. Reconstruct each one (every hop
+        // is BLAKE3-checked), one at a time so only one decode is alive.
+        for key in self.storage.list_objects("deltas/").await? {
+            let Some(hex) = key
+                .strip_prefix("deltas/")
+                .and_then(|k| k.strip_suffix(".meta"))
+            else {
+                continue;
+            };
+            let Ok(oid) = Oid::from_hex(hex) else {
+                continue;
+            };
+            if let Err(e) = self.odb.verify_blob_delta(&oid).await {
+                report.add_issue(
+                    FsckIssue::new(
+                        IssueSeverity::Error,
+                        IssueCategory::ChecksumMismatch,
+                        format!("Blob delta {oid} fails verification: {e:#}"),
+                    )
+                    .with_oid(oid),
+                );
+            }
+            report.objects_checked += 1;
+        }
+
         Ok(())
     }
 
@@ -2268,7 +2294,7 @@ impl FsckRepair {
                 Err(e) => classify(&e),
             }
         };
-        if pieces.iter().any(|(kind, _)| *kind != "loose") {
+        if pieces.iter().any(|(kind, _)| kind.starts_with("chunk")) {
             chunk().await
         } else if stored {
             object().await
@@ -2305,6 +2331,8 @@ impl FsckRepair {
             ("chunk", format!("chunks/{hex}")),
             ("chunk-delta-meta", format!("chunk-deltas/{hex}.meta")),
             ("chunk-delta", format!("chunk-deltas/{hex}")),
+            ("blob-delta-meta", format!("deltas/{hex}.meta")),
+            ("blob-delta", format!("deltas/{hex}")),
         ] {
             if self.storage.exists(&key).await.unwrap_or(false) {
                 pieces.push((kind, key));
@@ -4585,5 +4613,95 @@ mod tests {
                 "chunk {chunk}"
             );
         }
+    }
+
+    /// A blob stored as `deltas/<v1>` (v1 over a whole base), intact.
+    async fn blob_delta_fixture() -> (Arc<MockBackend>, Oid) {
+        let storage = Arc::new(MockBackend::new());
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+        let mut base = vec![b'a'; 10_000];
+        base.extend_from_slice(b"UNIQUE_TAIL_BASE");
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let mut target = vec![b'a'; 10_000];
+        target.extend_from_slice(b"UNIQUE_TAIL_TARG");
+        let v1 = odb
+            .write_delta_against_base(ObjectType::Blob, &target, "f.bin", base_oid)
+            .await
+            .unwrap()
+            .expect("fixture: delta must be accepted");
+        // Integrity: every version restores byte-exact from a fresh ODB.
+        let fresh = ObjectDatabase::new(storage.clone(), 100);
+        assert_eq!(fresh.read(&base_oid).await.unwrap(), base);
+        assert_eq!(fresh.read(&v1).await.unwrap(), target);
+        (storage, v1)
+    }
+
+    async fn assert_full_fsck_errors_on(storage: &Arc<MockBackend>, v1: Oid, what: &str) {
+        for options in [FsckOptions::full(), FsckOptions::default()] {
+            let report = FsckChecker::new(storage.clone())
+                .check(options)
+                .await
+                .unwrap();
+            assert!(
+                report
+                    .issues
+                    .iter()
+                    .any(|i| i.severity == IssueSeverity::Error && i.oid == Some(v1)),
+                "{what}: must be an Error naming v1, got: {:?}",
+                report.issues
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn fsck_passes_intact_blob_delta() {
+        let (storage, _v1) = blob_delta_fixture().await;
+        let report = FsckChecker::new(storage)
+            .check(FsckOptions::full())
+            .await
+            .unwrap();
+        assert!(!report.has_errors(), "got: {:?}", report.issues);
+    }
+
+    #[tokio::test]
+    async fn fsck_full_detects_corrupt_blob_delta() {
+        let (storage, v1) = blob_delta_fixture().await;
+        let key = format!("deltas/{}", v1.to_hex());
+        let mut bytes = storage.get(&key).await.unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xFF;
+        storage.put(&key, &bytes).await.unwrap();
+        assert_full_fsck_errors_on(&storage, v1, "flipped byte in deltas/<v1>").await;
+    }
+
+    #[tokio::test]
+    async fn fsck_full_detects_truncated_blob_delta() {
+        let (storage, v1) = blob_delta_fixture().await;
+        let key = format!("deltas/{}", v1.to_hex());
+        let bytes = storage.get(&key).await.unwrap();
+        storage.put(&key, &bytes[..bytes.len() / 2]).await.unwrap();
+        assert_full_fsck_errors_on(&storage, v1, "truncated deltas/<v1>").await;
+    }
+
+    #[tokio::test]
+    async fn fsck_full_detects_corrupt_blob_delta_meta() {
+        let (storage, v1) = blob_delta_fixture().await;
+        let key = format!("deltas/{}.meta", v1.to_hex());
+        // Points at a base that does not exist.
+        let bad = format!("base:{}:depth:1", Oid::hash(b"nowhere").to_hex());
+        storage.put(&key, bad.as_bytes()).await.unwrap();
+        assert_full_fsck_errors_on(&storage, v1, "wrong base in .meta").await;
+        // Unparseable meta.
+        storage.put(&key, b"garbage").await.unwrap();
+        assert_full_fsck_errors_on(&storage, v1, "garbage .meta").await;
+    }
+
+    #[tokio::test]
+    async fn stored_pieces_includes_blob_delta() {
+        let (storage, v1) = blob_delta_fixture().await;
+        let pieces = FsckRepair::new(storage).stored_pieces(&v1).await;
+        let hex = v1.to_hex();
+        assert!(pieces.contains(&("blob-delta-meta", format!("deltas/{hex}.meta"))));
+        assert!(pieces.contains(&("blob-delta", format!("deltas/{hex}"))));
     }
 }

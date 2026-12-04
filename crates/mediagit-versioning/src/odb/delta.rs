@@ -860,7 +860,10 @@ mod phash_delta_tests {
         )
         .await;
         odb.invalidate_cache(&oid).await;
-        assert_eq!(odb.read(&oid).await.unwrap(), target);
+        let got = odb.read(&oid).await.unwrap();
+        assert_eq!(Oid::hash(&got), oid);
+        assert_eq!(got, target);
+        assert_eq!(odb.read(&base_oid).await.unwrap(), base);
     }
 
     #[tokio::test]
@@ -868,6 +871,7 @@ mod phash_delta_tests {
         let odb = ObjectDatabase::new(StdArc::new(MockBackend::new()), 100);
         let mut cur = varied(50_000, 2);
         let mut prev = odb.write(ObjectType::Blob, &cur).await.unwrap();
+        let mut chain = vec![prev];
         for depth in 1..=4u8 {
             let mut next = cur.clone();
             next[depth as usize * 5_000..][..64].fill(depth);
@@ -879,6 +883,12 @@ mod phash_delta_tests {
             )
             .await;
             cur = next;
+            chain.push(prev);
+        }
+        // Every version in the chain restores byte-exact: BLAKE3 == its oid.
+        for oid in &chain {
+            let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
+            assert_eq!(Oid::hash(&fresh.read(oid).await.unwrap()), *oid);
         }
         let fresh = ObjectDatabase::new(odb.storage.clone(), 100);
         assert_eq!(fresh.read(&prev).await.unwrap(), cur);
