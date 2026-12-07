@@ -305,3 +305,100 @@ async fn merge_of_chunked_blobs_does_not_use_whole_object_read() {
     // Binary conflict: ours written verbatim, no text markers.
     assert_eq!(std::fs::read(workdir.join("c.bin")).unwrap(), ours_data);
 }
+
+/// Same 3-way binary conflict with a chunked side and with a side stored as a
+/// `deltas/` difference: same files, and neither side reads a blob whole.
+#[tokio::test]
+async fn merge_with_converted_base_matches_chunked() {
+    use mediagit_versioning::ChunkStrategy;
+
+    let mk = |seed: usize| -> Vec<u8> {
+        (0..2 * 1024 * 1024)
+            .map(|i| ((i * seed) % 251) as u8)
+            .collect()
+    };
+    let (ours_data, theirs_data) = (mk(3), mk(5));
+    let mut base_data = ours_data.clone();
+    base_data[1000..1064].fill(9);
+
+    let mut outputs = Vec::new();
+    for convert in [false, true] {
+        let storage = Arc::new(MockBackend::new());
+        let odb = Arc::new(ObjectDatabase::with_optimizations(
+            storage.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        ));
+        let mut oids = Vec::new();
+        for data in [&ours_data, &theirs_data, &base_data] {
+            oids.push(
+                odb.write_chunked(ObjectType::Blob, data, "c.bin")
+                    .await
+                    .unwrap(),
+            );
+        }
+        if convert {
+            use mediagit_storage::StorageBackend;
+            let converted = odb
+                .put_sized_prefix_delta_for_test(&oids[0], &theirs_data)
+                .await
+                .unwrap();
+            assert_eq!(converted, oids[1]);
+            storage
+                .delete(&format!("manifests/{}", oids[1].to_hex()))
+                .await
+                .unwrap();
+            assert!(odb.is_large_blob(&oids[1]).await.unwrap());
+            assert!(!odb.is_chunked(&oids[1]).await.unwrap());
+        }
+        let tmpdir = TempDir::new().unwrap();
+        let workdir = tmpdir.path();
+        std::fs::create_dir_all(workdir.join(".mediagit")).unwrap();
+        let mut ours_tree = Tree::new();
+        ours_tree.add_entry(TreeEntry::new("c.bin".into(), FileMode::Regular, oids[0]));
+        let side = |oid| ConflictSide {
+            oid,
+            mode: 0o100644,
+        };
+        let merge_result = MergeResult {
+            tree_oid: None,
+            conflicts: vec![Conflict {
+                path: "c.bin".to_string(),
+                conflict_type: ConflictType::ModifyModify,
+                base: Some(side(oids[2])),
+                ours: Some(side(oids[0])),
+                theirs: Some(side(oids[1])),
+            }],
+            success: false,
+            fast_forward: None,
+            strategy: MergeStrategy::Recursive,
+            clean_tree: Some(Tree::new()),
+        };
+        let before = odb.metrics().await;
+        let mut index = Index::new();
+        apply_merge_to_workdir(
+            &merge_result,
+            &ours_tree,
+            &odb,
+            workdir,
+            &mut index,
+            Oid::hash(b"theirs-tip"),
+            Oid::hash(b"orig-head"),
+            "Merge branch 'theirs'",
+        )
+        .await
+        .unwrap();
+        let after = odb.metrics().await;
+        assert_eq!(
+            (after.cache_hits - before.cache_hits) + (after.cache_misses - before.cache_misses),
+            0,
+            "convert={convert}: merge called odb.read() on a large blob"
+        );
+        let out = std::fs::read(workdir.join("c.bin")).unwrap();
+        assert_eq!(Oid::hash(&out), oids[0], "ours written byte-exact");
+        outputs.push(out);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}

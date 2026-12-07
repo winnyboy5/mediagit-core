@@ -241,6 +241,78 @@ impl StorageBackend for MockBackend {
     }
 }
 
+/// Wraps a backend and counts whole-object and ranged reads per key, so a test
+/// can prove a code path never fetched (and so never decoded) some object.
+#[derive(Debug)]
+pub struct GetCountingBackend {
+    inner: Arc<dyn StorageBackend>,
+    gets: std::sync::Mutex<Vec<String>>,
+}
+
+impl GetCountingBackend {
+    pub fn new(inner: Arc<dyn StorageBackend>) -> Self {
+        Self {
+            inner,
+            gets: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Reads of keys starting with `prefix` since the last `reset`.
+    pub fn gets_with_prefix(&self, prefix: &str) -> usize {
+        self.gets
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|k| k.starts_with(prefix))
+            .count()
+    }
+
+    /// Reads of exactly `key` since the last `reset`.
+    pub fn gets_of(&self, key: &str) -> usize {
+        self.gets
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|k| *k == key)
+            .count()
+    }
+
+    pub fn reset(&self) {
+        self.gets.lock().unwrap().clear();
+    }
+
+    fn note(&self, key: &str) {
+        self.gets.lock().unwrap().push(key.to_string());
+    }
+}
+
+#[async_trait]
+impl StorageBackend for GetCountingBackend {
+    async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+        self.note(key);
+        self.inner.get(key).await
+    }
+    async fn get_range(&self, key: &str, offset: u64, len: u64) -> anyhow::Result<Vec<u8>> {
+        self.note(key);
+        self.inner.get_range(key, offset, len).await
+    }
+    async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+        self.inner.put(key, data).await
+    }
+    async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+        self.inner.exists(key).await
+    }
+    async fn delete(&self, key: &str) -> anyhow::Result<()> {
+        self.inner.delete(key).await
+    }
+    async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+        self.inner.list_objects(prefix).await
+    }
+    async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+        self.inner.head(key).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

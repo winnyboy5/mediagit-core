@@ -783,7 +783,7 @@ async fn read_blob_opt(
     match oid {
         None => Ok((None, false)),
         Some(o) => {
-            if odb.is_chunked(&o).await? {
+            if odb.is_large_blob(&o).await? {
                 return Ok((None, true));
             }
             let data = odb

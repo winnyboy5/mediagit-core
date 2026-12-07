@@ -65,7 +65,7 @@ where
     while let Some(oid) = queue.pop_front() {
         // Chunked blobs: never recurse, never read — the manifest lookup is
         // cheap and avoids reassembling multi-GB files just to mark them.
-        if odb.is_chunked(&oid).await.unwrap_or(false) {
+        if odb.is_large_blob(&oid).await.unwrap_or(false) {
             continue;
         }
 
@@ -563,5 +563,57 @@ mod tests {
             next_newer_versions(&odb, &[c2]).await.is_err(),
             "missing parent"
         );
+    }
+
+    /// A commit whose tree holds a blob stored as a `deltas/` difference, over
+    /// a counting store. Returns (commit, converted blob, store).
+    async fn converted_blob_commit() -> (
+        ObjectDatabase,
+        Oid,
+        Oid,
+        Arc<mediagit_storage::mock::GetCountingBackend>,
+    ) {
+        use mediagit_storage::mock::{GetCountingBackend, MockBackend};
+        let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
+        let odb = ObjectDatabase::new(counting.clone(), 100);
+        let base: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let mut target = base.clone();
+        target[100..200].fill(3);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let blob = odb
+            .put_sized_prefix_delta_for_test(&base_oid, &target)
+            .await
+            .unwrap();
+        let mut tree = Tree::new();
+        tree.add_entry(TreeEntry::new("c.bin".into(), FileMode::Regular, blob));
+        let tree_oid = tree.write(&odb).await.unwrap();
+        let author = Signature::now("t".to_string(), "t@e".to_string());
+        let commit = Commit::new(tree_oid, author.clone(), author, "m".to_string());
+        let commit_oid = commit.write(&odb).await.unwrap();
+        odb.invalidate_cache(&blob).await;
+        counting.reset();
+        (odb, commit_oid, blob, counting)
+    }
+
+    #[tokio::test]
+    async fn walk_reachable_does_not_read_converted_blob() {
+        let (odb, commit, blob, counting) = converted_blob_commit().await;
+        let visited = walk_reachable(&odb, [commit], &HashSet::new())
+            .await
+            .unwrap();
+        assert!(visited.contains(&blob));
+        assert_eq!(counting.gets_of(&format!("deltas/{}", blob.to_hex())), 0);
+    }
+
+    /// `gc` regenerates bitmaps through `ReachabilityBitmap::generate`, which
+    /// walks with `walk_reachable`.
+    #[tokio::test]
+    async fn bitmap_regen_does_not_decode_converted() {
+        let (odb, commit, blob, counting) = converted_blob_commit().await;
+        let bitmap = crate::ReachabilityBitmap::generate(&odb, commit)
+            .await
+            .unwrap();
+        assert!(bitmap.to_oid_set().contains(&blob));
+        assert_eq!(counting.gets_of(&format!("deltas/{}", blob.to_hex())), 0);
     }
 }

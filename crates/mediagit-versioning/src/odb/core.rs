@@ -83,6 +83,7 @@ impl ObjectDatabase {
             base_chunk_cache: build_base_chunk_cache(),
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
+            decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
         }
     }
 
@@ -130,6 +131,7 @@ impl ObjectDatabase {
             base_chunk_cache: build_base_chunk_cache(),
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
+            decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
         }
     }
 
@@ -163,6 +165,7 @@ impl ObjectDatabase {
             base_chunk_cache: build_base_chunk_cache(),
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
+            decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
         }
     }
 
@@ -233,6 +236,7 @@ impl ObjectDatabase {
             base_chunk_cache: build_base_chunk_cache(),
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
+            decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
         }
     }
 
@@ -269,6 +273,7 @@ impl ObjectDatabase {
             base_chunk_cache: build_base_chunk_cache(),
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
+            decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
         }
     }
 

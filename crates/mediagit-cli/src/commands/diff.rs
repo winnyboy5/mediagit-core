@@ -92,7 +92,7 @@ async fn stored_side(odb: &ObjectDatabase, oid: Option<&Oid>) -> Side {
     let Some(oid) = oid else {
         return Side::Absent;
     };
-    if odb.is_chunked(oid).await.unwrap_or(true) {
+    if odb.is_large_blob(oid).await.unwrap_or(true) {
         return Side::TooLarge;
     }
     match odb.get_object_size(oid).await {
@@ -793,5 +793,38 @@ impl DiffCmd {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mediagit_storage::mock::{GetCountingBackend, MockBackend};
+    use mediagit_versioning::ObjectType;
+    use std::sync::Arc;
+
+    /// A blob stored as a `deltas/` difference is "too large" for `diff -p`
+    /// without being decoded, like a chunked one.
+    #[tokio::test]
+    async fn diff_converted_side_is_too_large() {
+        let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
+        let odb = ObjectDatabase::new(counting.clone(), 100);
+        let base: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let mut target = base.clone();
+        target[100..200].fill(3);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let blob = odb
+            .put_sized_prefix_delta_for_test(&base_oid, &target)
+            .await
+            .unwrap();
+        odb.invalidate_cache(&blob).await;
+        counting.reset();
+
+        assert!(matches!(
+            stored_side(&odb, Some(&blob)).await,
+            Side::TooLarge
+        ));
+        assert_eq!(counting.gets_of(&format!("deltas/{}", blob.to_hex())), 0);
+        assert_eq!(odb.read(&blob).await.unwrap(), target, "byte-exact");
     }
 }

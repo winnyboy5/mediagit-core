@@ -1660,12 +1660,7 @@ impl FsckChecker {
     async fn store_commit_scan(&self, report: &mut FsckReport) -> anyhow::Result<(bool, usize)> {
         let mut unreadable = 0usize;
         for oid in self.list_all_objects(report).await? {
-            if self
-                .storage
-                .exists(&format!("manifests/{}", oid.to_hex()))
-                .await
-                .unwrap_or(false)
-            {
+            if self.odb.is_large_blob(&oid).await.unwrap_or(false) {
                 continue;
             }
             match self.odb.read(&oid).await {
@@ -4729,5 +4724,28 @@ mod tests {
         let hex = v1.to_hex();
         assert!(pieces.contains(&("blob-delta-meta", format!("deltas/{hex}.meta"))));
         assert!(pieces.contains(&("blob-delta", format!("deltas/{hex}"))));
+    }
+
+    /// The commit scan must not decode a blob stored as a sized `deltas/`
+    /// difference (a loose copy keeps it listed, as in the half-converted state).
+    #[tokio::test]
+    async fn fsck_commit_scan_skips_converted() {
+        use mediagit_storage::mock::GetCountingBackend;
+        let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
+        let odb = ObjectDatabase::new(counting.clone(), 100);
+        let base: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let mut target = base.clone();
+        target[100..200].fill(3);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let blob = odb.write(ObjectType::Blob, &target).await.unwrap();
+        odb.put_sized_prefix_delta_for_test(&base_oid, &target)
+            .await
+            .unwrap();
+
+        let checker = FsckChecker::new(counting.clone());
+        counting.reset();
+        let mut report = FsckReport::new();
+        checker.store_commit_scan(&mut report).await.unwrap();
+        assert_eq!(counting.gets_of(&format!("deltas/{}", blob.to_hex())), 0);
     }
 }

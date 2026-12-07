@@ -685,4 +685,30 @@ mod tests {
             (after.cache_hits - before.cache_hits) + (after.cache_misses - before.cache_misses);
         assert_eq!(reads, 3, "blob must not go through odb.read()");
     }
+
+    /// A blob stored as a `deltas/` difference reports its size from the delta
+    /// meta: `show` never decodes it to list a tree.
+    #[tokio::test]
+    async fn show_sizes_converted_without_decode() {
+        use mediagit_storage::mock::GetCountingBackend;
+        let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
+        let odb = ObjectDatabase::new(counting.clone(), 100);
+        let base: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let mut target = base.clone();
+        target[100..200].fill(3);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let blob = odb
+            .put_sized_prefix_delta_for_test(&base_oid, &target)
+            .await
+            .unwrap();
+        odb.invalidate_cache(&blob).await;
+        counting.reset();
+
+        let files = HashMap::from([(PathBuf::from("c.bin"), blob)]);
+        let report = ShowCmd::tree_report(&odb, &files).await.unwrap();
+        assert_eq!(report[0].size, Some(target.len() as u64));
+        assert_eq!(counting.gets_of(&format!("deltas/{}", blob.to_hex())), 0);
+        // The stored form still restores byte-exact.
+        assert_eq!(odb.read(&blob).await.unwrap(), target);
+    }
 }

@@ -2627,4 +2627,46 @@ mod case_twin_tests {
         assert_eq!(fs::read_to_string(&plain).unwrap(), "plain");
         assert_eq!(fs::read_to_string(&kelvin).unwrap(), "kelvin");
     }
+
+    /// An old version stored as a `deltas/` difference, over an existing file
+    /// of the same size and different bytes: the size check must not decode it,
+    /// so the version is decoded exactly once, and lands byte-exact.
+    #[tokio::test]
+    async fn checkout_old_version_decodes_once() {
+        use crate::ObjectType;
+        use mediagit_storage::mock::{GetCountingBackend, MockBackend};
+        let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
+        let odb = ObjectDatabase::new(counting.clone(), 100);
+        let base: Vec<u8> = (0..11 * 1024 * 1024u32)
+            .map(|i| (i * 13 % 251) as u8)
+            .collect();
+        // Over MAX_CACHEABLE_OBJECT_SIZE, so a second read cannot hide behind the cache.
+        let mut old = base.clone();
+        old[500..600].fill(7);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let old_oid = odb
+            .put_sized_prefix_delta_for_test(&base_oid, &old)
+            .await
+            .unwrap();
+        odb.invalidate_cache(&old_oid).await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("f.bin");
+        let mut stale = old.clone();
+        stale[10] ^= 0xFF; // same size, different bytes
+        fs::write(&path, &stale).unwrap();
+
+        counting.reset();
+        let wrote =
+            checkout_entry_differential(&odb, &path, &old_oid, FileMode::Regular, None, "f.bin")
+                .await
+                .unwrap();
+        assert!(wrote);
+        assert_eq!(Oid::hash(&fs::read(&path).unwrap()), old_oid, "byte-exact");
+        assert_eq!(
+            counting.gets_of(&format!("deltas/{}", old_oid.to_hex())),
+            1,
+            "decoded more than once"
+        );
+    }
 }

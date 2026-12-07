@@ -333,6 +333,35 @@ impl ObjectDatabase {
         Ok(Some(oid))
     }
 
+    /// Test support (T2 replaces it with the real convert): store `target` as
+    /// a ZP delta of `base` with a sized meta. No gate, no read-back, and the
+    /// manifest or loose copy of `target` is left alone.
+    #[doc(hidden)]
+    pub async fn put_sized_prefix_delta_for_test(
+        &self,
+        base: &Oid,
+        target: &[u8],
+    ) -> anyhow::Result<Oid> {
+        let base_data = self.read(base).await?;
+        let oid = Oid::hash(target);
+        let bytes = DeltaEncoder::encode_prefix(&base_data, target)
+            .ok_or_else(|| anyhow::anyhow!("ZP encode refused"))?
+            .to_bytes();
+        let packed = if let Some(sc) = &self.smart_compressor {
+            sc.compress_typed(&bytes, CompressionObjectType::Unknown)?
+        } else {
+            self.compressor.compress(&bytes)?
+        };
+        self.storage
+            .put(&format!("deltas/{}", oid.to_hex()), &packed)
+            .await?;
+        let meta = format!("base:{}:depth:1:size:{}", base.to_hex(), target.len());
+        self.storage
+            .put(&format!("deltas/{}.meta", oid.to_hex()), meta.as_bytes())
+            .await?;
+        Ok(oid)
+    }
+
     /// Reconstruct a `deltas/<oid>` blob and check its BLAKE3 (every hop is
     /// checked on the way). The cache is not consulted for `oid` itself;
     /// a failure empties it so no later check passes on a stale base.
@@ -516,10 +545,6 @@ impl ObjectDatabase {
             "Found delta base object"
         );
 
-        // Read base object (this may recursively read another delta, with depth limit)
-        // To prevent infinite recursion, we track depth via a simple counter
-        let base_data = self.read_delta_with_depth(&base_oid, 1).await?;
-
         // Read delta data
         let delta_key = format!("deltas/{}", oid.to_hex());
         let compressed_delta = self
@@ -542,6 +567,26 @@ impl ObjectDatabase {
         // Parse and apply delta
         let delta = Delta::from_bytes(&delta_bytes)
             .map_err(|e| anyhow::anyhow!("Failed to parse delta: {}", e))?;
+        let delta_size = delta_bytes.len();
+        drop(delta_bytes);
+
+        // Large results share one byte budget: base + result are both alive
+        // while the delta applies. Taken after the delta is read, before the
+        // base is. Inner hops of a chain are not charged again (a nested
+        // acquire could deadlock); each is about the size of this one.
+        let _permit = if delta.result_size > LARGE_DECODE_BYTES {
+            Some(
+                self.decode_budget
+                    .acquire(delta.base_size.saturating_add(delta.result_size), || false)
+                    .await?,
+            )
+        } else {
+            None
+        };
+
+        // Read base object (this may recursively read another delta, with depth limit)
+        // To prevent infinite recursion, we track depth via a simple counter
+        let base_data = self.read_delta_with_depth(&base_oid, 1).await?;
 
         let reconstructed = DeltaDecoder::apply_for_oid(&base_data, &delta, oid)
             .map_err(|e| anyhow::anyhow!("Failed to apply delta: {}", e))?;
@@ -556,9 +601,8 @@ impl ObjectDatabase {
             );
         }
 
-        let (base_size, delta_size) = (base_data.len(), delta_bytes.len());
+        let base_size = base_data.len();
         drop(base_data);
-        drop(delta_bytes);
         drop(delta);
         info!(
             oid = %oid,
@@ -709,8 +753,6 @@ impl ObjectDatabase {
 }
 
 /// The `:size:<n>` field of a delta meta, if present.
-// Read by the size-without-decode path (plan T1); parsed and tested here first.
-#[allow(dead_code)]
 pub(crate) fn meta_size(meta: &str) -> Option<u64> {
     meta.split(":size:").nth(1)?.trim().parse().ok()
 }
@@ -1046,5 +1088,129 @@ mod phash_delta_tests {
         bytes[mid] ^= 0xFF;
         odb.storage.put(&key, &bytes).await.unwrap();
         assert!(odb.verify_blob_delta(&oid).await.is_err());
+    }
+
+    // ---- T1: size without decode, decode budget ----
+
+    fn sized_meta(base: &Oid, depth: u8, size: usize) -> String {
+        format!("base:{}:depth:{}:size:{}", base.to_hex(), depth, size)
+    }
+
+    #[tokio::test]
+    async fn is_large_blob_manifest_or_sized_meta() {
+        use crate::chunking::ChunkStrategy;
+        let storage = StdArc::new(MockBackend::new());
+        let odb = ObjectDatabase::with_optimizations(
+            storage.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let base = varied(50_000, 10);
+        let mut target = base.clone();
+        target[100..200].fill(5);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let sized = put_zp(
+            &odb,
+            &base,
+            &target,
+            &sized_meta(&base_oid, 1, target.len()),
+        )
+        .await;
+        assert!(odb.is_large_blob(&sized).await.unwrap(), "sized meta");
+
+        let big = varied(2 * 1024 * 1024, 11);
+        let manifest = odb
+            .write_chunked(ObjectType::Blob, &big, "big.bin")
+            .await
+            .unwrap();
+        assert!(odb.is_large_blob(&manifest).await.unwrap(), "manifest");
+
+        // An add-time delta (no `:size:`) and a whole object are not large.
+        let mut t2 = base.clone();
+        t2[300..400].fill(6);
+        let zd = put_zp(
+            &odb,
+            &base,
+            &t2,
+            &format!("base:{}:depth:1", base_oid.to_hex()),
+        )
+        .await;
+        assert!(!odb.is_large_blob(&zd).await.unwrap(), "add-time delta");
+        assert!(!odb.is_large_blob(&base_oid).await.unwrap(), "whole object");
+        assert!(!odb.is_large_blob(&Oid::hash(b"absent")).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn get_object_size_never_decodes_sized_delta() {
+        use mediagit_storage::mock::GetCountingBackend;
+        let counting = StdArc::new(GetCountingBackend::new(StdArc::new(MockBackend::new())));
+        let writer = ObjectDatabase::new(counting.clone(), 100);
+        let base = varied(50_000, 12);
+        let mut target = base.clone();
+        target[100..200].fill(5);
+        let base_oid = writer.write(ObjectType::Blob, &base).await.unwrap();
+        let sized = put_zp(
+            &writer,
+            &base,
+            &target,
+            &sized_meta(&base_oid, 1, target.len()),
+        )
+        .await;
+        let plain = put_zp(
+            &writer,
+            &base,
+            &{
+                let mut t = base.clone();
+                t[7..9].fill(1);
+                t
+            },
+            &format!("base:{}:depth:1", base_oid.to_hex()),
+        )
+        .await;
+
+        let fresh = ObjectDatabase::new(counting.clone(), 100);
+        counting.reset();
+        assert_eq!(fresh.get_object_size(&sized).await.unwrap(), target.len());
+        assert_eq!(counting.gets_of(&format!("deltas/{}", sized.to_hex())), 0);
+        // Control: without `:size:` the size is only known by decoding.
+        assert_eq!(fresh.get_object_size(&plain).await.unwrap(), base.len());
+        assert_eq!(counting.gets_of(&format!("deltas/{}", plain.to_hex())), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parallel_zp_reads_respect_budget() {
+        const MIB: usize = 1024 * 1024;
+        let storage = StdArc::new(MockBackend::new());
+        let mut odb = ObjectDatabase::new(storage, 100);
+        let base = varied(20 * MIB, 13);
+        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
+        let mut versions = Vec::new();
+        for i in 0..8usize {
+            let mut t = base.clone();
+            t[i * 1000..i * 1000 + 64].fill(i as u8 + 1);
+            let oid = put_zp(&odb, &base, &t, &sized_meta(&base_oid, 1, t.len())).await;
+            versions.push((oid, Oid::hash(&t)));
+        }
+        let budget = 64 * MIB;
+        odb.decode_budget = chunks::InflightBudget::new(budget);
+        let odb = StdArc::new(odb);
+        let mut tasks = Vec::new();
+        for (oid, _) in versions.clone() {
+            let odb = odb.clone();
+            tasks.push(tokio::spawn(async move { odb.read(&oid).await.unwrap() }));
+        }
+        for (task, (oid, hash)) in tasks.into_iter().zip(versions) {
+            let data = task.await.unwrap();
+            assert_eq!(Oid::hash(&data), oid, "byte-exact");
+            assert_eq!(hash, oid);
+        }
+        let peak = odb
+            .decode_budget
+            .peak
+            .load(std::sync::atomic::Ordering::SeqCst);
+        assert!(peak > 0, "the budget was never used");
+        assert!(peak <= budget, "peak {peak} over budget {budget}");
     }
 }

@@ -177,15 +177,15 @@ pub(crate) const DEFAULT_INFLIGHT_MB: usize = 128;
 /// by COUNT, which at 2-8 MiB per chunk is hundreds of MiB; this bounds bytes,
 /// so a slow backend backpressures the producer instead of growing RSS.
 #[derive(Clone)]
-struct InflightBudget {
+pub(super) struct InflightBudget {
     sem: Arc<tokio::sync::Semaphore>,
     total: usize,
     in_flight: Arc<std::sync::atomic::AtomicUsize>,
-    peak: Arc<std::sync::atomic::AtomicUsize>,
+    pub(super) peak: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Holds budget for one chunk; releases it (and the accounting) on drop.
-struct InflightPermit {
+pub(super) struct InflightPermit {
     _permit: tokio::sync::OwnedSemaphorePermit,
     bytes: usize,
     in_flight: Arc<std::sync::atomic::AtomicUsize>,
@@ -199,7 +199,7 @@ impl Drop for InflightPermit {
 }
 
 impl InflightBudget {
-    fn new(budget_bytes: usize) -> Self {
+    pub(super) fn new(budget_bytes: usize) -> Self {
         let total = (budget_bytes / INFLIGHT_UNIT).max(1);
         Self {
             sem: Arc::new(tokio::sync::Semaphore::new(total)),
@@ -222,7 +222,7 @@ impl InflightBudget {
     /// clamped to it (it then runs alone) so it can never wait forever.
     /// `closed` is polled while waiting: if every worker died holding queued
     /// permits, nothing would ever release them.
-    async fn acquire(
+    pub(super) async fn acquire(
         &self,
         len: usize,
         closed: impl Fn() -> bool,
@@ -3127,6 +3127,11 @@ impl ObjectDatabase {
             return Ok(manifest.total_size as usize);
         }
 
+        // A converted version records its size in the delta meta: no decode.
+        if let Some(size) = self.sized_delta_size(oid).await? {
+            return Ok(size as usize);
+        }
+
         // Not cached and not chunked - read the object to get its size
         // This will populate the cache for subsequent operations
         let data = self.read(oid).await?;
@@ -3140,6 +3145,25 @@ impl ObjectDatabase {
     pub async fn is_chunked(&self, oid: &Oid) -> anyhow::Result<bool> {
         let manifest_key = format!("manifests/{}", oid.to_hex());
         self.storage.exists(&manifest_key).await
+    }
+
+    /// Is `oid` a blob that must never be read whole to answer a question
+    /// about it: a chunked blob (manifest), or one stored as a `deltas/`
+    /// difference whose meta records `:size:`? Metadata only.
+    pub async fn is_large_blob(&self, oid: &Oid) -> anyhow::Result<bool> {
+        Ok(self.is_chunked(oid).await? || self.sized_delta_size(oid).await?.is_some())
+    }
+
+    /// The `:size:` a `deltas/<oid>.meta` records, if any. Metadata only.
+    async fn sized_delta_size(&self, oid: &Oid) -> anyhow::Result<Option<u64>> {
+        let meta_key = format!("deltas/{}.meta", oid.to_hex());
+        if !self.storage.exists(&meta_key).await? {
+            return Ok(None);
+        }
+        let meta = self.storage.get(&meta_key).await?;
+        Ok(std::str::from_utf8(&meta)
+            .ok()
+            .and_then(super::delta::meta_size))
     }
 
     /// Get the chunk manifest for a chunked object

@@ -1016,7 +1016,18 @@ pub struct ObjectDatabase {
     /// `chunk-deltas/`, so post-repack (which deletes the loose copies)
     /// every chunk looked "new" and push dedup re-uploaded everything.
     pack_membership: Arc<RwLock<Option<PackLocator>>>,
+
+    /// Bytes of base + result a `deltas/` blob read may hold at once, shared
+    /// by every clone (`DECODE_BUDGET_BYTES`).
+    decode_budget: chunks::InflightBudget,
 }
+
+/// Total bytes of base + result that concurrent `deltas/` reads of large
+/// results may hold. One read larger than this runs alone.
+const DECODE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
+/// A delta result above this is charged to the decode budget.
+const LARGE_DECODE_BYTES: usize = 10 * 1024 * 1024;
 
 impl Clone for ObjectDatabase {
     fn clone(&self) -> Self {
@@ -1034,6 +1045,7 @@ impl Clone for ObjectDatabase {
             base_chunk_cache: self.base_chunk_cache.clone(),
             delta_written_pairs: self.delta_written_pairs.clone(),
             pack_membership: self.pack_membership.clone(),
+            decode_budget: self.decode_budget.clone(),
         }
     }
 }
