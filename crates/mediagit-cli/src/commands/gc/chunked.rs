@@ -1021,6 +1021,10 @@ mod tests {
                 "group {group}: the tip stays whole"
             );
             assert!(repo.real_depth(0).await <= 4, "group {group}");
+            assert!(
+                !repo.kept_text().contains(" gate "),
+                "group {group}: false gate line"
+            );
             repo.assert_intact().await;
         }
         // One run per commit: v5 on v6 would put v1 five hops down.

@@ -610,10 +610,12 @@ impl AddCmd {
         let mut staged_bytes = 0u64;
         let mut skipped_count = 0u64;
 
+        // Shared `chunks.lock` from the first chunk check until the index is
+        // saved (a manifest that already existed is only protected once its oid
+        // is staged); dropped before any auto-gc.
+        let mut chunks_lock = None;
         if !self.dry_run && !files_to_add.is_empty() {
-            // Shared `chunks.lock` while chunks are checked and manifests
-            // written; dropped at the end of this block, before any auto-gc.
-            let _chunks_lock = crate::chunks_lock::shared(&repo_root).await?;
+            chunks_lock = Some(crate::chunks_lock::shared(&repo_root).await?);
             if use_parallel {
                 // --- PARALLEL FILE PROCESSING ---
                 let max_concurrent = self.jobs.unwrap_or_else(|| num_cpus::get().min(8));
@@ -983,6 +985,7 @@ impl AddCmd {
             index.save(&repo_root).context("Failed to save index")?;
             let _ = stat.lock().unwrap().save();
         }
+        drop(chunks_lock);
 
         if !self.quiet {
             if added_count > 0 {

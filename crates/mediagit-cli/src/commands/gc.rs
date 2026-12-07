@@ -1582,8 +1582,9 @@ impl GarbageCollector {
     /// the chunk existed, skipped the upload, and wrote the manifest later).
     /// With the lock held no writer is mid-flight, so the manifests are
     /// listed again and every chunk any of them names is dropped from the
-    /// list. If writers hold the lock past `wait`, no chunk is deleted (the
-    /// next gc retries); the manifest delete does not need the lock.
+    /// list. If writers hold the lock past `wait`, nothing is deleted (the
+    /// next gc retries). Orphan manifests are checked against the roots again
+    /// under the lock.
     async fn sweep_chunks(
         &self,
         repo_root: &Path,
@@ -1594,14 +1595,31 @@ impl GarbageCollector {
     ) -> Result<GcStats> {
         let Some(_guard) = crate::chunks_lock::exclusive(repo_root, wait).await? else {
             warn!(
-                "chunks.lock is held by a writer; skipping the chunk delete (the next gc retries)"
+                "chunks.lock is held by a writer; skipping the chunk and manifest delete (the next gc retries)"
             );
-            let mut stats = self
-                .delete_chunks_and_manifests(orphan_manifests, &[], false, verbose)
-                .await?;
-            stats.chunk_sweep_skipped = true;
-            return Ok(stats);
+            return Ok(GcStats {
+                chunk_sweep_skipped: true,
+                ..Default::default()
+            });
         };
+        // The scan is a snapshot. A writer whose `write_chunked` found the
+        // manifest already there wrote nothing and only staged its oid; look
+        // at the roots again with no writer mid-flight.
+        let orphan_manifests: Vec<String> = if orphan_manifests.is_empty() {
+            Vec::new()
+        } else {
+            let reachable = self.build_reachability_set(repo_root).await?;
+            orphan_manifests
+                .iter()
+                .filter(|key| {
+                    !key.strip_prefix("manifests/")
+                        .and_then(|h| Oid::from_hex(h).ok())
+                        .is_some_and(|oid| reachable.contains(&oid))
+                })
+                .cloned()
+                .collect()
+        };
+        let orphan_manifests = &orphan_manifests[..];
         let doomed: HashSet<&String> = orphan_manifests.iter().collect();
         let still_named: Vec<Oid> = self
             .list_all_manifests()
@@ -1626,6 +1644,45 @@ impl GarbageCollector {
             .collect();
         self.delete_chunks_and_manifests(orphan_manifests, &doomed_chunks, false, verbose)
             .await
+    }
+
+    /// Delete orphan chunk deltas under the exclusive `chunks.lock`, after
+    /// listing the manifests again: a writer may have deduped to a chunk whose
+    /// delta (`chunk_exists` counts a delta `.meta`) the scan called orphan.
+    /// `None` when writers held the lock past `wait` (nothing deleted);
+    /// otherwise `(deleted, bytes)`.
+    async fn sweep_chunk_deltas(
+        &self,
+        repo_root: &Path,
+        orphans: &[(String, String, u64)],
+        wait: std::time::Duration,
+        verbose: bool,
+    ) -> Result<Option<(u64, u64)>> {
+        let Some(_guard) = crate::chunks_lock::exclusive(repo_root, wait).await? else {
+            warn!("chunks.lock is held by a writer; skipping the chunk delta delete");
+            return Ok(None);
+        };
+        let manifests: Vec<Oid> = self
+            .list_all_manifests()
+            .await?
+            .into_iter()
+            .map(|(oid, _)| oid)
+            .collect();
+        let live: HashSet<String> = self
+            .reachable_chunk_ids(&manifests)
+            .await?
+            .iter()
+            .map(|id| id.to_hex())
+            .collect();
+        let doomed: Vec<(String, String, u64)> = orphans
+            .iter()
+            .filter(|(key, _, _)| {
+                key.strip_prefix("chunk-deltas/")
+                    .is_none_or(|hex| !live.contains(hex))
+            })
+            .cloned()
+            .collect();
+        Ok(Some(self.delete_deltas(&doomed, false, verbose).await?))
     }
 
     /// Delete orphaned manifests and chunks
@@ -2109,11 +2166,26 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
         }
 
         if !opts.no_prune {
-            let (del, reclaimed) = gc
-                .delete_deltas(&orphan_chunk_deltas, opts.dry_run, opts.verbose)
-                .await?;
-            stats.chunk_deltas_deleted = del;
-            stats.chunk_delta_bytes_reclaimed = reclaimed;
+            let swept = if opts.dry_run {
+                Some(
+                    gc.delete_deltas(&orphan_chunk_deltas, true, opts.verbose)
+                        .await?,
+                )
+            } else {
+                gc.sweep_chunk_deltas(
+                    &repo_root,
+                    &orphan_chunk_deltas,
+                    crate::chunks_lock::SWEEP_WAIT,
+                    opts.verbose,
+                )
+                .await?
+            };
+            if let Some((del, reclaimed)) = swept {
+                stats.chunk_deltas_deleted = del;
+                stats.chunk_delta_bytes_reclaimed = reclaimed;
+            } else {
+                stats.chunk_sweep_skipped = true;
+            }
         }
     }
 
@@ -2706,6 +2778,146 @@ mod tests {
         );
     }
 
+    /// An orphan manifest (past grace) that a writer staged after the scan:
+    /// the writer found it already there, wrote nothing, and put its oid in
+    /// the index. The sweep must keep it, and what it names.
+    #[tokio::test]
+    async fn orphan_manifest_staged_after_scan_is_kept() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        put_manifest_naming(&gc, "writer", chunk).await;
+        age_files(&tmp.path().join("objects"), "manifests");
+        let scan = gc.scan(&mut HashSet::new()).await.unwrap();
+        assert_eq!(
+            scan.orphan_manifests.len(),
+            1,
+            "the scan calls it an orphan"
+        );
+
+        let oid = Oid::hash(b"writer");
+        let mut index = Index::new();
+        index.add_entry(mediagit_versioning::IndexEntry::new(
+            "f.bin".into(),
+            oid,
+            0o100644,
+            1,
+            None,
+        ));
+        index.save(tmp.path()).unwrap();
+
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stats.manifests_deleted, 0, "a staged manifest was deleted");
+        assert_eq!(stats.chunks_deleted, 0, "its chunk was deleted");
+        assert!(
+            gc.storage
+                .exists(&format!("manifests/{}", oid.to_hex()))
+                .await
+                .unwrap()
+        );
+    }
+
+    /// With the lock held past the wait, orphan manifests stay too: the scan
+    /// that listed them is stale and nothing can re-check it.
+    #[tokio::test]
+    async fn lock_skipped_sweep_keeps_orphan_manifests() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        put_manifest_naming(&gc, "writer", chunk).await;
+        age_files(&tmp.path().join("objects"), "manifests");
+        let scan = gc.scan(&mut HashSet::new()).await.unwrap();
+        assert_eq!(scan.orphan_manifests.len(), 1);
+        let _writer = crate::chunks_lock::shared(tmp.path()).await.unwrap();
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_millis(200),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(stats.chunk_sweep_skipped);
+        assert_eq!(stats.manifests_deleted, 0);
+        assert!(
+            gc.storage
+                .exists(&format!("manifests/{}", Oid::hash(b"writer").to_hex()))
+                .await
+                .unwrap()
+        );
+    }
+
+    /// Orphan chunk deltas go through the same locked, re-listed sweep.
+    #[tokio::test]
+    async fn chunk_delta_named_by_new_manifest_is_kept() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        let (delta_key, meta_key) = (
+            format!("chunk-deltas/{}", chunk.to_hex()),
+            format!("chunk-deltas/{}.meta", chunk.to_hex()),
+        );
+        gc.storage.put(&delta_key, b"delta").await.unwrap();
+        gc.storage
+            .put(
+                &meta_key,
+                format!("base:{}", Oid::hash(b"base").to_hex()).as_bytes(),
+            )
+            .await
+            .unwrap();
+        age_files(&tmp.path().join("objects"), &chunk.to_hex());
+        let orphans = vec![(delta_key.clone(), meta_key.clone(), 5u64)];
+        let wait = std::time::Duration::from_secs(5);
+
+        put_manifest_naming(&gc, "writer", chunk).await; // after the scan
+        let kept = gc
+            .sweep_chunk_deltas(tmp.path(), &orphans, wait, false)
+            .await
+            .unwrap();
+        assert_eq!(kept, Some((0, 0)));
+        assert!(gc.storage.exists(&delta_key).await.unwrap());
+
+        // Control: nothing names it any more.
+        gc.storage
+            .delete(&format!("manifests/{}", Oid::hash(b"writer").to_hex()))
+            .await
+            .unwrap();
+        let gone = gc
+            .sweep_chunk_deltas(tmp.path(), &orphans, wait, false)
+            .await
+            .unwrap();
+        assert_eq!(gone.map(|g| g.0), Some(1));
+        assert!(!gc.storage.exists(&delta_key).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn chunk_delta_sweep_skips_when_lock_stays_held() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        let key = format!("chunk-deltas/{}", chunk.to_hex());
+        gc.storage.put(&key, b"delta").await.unwrap();
+        let _writer = crate::chunks_lock::shared(tmp.path()).await.unwrap();
+        let swept = gc
+            .sweep_chunk_deltas(
+                tmp.path(),
+                &[(key.clone(), format!("{key}.meta"), 5)],
+                std::time::Duration::from_millis(200),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(swept, None);
+        assert!(gc.storage.exists(&key).await.unwrap());
+    }
+
     /// Writers that hold the lock past the wait: no chunk is deleted.
     #[tokio::test]
     async fn sweep_skips_chunk_delete_when_lock_stays_held() {
@@ -2725,6 +2937,7 @@ mod tests {
             .unwrap();
         assert!(stats.chunk_sweep_skipped);
         assert_eq!(stats.chunks_deleted, 0);
+        assert_eq!(stats.manifests_deleted, 0, "no manifest delete either");
         assert!(
             gc.storage
                 .exists(&format!("chunks/{}", chunk.to_hex()))
