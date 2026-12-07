@@ -340,12 +340,15 @@ async fn merge_with_converted_base_matches_chunked() {
             );
         }
         if convert {
-            odb.store_chunked_as_prefix_delta(&oids[1], &oids[0], 1, u64::MAX)
-                .await
-                .unwrap()
-                .expect("converted");
-            assert!(odb.is_large_blob(&oids[1]).await.unwrap());
-            assert!(!odb.is_chunked(&oids[1]).await.unwrap());
+            // Both theirs and the base are stored as differences from ours.
+            for i in [1, 2] {
+                odb.store_chunked_as_prefix_delta(&oids[i], &oids[0], 1, u64::MAX)
+                    .await
+                    .unwrap()
+                    .expect("converted");
+                assert!(!odb.is_chunked(&oids[i]).await.unwrap());
+                assert!(odb.is_large_blob(&oids[i]).await.unwrap());
+            }
         }
         let tmpdir = TempDir::new().unwrap();
         let workdir = tmpdir.path();
