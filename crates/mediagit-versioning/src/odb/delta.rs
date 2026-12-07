@@ -348,6 +348,11 @@ impl ObjectDatabase {
     /// manifest as a leftover, not damage. A failed read-back deletes the pair
     /// and returns an error. A leftover pair from an earlier stop is deleted
     /// first and the delta re-encoded: it is never trusted.
+    ///
+    /// **The caller must hold a lock that keeps every other converter of the
+    /// same repository out** (gc takes `.mediagit/gc.lock`): the leftover
+    /// delete above would otherwise remove a pair another converter has just
+    /// committed. The manifest re-check narrows that window; it does not close it.
     pub async fn store_chunked_as_prefix_delta(
         &self,
         oid: &Oid,
@@ -407,6 +412,12 @@ impl ObjectDatabase {
             return Ok(None);
         }
 
+        // Another converter may have finished while this one encoded. Its pair
+        // is valid and its manifest is gone: do not touch it. (The caller's
+        // lock is what closes the window between this check and the delete.)
+        if !self.is_chunked(oid).await? {
+            return Ok(None);
+        }
         // Never trust a leftover pair of an interrupted convert.
         for key in [&meta_key, &delta_key] {
             if self.storage.exists(key).await? {
@@ -446,46 +457,35 @@ impl ObjectDatabase {
 
     /// Get the delta chain depth for an object
     ///
-    /// Returns 0 if object is not a delta (full object).
-    /// Returns the chain depth if object is stored as a delta.
-    ///
-    /// # Arguments
-    ///
-    /// * `oid` - Object identifier to check
-    ///
-    /// # Returns
-    ///
-    /// The delta chain depth (0 = full object, 1+ = delta depth)
+    /// Returns 0 if object is not a delta (full object), else the number of
+    /// hops to a full object, counted by **walking the `.meta` bases**. The
+    /// `depth:` number a meta carries is never read: it is the depth at write
+    /// time, and a later convert of the base lengthens every chain below it
+    /// without touching their metas. A hop whose base has a manifest ends the
+    /// walk (that base is read from the manifest, whatever a leftover says).
     async fn get_delta_depth(&self, oid: &Oid) -> anyhow::Result<u8> {
-        let meta_key = format!("deltas/{}.meta", oid.to_hex());
-
-        // Check if delta metadata exists
-        if !self.storage.exists(&meta_key).await? {
-            return Ok(0); // Not a delta, depth is 0
-        }
-
-        // Read and parse metadata
-        let meta_data = self.storage.get(&meta_key).await?;
-        let meta_str = String::from_utf8(meta_data).map_err(|e| {
-            anyhow::anyhow!("Invalid delta metadata encoding in get_delta_depth: {}", e)
-        })?;
-
-        // Parse format: "base:{oid}:depth:{n}" or legacy "base:{oid}"
-        if let Some(depth_part) = meta_str.split(":depth:").nth(1) {
-            // Digits up to the next ':' (a `:size:` field may follow); trim
-            // handles trailing whitespace/newlines.
-            let trimmed = depth_part.split(':').next().unwrap_or("").trim();
-            match trimmed.parse::<u8>() {
-                Ok(depth) => Ok(depth),
-                Err(e) => {
-                    warn!(meta_str = %meta_str, error = %e, "Failed to parse delta depth, defaulting to 1");
-                    Ok(1)
-                }
+        let mut cur = *oid;
+        let mut depth = 0u8;
+        while depth < 64 {
+            let meta_key = format!("deltas/{}.meta", cur.to_hex());
+            if !self.storage.exists(&meta_key).await? {
+                break;
             }
-        } else {
-            // Legacy format without depth, assume depth 1
-            Ok(1)
+            let meta = String::from_utf8(self.storage.get(&meta_key).await?).map_err(|e| {
+                anyhow::anyhow!("Invalid delta metadata encoding in get_delta_depth: {}", e)
+            })?;
+            let base = meta
+                .trim()
+                .strip_prefix("base:")
+                .and_then(|r| r.split(':').next())
+                .ok_or_else(|| anyhow::anyhow!("Invalid delta metadata format: {meta}"))?;
+            cur = Oid::from_hex(base)?;
+            depth += 1;
+            if self.is_chunked(&cur).await? {
+                break;
+            }
         }
+        Ok(depth)
     }
 
     /// Check if a target OID exists in the delta chain starting from a given OID
@@ -1110,7 +1110,8 @@ mod phash_delta_tests {
             .put(&format!("deltas/{}.meta", oid.to_hex()), meta.as_bytes())
             .await
             .unwrap();
-        assert_eq!(odb.get_delta_depth(&oid).await.unwrap(), 3);
+        // The stored `depth:3` is ignored: the base has no meta, so one hop.
+        assert_eq!(odb.get_delta_depth(&oid).await.unwrap(), 1);
         assert_eq!(meta_size(&meta), Some(9_000_000));
         assert_eq!(meta_size("base:ab:depth:3"), None);
     }

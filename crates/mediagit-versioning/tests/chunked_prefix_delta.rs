@@ -237,10 +237,14 @@ enum Fault {
     CorruptRead(String),
 }
 
+type Gate = (String, Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
 struct Flaky {
     inner: Arc<MockBackend>,
     fault: Mutex<Option<Fault>>,
     dead: Mutex<bool>,
+    /// The first `get` of a key with this prefix tells `reached`, then waits for `go`.
+    gate: Mutex<Option<Gate>>,
 }
 
 impl Flaky {
@@ -249,7 +253,20 @@ impl Flaky {
             inner,
             fault: Mutex::new(Some(fault)),
             dead: Mutex::new(false),
+            gate: Mutex::new(None),
         })
+    }
+
+    fn gated(
+        inner: Arc<MockBackend>,
+        prefix: &str,
+        reached: Arc<tokio::sync::Notify>,
+        go: Arc<tokio::sync::Notify>,
+    ) -> Arc<Self> {
+        let f = Self::new(inner, Fault::CorruptRead(String::new()));
+        *f.fault.lock().unwrap() = None;
+        *f.gate.lock().unwrap() = Some((prefix.to_string(), reached, go));
+        f
     }
 
     fn crash_check(&self, op: Op, key: &str) -> anyhow::Result<()> {
@@ -270,6 +287,18 @@ impl Flaky {
 impl StorageBackend for Flaky {
     async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
         self.crash_check(Op::Get, key)?;
+        let gate = {
+            let mut g = self.gate.lock().unwrap();
+            if matches!(&*g, Some((p, ..)) if key.starts_with(p.as_str())) {
+                g.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, reached, go)) = gate {
+            reached.notify_one();
+            go.notified().await;
+        }
         let mut data = self.inner.get(key).await?;
         let mut fault = self.fault.lock().unwrap();
         if let Some(Fault::CorruptRead(k)) = &*fault
@@ -463,4 +492,42 @@ async fn fsck_tolerates_half_written_convert() {
         "no manifest, no meta: {:?}",
         report.issues
     );
+}
+
+/// Converter B passes its manifest check, converter A finishes the same oid,
+/// then B goes on. B must leave A's valid pair alone.
+#[tokio::test]
+async fn second_converter_leaves_a_finished_pair_alone() {
+    let inner = Arc::new(MockBackend::new());
+    let setup = new_odb(inner.clone());
+    let oids = write_versions(&setup, 2).await;
+    let (reached, go) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let b_odb = new_odb(Flaky::gated(
+        inner.clone(),
+        "chunks/",
+        reached.clone(),
+        go.clone(),
+    ));
+    let (o0, o1) = (oids[0], oids[1]);
+    let b = tokio::spawn(async move {
+        b_odb
+            .store_chunked_as_prefix_delta(&o0, &o1, 1, u64::MAX)
+            .await
+    });
+    reached.notified().await; // B has read the manifest and is reading chunks
+    let a = new_odb(inner.clone())
+        .store_chunked_as_prefix_delta(&oids[0], &oids[1], 1, u64::MAX)
+        .await
+        .unwrap();
+    assert!(a.is_some(), "A converts");
+    let pair = inner.list_objects("deltas/").await.unwrap();
+    go.notify_one();
+    let b = b.await.unwrap().unwrap();
+    assert!(b.is_none(), "B finds the manifest gone and stops");
+    assert_eq!(inner.list_objects("deltas/").await.unwrap(), pair);
+    assert_all_read_back(&inner, &oids).await;
+    assert_fsck_clean(&inner, "after interleave").await;
 }

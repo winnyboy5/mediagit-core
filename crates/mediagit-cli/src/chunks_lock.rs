@@ -31,8 +31,8 @@ pub struct ChunksLock {
     _file: File,
 }
 
-fn open(repo_root: &Path) -> Result<File> {
-    let path: PathBuf = repo_root.join(".mediagit").join("chunks.lock");
+fn open(repo_root: &Path, name: &str) -> Result<File> {
+    let path: PathBuf = repo_root.join(".mediagit").join(name);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
@@ -47,7 +47,7 @@ fn open(repo_root: &Path) -> Result<File> {
 /// Take the lock shared. Waits while a sweep holds it (the sweep is bounded by
 /// its own work, not by this wait).
 pub async fn shared(repo_root: &Path) -> Result<ChunksLock> {
-    let file = open(repo_root)?;
+    let file = open(repo_root, "chunks.lock")?;
     tokio::task::spawn_blocking(move || file.lock_shared().map(|()| file))
         .await?
         .map(|file| ChunksLock { _file: file })
@@ -57,7 +57,7 @@ pub async fn shared(repo_root: &Path) -> Result<ChunksLock> {
 /// Take the lock exclusive, polling for up to `wait`. `None` if writers still
 /// hold it: the caller skips the chunk delete and the next gc retries.
 pub async fn exclusive(repo_root: &Path, wait: Duration) -> Result<Option<ChunksLock>> {
-    let file = open(repo_root)?;
+    let file = open(repo_root, "chunks.lock")?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
@@ -72,6 +72,18 @@ pub async fn exclusive(repo_root: &Path, wait: Duration) -> Result<Option<Chunks
                 return Err(e).context("locking chunks.lock (exclusive)");
             }
         }
+    }
+}
+
+/// Take `.mediagit/gc.lock` for the large-file convert of `gc --repack`, or
+/// `None` at once when another gc holds it. Only converters take it, so a
+/// writer never waits on it.
+pub fn convert(repo_root: &Path) -> Result<Option<ChunksLock>> {
+    let file = open(repo_root, "gc.lock")?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(ChunksLock { _file: file })),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e).context("locking gc.lock"),
     }
 }
 
@@ -106,6 +118,15 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[test]
+    fn convert_lock_is_exclusive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = convert(tmp.path()).unwrap().expect("free");
+        assert!(convert(tmp.path()).unwrap().is_none(), "held");
+        drop(first);
+        assert!(convert(tmp.path()).unwrap().is_some());
     }
 
     #[tokio::test]

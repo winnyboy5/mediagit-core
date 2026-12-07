@@ -344,6 +344,26 @@ impl GarbageCollector {
         if opts.dry_run {
             return;
         }
+        // One converter at a time (see `store_chunked_as_prefix_delta`).
+        let _gc_lock = match crate::chunks_lock::convert(repo_root) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => {
+                warn!("Another gc is converting large files; skipped");
+                if !opts.quiet {
+                    println!(
+                        "{} Another gc holds the convert lock; large files left as they are",
+                        style("ℹ").blue()
+                    );
+                }
+                return;
+            }
+            Err(e) => {
+                stats
+                    .errors
+                    .push(format!("Large-file differences skipped: {e:#}"));
+                return;
+            }
+        };
         if let Err(e) = self.chunked_differences(repo_root, opts, stats).await {
             warn!("Large-file differences skipped: {e:#}");
             stats
@@ -666,6 +686,30 @@ mod tests {
                 .unwrap()
         }
 
+        /// Hops from version `i` to a stored-whole version, counted by walking
+        /// the metas (never by the `depth:` number a meta carries).
+        async fn real_depth(&self, i: usize) -> usize {
+            let (mut cur, mut hops) = (self.blobs[i], 0);
+            while !self.writer.is_chunked(&cur).await.unwrap() {
+                let meta = self
+                    .storage
+                    .get(&format!("deltas/{}.meta", cur.to_hex()))
+                    .await
+                    .unwrap();
+                cur = meta_base(std::str::from_utf8(&meta).unwrap()).unwrap();
+                hops += 1;
+                assert!(hops < 20, "loop");
+            }
+            hops
+        }
+
+        async fn assert_chains_capped(&self) {
+            for i in 0..self.blobs.len() {
+                let d = self.real_depth(i).await;
+                assert!(d <= CHUNKED_ZP_MAX_DEPTH as usize, "v{i} chain is {d} hops");
+            }
+        }
+
         fn kept_text(&self) -> String {
             std::fs::read_to_string(KeptList::path(&self.root)).unwrap_or_default()
         }
@@ -955,5 +999,86 @@ mod tests {
             Some(&2),
             "the base is held by both manifests, so converting one frees nothing"
         );
+    }
+
+    /// Repacks over time lengthen the chains of versions converted earlier.
+    /// Whatever the grouping of commits and gc runs, no real chain passes the
+    /// cap and every version reads back.
+    #[tokio::test]
+    async fn real_chain_stays_capped_across_repacks() {
+        for group in [1usize, 2, 6] {
+            let mut repo = Repo::new().await;
+            for i in 0..6 {
+                repo.commit(version(i)).await;
+                if (i + 1) % group == 0 {
+                    let stats = repo.run().await;
+                    assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+                    repo.assert_chains_capped().await;
+                }
+            }
+            assert!(
+                !repo.converted(5).await,
+                "group {group}: the tip stays whole"
+            );
+            assert!(repo.real_depth(0).await <= 4, "group {group}");
+            repo.assert_intact().await;
+        }
+        // One run per commit: v5 on v6 would put v1 five hops down.
+        let mut repo = Repo::new().await;
+        for i in 0..6 {
+            repo.commit(version(i)).await;
+            repo.run().await;
+        }
+        assert!(
+            !repo.converted(4).await,
+            "v4 on v5 would put v0 five hops down"
+        );
+        assert_eq!(repo.real_depth(0).await, 4);
+        assert!(
+            repo.kept_text().contains(&repo.blobs[4].to_hex()),
+            "depth refusal recorded"
+        );
+    }
+
+    /// A base converted later has a longer real chain than its meta says. The
+    /// next convert on it must use the real depth, not the stored number.
+    #[tokio::test]
+    async fn convert_on_base_whose_stored_depth_is_stale() {
+        let mut repo = Repo::with_versions(4).await;
+        // Hold v1 back so v2 and v0 are converted around it.
+        let hold = |base: Oid| {
+            let mut m = BTreeMap::new();
+            m.insert(repo.blobs[1], Kept::Depth { base });
+            KeptList(m).save(&repo.root).unwrap();
+        };
+        hold(repo.blobs[2]);
+        repo.run().await;
+        assert!(repo.converted(2).await && !repo.converted(1).await);
+        repo.commit(version(4)).await;
+        repo.run().await; // v3 on v4: v2 is now two hops down, its meta says 1
+        assert_eq!(repo.real_depth(2).await, 2);
+        KeptList::default().save(&repo.root).unwrap();
+        let stats = repo.run().await;
+        assert!(stats.errors.is_empty(), "{:?}", stats.errors);
+        assert!(
+            repo.converted(1).await,
+            "v1 converts on v2 at its real depth"
+        );
+        assert_eq!(repo.real_depth(1).await, 3);
+        assert_eq!(repo.kept_text(), "", "no false gate line");
+        repo.assert_chains_capped().await;
+        repo.assert_intact().await;
+    }
+
+    #[tokio::test]
+    async fn held_convert_lock_skips_the_step() {
+        let repo = Repo::with_versions(3).await;
+        let held = crate::chunks_lock::convert(&repo.root).unwrap().unwrap();
+        let stats = repo.run().await;
+        assert_eq!(stats.large_encode_calls, 0);
+        assert!(!repo.converted(0).await);
+        drop(held);
+        assert_eq!(repo.run().await.large_stored_as_differences, 2);
+        repo.assert_intact().await;
     }
 }
