@@ -240,6 +240,15 @@ impl GcStats {
     /// Bytes freed on large files: the stored size of the chunks the
     /// conversions made unused **and** the sweep actually deleted, minus what
     /// the differences take. Never negative.
+    /// Note a chunk a conversion made unused. One entry per key: a chunk freed,
+    /// re-used by a writer and freed again must not be credited twice.
+    fn note_freeable(&mut self, key: String, bytes: u64) {
+        match self.large_freeable.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = bytes,
+            None => self.large_freeable.push((key, bytes)),
+        }
+    }
+
     fn credit_large_freed(&mut self, deleted_chunk_keys: &[String]) {
         let deleted: HashSet<&String> = deleted_chunk_keys.iter().collect();
         let freed: u64 = self

@@ -125,7 +125,7 @@ pub(super) fn load_pending(repo_root: &Path, stats: &mut GcStats) {
         if key == "zp" {
             stats.large_zp_bytes += n;
         } else {
-            stats.large_freeable.push((key.to_string(), n));
+            stats.note_freeable(key.to_string(), n);
         }
     }
 }
@@ -523,9 +523,7 @@ impl GarbageCollector {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
                     let bytes = self.stored_chunk_bytes(&mut world, &id).await;
-                    stats
-                        .large_freeable
-                        .push((format!("chunks/{}", id.to_hex()), bytes));
+                    stats.note_freeable(format!("chunks/{}", id.to_hex()), bytes);
                 }
             }
         }
@@ -1160,6 +1158,18 @@ mod tests {
         drop(held);
         assert_eq!(repo.run().await.large_stored_as_differences, 2);
         repo.assert_intact().await;
+    }
+
+    /// A chunk freed, re-used by a writer, then freed again is credited once.
+    #[test]
+    fn a_chunk_freed_twice_is_credited_once() {
+        let mut stats = GcStats::default();
+        stats.note_freeable("chunks/aa".into(), 100);
+        stats.note_freeable("chunks/aa".into(), 100);
+        stats.note_freeable("chunks/bb".into(), 50);
+        assert_eq!(stats.large_freeable.len(), 2);
+        stats.credit_large_freed(&["chunks/aa".to_string(), "chunks/bb".to_string()]);
+        assert_eq!(stats.large_bytes_freed, 150);
     }
 
     /// Conversions made in one run are credited by the run that deletes the
