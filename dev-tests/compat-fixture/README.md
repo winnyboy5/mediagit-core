@@ -7,13 +7,16 @@ why in the message. Do not "fix" the fixture back to older bytes: a failing
 `02_compat` after a format change means the fixture is stale, not that the build
 is wrong. The fixture still has to read clean with `mediagit fsck`.
 
-Last regenerated for the ZP delta entry in packs (`gc --repack`).
+Last regenerated for large chunked versions stored as ZP deltas in `deltas/` (`gc --repack`, Hook 2).
 
 ## What it holds
 
-`repo/.mediagit/` is a real local MediaGit repository: 3 commits of a 6 MB
-chunked safetensors file and a small text file, edited across versions, then
-`gc --repack`. It is built to contain one instance of each persisted format:
+`repo/.mediagit/` is a real local MediaGit repository: 4 commits of a 6 MB
+chunked safetensors file (`model.safetensors`, a 64 KiB block repeated, 64
+bytes edited per version, added with `MEDIAGIT_DELTA_ENABLED=0`), a second 6 MB
+file (`weights2.bin`, added with chunk deltas on) and a small text file, then
+`gc --repack` with `MEDIAGIT_GC_GRACE_SECS=0`. It is built to contain one
+instance of each persisted format:
 
 | Format | Where | Spec (`docs/FORMATS.md` section, local-only) |
 |---|---|---|
@@ -21,6 +24,7 @@ chunked safetensors file and a small text file, edited across versions, then
 | ZP v1 delta in pack (`DELTA` + base oid + `ZP` + version 1 + zstd frame) | `objects/repo/packs/pa/pack-*.pack` | `delta.rs` |
 | Chunk manifest (`MGCM` magic + version-byte envelope) | `objects/repo/manifests/**` | §3 |
 | Chunk-delta `.meta` (`base:<hex>`) | `objects/repo/chunk-deltas/**/*.meta` | §4 |
+| Large chunked version as a ZP v1 delta (`deltas/<oid>` zstd frame + `.meta` `base:<hex>:depth:<n>:size:<N>`, no manifest) | `objects/repo/deltas/**` | `delta.rs` |
 | `LAYOUT` v2 marker | `objects/repo/LAYOUT` | §5 |
 | Reachability bitmap | `objects/repo/bitmaps/**` | internal |
 | Commit/tree objects, refs, reflog | `objects/repo/objects`, `refs`, `logs` | §1 |

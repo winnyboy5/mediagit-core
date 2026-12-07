@@ -32,6 +32,7 @@ $have = [ordered]@{
   "pack-v3"       = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "packs") -Filter *.pack -EA SilentlyContinue).Count -gt 0
   "manifest-mgcm" = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "manifests") -EA SilentlyContinue).Count -gt 0
   "chunk-delta"   = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "chunk-deltas") -Filter *.meta -EA SilentlyContinue).Count -gt 0
+  "zp-delta-large" = (@(Get-ChildItem -Recurse -File -Path (Join-Path $odb "deltas") -Filter *.meta -EA SilentlyContinue | Where-Object { [IO.File]::ReadAllText($_.FullName) -match ':size:\d+' }).Count -gt 0)
   "zp-delta-in-pack" = (@(Get-ChildItem -Recurse -File -Path (Join-Path $odb "packs") -Filter *.pack -EA SilentlyContinue | Where-Object { [regex]::IsMatch([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($_.FullName)), '(?s)DELTA.{32}ZP') }).Count -gt 0)
 }
 $missing = @($have.GetEnumerator() | Where-Object { -not $_.Value } | ForEach-Object { $_.Key })
