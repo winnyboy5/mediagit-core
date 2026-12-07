@@ -52,6 +52,19 @@ fn store(dir: &Path) -> std::path::PathBuf {
         .expect("store directory")
 }
 
+fn names_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    entries
+        .flatten()
+        .flat_map(|e| {
+            let p = e.path();
+            if p.is_dir() { names_under(&p) } else { vec![p] }
+        })
+        .collect()
+}
+
 fn files_under(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
@@ -93,7 +106,7 @@ fn gc_repack_converts_large_versions_and_reads_back() {
     // witness, not the loose `deltas/` directory.
     let report = String::from_utf8_lossy(&out.stdout);
     assert!(
-        report.contains("2 large files stored as differences from a newer version"),
+        report.contains("Large files stored as differences: 2"),
         "{report}"
     );
     assert!(
@@ -115,6 +128,45 @@ fn gc_repack_converts_large_versions_and_reads_back() {
     human(dir, &["fsck", "--full"]);
 }
 
+/// `--machine` carries the large-file figures, with the same meaning as the
+/// human report.
+#[test]
+fn gc_machine_report_has_large_fields() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    human(dir, &["init", "-q"]);
+    for i in 0..3u8 {
+        std::fs::write(dir.join("clip.bin"), version(i)).unwrap();
+        human(dir, &["add", "clip.bin"]);
+        human(dir, &["commit", "-m", &format!("v{i}")]);
+    }
+    let run = || {
+        let out = mediagit()
+            .args(["--machine", "gc", "--repack", "--yes"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["data"].clone()
+    };
+    let d = run();
+    assert_eq!(d["large_stored_as_differences"], 2, "{d}");
+    assert!(d["large_bytes_freed"].as_u64().unwrap() > 0, "{d}");
+    assert_eq!(d["chunk_sweep_skipped"], false, "{d}");
+    for k in ["large_kept_remote", "large_kept_depth", "large_kept_gain"] {
+        assert_eq!(d[k], 0, "{k}: {d}");
+    }
+    // A second run has nothing new to convert and nothing more to free.
+    let d = run();
+    assert_eq!(d["large_stored_as_differences"], 0, "{d}");
+    assert_eq!(d["large_bytes_freed"], 0, "{d}");
+}
+
 /// An `add` that trips auto-gc runs gc in its own process. Its shared chunk
 /// lock must be gone by then, or the sweep waits out its 30 s and skips the
 /// chunk delete.
@@ -131,8 +183,8 @@ fn add_then_auto_gc_no_stall() {
     };
     write_all(1);
     human(dir, &["add", "--all"]);
-    let chunks_one = files_under(&store(dir).join("chunks"));
-    assert!(chunks_one > 0, "big.bin must be chunked");
+    let first_chunks = names_under(&store(dir).join("chunks"));
+    assert!(!first_chunks.is_empty(), "big.bin must be chunked");
 
     // Re-staging orphans the first generation: 110+ loose blobs, a manifest
     // and its chunks, so auto-gc passes its threshold and sweeps the chunks.
@@ -149,8 +201,10 @@ fn add_then_auto_gc_no_stall() {
         "add waited {:?}: it held chunks.lock while auto-gc ran",
         start.elapsed()
     );
-    assert!(
-        files_under(&store(dir).join("chunks")) < chunks_one * 3 / 2,
+    // The first round's chunks (random data: none are shared) are gone.
+    let left = first_chunks.iter().filter(|p| p.exists()).count();
+    assert_eq!(
+        left, 0,
         "the old chunks were not swept: the chunk delete was skipped"
     );
     human(dir, &["fsck", "--full"]);

@@ -68,6 +68,29 @@ test.describe('Maintenance: states', () => {
     await expectNoAxeViolations(page)
   })
 
+  test('large files: stored as differences, bytes freed, why others were kept, sweep skipped', async ({ page }) => {
+    await boot(page, { repo_gc: fixture('gc_large') })
+    await card(page, 'gc').getByRole('checkbox', { name: 'Preview only' }).click()
+    await card(page, 'gc').getByRole('button', { name: 'Clean up…' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up', exact: true }).click()
+    const big = page.getByTestId('gc-large')
+    await expect(big.locator('dt', { hasText: 'Large files stored as differences' }).locator('+ dd')).toHaveText('4')
+    await expect(big.locator('dt', { hasText: 'Freed from large files' }).locator('+ dd')).toHaveText('503 MB')
+    await expect(big.locator('dt', { hasText: 'Large files kept: not on every remote' }).locator('+ dd')).toHaveText('2')
+    await expect(big.locator('dt', { hasText: 'Large files kept: chain too long' }).locator('+ dd')).toHaveText('1')
+    await expect(big.locator('dt', { hasText: 'Large files kept: no space saved' }).locator('+ dd')).toHaveText('3')
+    await expect(page.getByTestId('gc-skipped')).toHaveText('Chunk clean-up skipped: writers are busy. The next clean-up tries again.')
+    await expectNoAxeViolations(page)
+  })
+
+  test('a result with no large-file work has no large-file rows', async ({ page }) => {
+    await boot(page)
+    await card(page, 'gc').getByRole('button', { name: 'Preview clean-up' }).click()
+    await expect(page.getByTestId('gc-result')).toContainText('Objects looked at')
+    await expect(page.getByTestId('gc-large')).toHaveCount(0)
+    await expect(page.getByTestId('gc-skipped')).toHaveCount(0)
+  })
+
   test('a result with nothing packed has no packing rows', async ({ page }) => {
     await boot(page)
     await card(page, 'gc').getByRole('button', { name: 'Preview clean-up' }).click()

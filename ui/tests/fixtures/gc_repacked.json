@@ -15,6 +15,12 @@
   "pack_bytes": 734003200,
   "pack_bytes_saved": 300000000,
   "loose_objects_removed": 1200,
+  "large_stored_as_differences": 0,
+  "large_bytes_freed": 0,
+  "large_kept_remote": 0,
+  "large_kept_depth": 0,
+  "large_kept_gain": 0,
+  "chunk_sweep_skipped": false,
   "duration_secs": 1.5,
   "errors": []
 }

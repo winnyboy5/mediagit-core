@@ -393,6 +393,7 @@ impl GarbageCollector {
 
         let mut next_kept: BTreeMap<Oid, Kept> = BTreeMap::new();
         let mut converted = 0u64;
+        let mut not_on_remote = 0u64;
         for oid in candidates {
             let base = next_newer[&oid];
             if let Some(line) = kept.0.remove(&oid) {
@@ -408,6 +409,7 @@ impl GarbageCollector {
                 }
             }
             if eligible.as_ref().is_some_and(|set| !set.contains(&oid)) {
+                not_on_remote += 1;
                 continue;
             }
             let Some(manifest) = self.odb.get_chunk_manifest(&oid).await? else {
@@ -475,13 +477,20 @@ impl GarbageCollector {
             }
         }
         // Lines for versions no longer candidates are dropped with `kept`.
+        stats.large_kept_remote = not_on_remote;
+        stats.large_kept_depth = next_kept
+            .values()
+            .filter(|k| matches!(k, Kept::Depth { .. }))
+            .count() as u64;
+        stats.large_kept_gain = next_kept.len() as u64 - stats.large_kept_depth;
         KeptList(next_kept).save(repo_root)?;
 
         stats.large_stored_as_differences += converted;
         if converted > 0 && !opts.quiet {
             println!(
-                "{} {} large files stored as differences from a newer version",
+                "{} {}: {}",
                 style("✓").green(),
+                super::words::STORED,
                 converted
             );
         }

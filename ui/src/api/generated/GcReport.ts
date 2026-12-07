@@ -19,4 +19,28 @@ packed_objects: number,
 /**
  * `--repack`: of `packed_objects`, those stored as differences from a newer version.
  */
-stored_as_differences: number, pack_bytes: number, pack_bytes_saved: number, loose_objects_removed: number, duration_secs: number, errors: Array<string>, };
+stored_as_differences: number, pack_bytes: number, pack_bytes_saved: number, loose_objects_removed: number, 
+/**
+ * `--repack`: large files stored as differences from a newer version.
+ */
+large_stored_as_differences: number, 
+/**
+ * Bytes freed from large files: only what the sweep really deleted.
+ */
+large_bytes_freed: number, 
+/**
+ * Large files kept because a remote does not have them yet.
+ */
+large_kept_remote: number, 
+/**
+ * Large files kept because the chain would be too long.
+ */
+large_kept_depth: number, 
+/**
+ * Large files kept because the difference saves no space.
+ */
+large_kept_gain: number, 
+/**
+ * Writers held the chunk lock: nothing was deleted from chunks.
+ */
+chunk_sweep_skipped: boolean, duration_secs: number, errors: Array<string>, };

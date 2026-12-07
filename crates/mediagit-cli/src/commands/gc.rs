@@ -209,11 +209,27 @@ struct GcStats {
     large_freeable: Vec<(String, u64)>,
     /// Of `large_freeable`, what the sweep actually deleted, minus `large_zp_bytes`
     large_bytes_freed: u64,
+    /// Large files kept as they are, by reason (state after this run)
+    large_kept_remote: u64,
+    large_kept_depth: u64,
+    large_kept_gain: u64,
     /// Time taken for operation
     duration_secs: f64,
 
     /// Errors encountered
     errors: Vec<String>,
+}
+
+/// The words for the large-file figures. The GUI (`MaintenanceView.vue`)
+/// shows the same text; `gui_uses_the_same_words` fails if they drift.
+pub(crate) mod words {
+    pub const STORED: &str = "Large files stored as differences";
+    pub const FREED: &str = "Freed from large files";
+    pub const KEPT_REMOTE: &str = "Large files kept: not on every remote";
+    pub const KEPT_DEPTH: &str = "Large files kept: chain too long";
+    pub const KEPT_GAIN: &str = "Large files kept: no space saved";
+    pub const SKIPPED: &str = "Chunk clean-up skipped: writers are busy";
+    pub const SKIPPED_HELP: &str = "The next clean-up tries again.";
 }
 
 impl GcStats {
@@ -330,6 +346,33 @@ impl GcStats {
                 style(Self::format_bytes(self.chunk_delta_bytes_reclaimed))
                     .yellow()
                     .bold()
+            );
+        }
+
+        for (label, n) in [
+            (words::STORED, self.large_stored_as_differences),
+            (words::KEPT_REMOTE, self.large_kept_remote),
+            (words::KEPT_DEPTH, self.large_kept_depth),
+            (words::KEPT_GAIN, self.large_kept_gain),
+        ] {
+            if n > 0 {
+                println!("{label}: {}", style(n).yellow());
+            }
+        }
+        if self.large_stored_as_differences > 0 {
+            println!(
+                "{}: {}",
+                words::FREED,
+                style(Self::format_bytes(self.large_bytes_freed))
+                    .yellow()
+                    .bold()
+            );
+        }
+        if self.chunk_sweep_skipped {
+            println!(
+                "{} {}",
+                style(format!("{}.", words::SKIPPED)).yellow(),
+                words::SKIPPED_HELP
             );
         }
 
@@ -1796,6 +1839,12 @@ impl GcCmd {
                 pack_bytes: s.pack_bytes,
                 pack_bytes_saved: s.pack_bytes_saved,
                 loose_objects_removed: s.loose_objects_removed,
+                large_stored_as_differences: s.large_stored_as_differences,
+                large_bytes_freed: s.large_bytes_freed,
+                large_kept_remote: s.large_kept_remote,
+                large_kept_depth: s.large_kept_depth,
+                large_kept_gain: s.large_kept_gain,
+                chunk_sweep_skipped: s.chunk_sweep_skipped,
                 duration_secs: s.duration_secs,
                 errors: s.errors.clone(),
             })?;
@@ -1851,6 +1900,23 @@ pub struct GcReport {
     pub pack_bytes_saved: u64,
     #[cfg_attr(test, ts(type = "number"))]
     pub loose_objects_removed: u64,
+    /// `--repack`: large files stored as differences from a newer version.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub large_stored_as_differences: u64,
+    /// Bytes freed from large files: only what the sweep really deleted.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub large_bytes_freed: u64,
+    /// Large files kept because a remote does not have them yet.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub large_kept_remote: u64,
+    /// Large files kept because the chain would be too long.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub large_kept_depth: u64,
+    /// Large files kept because the difference saves no space.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub large_kept_gain: u64,
+    /// Writers held the chunk lock: nothing was deleted from chunks.
+    pub chunk_sweep_skipped: bool,
     pub duration_secs: f64,
     pub errors: Vec<String>,
 }
@@ -3408,6 +3474,12 @@ mod tests {
             pack_bytes: 100,
             pack_bytes_saved: 40,
             loose_objects_removed: 9,
+            large_stored_as_differences: 4,
+            large_bytes_freed: 5,
+            large_kept_remote: 1,
+            large_kept_depth: 2,
+            large_kept_gain: 3,
+            chunk_sweep_skipped: true,
             duration_secs: 0.0,
             errors: vec![],
         })
@@ -3418,8 +3490,32 @@ mod tests {
             "pack_bytes",
             "pack_bytes_saved",
             "loose_objects_removed",
+            "large_stored_as_differences",
+            "large_bytes_freed",
+            "large_kept_remote",
+            "large_kept_depth",
+            "large_kept_gain",
         ] {
             assert!(v.get(k).is_some_and(|x| x.is_u64()), "missing {k}");
+        }
+        assert_eq!(v["chunk_sweep_skipped"], true);
+    }
+
+    /// CLI and GUI say the same thing: every word the CLI prints is in the view.
+    #[test]
+    fn gui_uses_the_same_words() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let view = std::fs::read_to_string(root.join("ui/src/views/MaintenanceView.vue")).unwrap();
+        for w in [
+            words::STORED,
+            words::FREED,
+            words::KEPT_REMOTE,
+            words::KEPT_DEPTH,
+            words::KEPT_GAIN,
+            words::SKIPPED,
+            words::SKIPPED_HELP,
+        ] {
+            assert!(view.contains(w), "MaintenanceView.vue lacks: {w}");
         }
     }
 }
