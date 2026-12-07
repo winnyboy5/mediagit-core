@@ -377,7 +377,8 @@ impl GcStats {
                 println!("{label}: {}", style(n).yellow());
             }
         }
-        if self.large_stored_as_differences > 0 {
+        // The run that frees the chunks may be a later one that converted nothing.
+        if self.large_stored_as_differences > 0 || self.large_bytes_freed > 0 {
             println!(
                 "{}: {}",
                 words::FREED,

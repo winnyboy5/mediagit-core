@@ -241,6 +241,42 @@ fn later_gc_frees_chunks_the_first_repack_left_loose() {
     }
 }
 
+/// The later run that frees the chunks says so in its own text output, even
+/// though it converted nothing itself.
+#[test]
+fn later_gc_text_says_what_it_freed() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    human(dir, &["init", "-q"]);
+    for i in 0..3u8 {
+        std::fs::write(dir.join("clip.bin"), version(i)).unwrap();
+        human(dir, &["add", "clip.bin"]);
+        human(dir, &["commit", "-m", &format!("v{i}")]);
+    }
+    let text = |dir: &Path, args: &[&str]| {
+        let out = mediagit()
+            .env("MEDIAGIT_GC_GRACE_SECS", "3600")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let first = text(dir, &["gc", "--repack", "--yes"]);
+    assert!(first.contains("Freed after the grace period."), "{first}");
+    age_all(&store(dir));
+    let later = text(dir, &["gc", "--yes"]);
+    let line = later
+        .lines()
+        .find(|l| l.contains("Freed from large files:"))
+        .unwrap_or_else(|| panic!("the freeing run printed no freed line: {later}"));
+    assert!(
+        !line.contains(" 0 B") && !line.contains("0 bytes"),
+        "{line}"
+    );
+}
+
 /// An `add` that trips auto-gc runs gc in its own process. Its shared chunk
 /// lock must be gone by then, or the sweep waits out its 30 s and skips the
 /// chunk delete.

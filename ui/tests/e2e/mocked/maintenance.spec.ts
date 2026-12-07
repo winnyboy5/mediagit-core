@@ -93,6 +93,17 @@ test.describe('Maintenance: states', () => {
     await expect(page.getByTestId('gc-skipped')).toHaveCount(0)
   })
 
+  test('a later clean-up that converted nothing still shows what it freed', async ({ page }) => {
+    await boot(page, { repo_gc: fixture('gc_large_later') })
+    await card(page, 'gc').getByRole('checkbox', { name: 'Preview only' }).click()
+    await card(page, 'gc').getByRole('button', { name: 'Clean up…' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up', exact: true }).click()
+    const big = page.getByTestId('gc-large')
+    await expect(big.locator('dt', { hasText: 'Freed from large files' }).locator('+ dd')).toHaveText('503 MB')
+    await expect(big.locator('dt', { hasText: 'Large files stored as differences' })).toHaveCount(0)
+    await expect(page.getByTestId('gc-grace')).toHaveCount(0)
+  })
+
   test('a result with no large-file work has no large-file rows', async ({ page }) => {
     await boot(page)
     await card(page, 'gc').getByRole('button', { name: 'Preview clean-up' }).click()

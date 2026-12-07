@@ -159,9 +159,11 @@ function runGc() {
               <dt>Loose objects removed</dt><dd class="mono">{{ n(m.gc.report.loose_objects_removed) }}</dd>
             </template>
           </dl>
-          <dl v-if="m.gc.report.large_stored_as_differences || m.gc.report.large_kept_remote || m.gc.report.large_kept_depth || m.gc.report.large_kept_gain" class="kv" data-testid="gc-large">
+          <dl v-if="m.gc.report.large_stored_as_differences || m.gc.report.large_bytes_freed || m.gc.report.large_kept_remote || m.gc.report.large_kept_depth || m.gc.report.large_kept_gain" class="kv" data-testid="gc-large">
             <template v-if="m.gc.report.large_stored_as_differences">
               <dt>Large files stored as differences</dt><dd class="mono">{{ n(m.gc.report.large_stored_as_differences) }}</dd>
+            </template>
+            <template v-if="m.gc.report.large_stored_as_differences || m.gc.report.large_bytes_freed">
               <dt>Freed from large files</dt><dd class="mono">{{ formatBytes(m.gc.report.large_bytes_freed) }}</dd>
             </template>
             <template v-if="m.gc.report.large_kept_remote">
