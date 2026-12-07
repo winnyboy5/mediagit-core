@@ -274,18 +274,72 @@ fn clone_and_check(url: &str, name: &str, oids: &[String]) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn push_repair_with_converted_versions_reads_back() {
     let repos = TempDir::new().unwrap();
-    let (base, _server) = start_server(repos.path().to_path_buf()).await;
+    let (base, server) = start_server(repos.path().to_path_buf()).await;
     std::fs::create_dir_all(repos.path().join("rp")).unwrap();
     let url = format!("{base}/rp");
     let src = TempDir::new().unwrap();
     let oids = converted_repo(src.path(), 4);
     human(src.path(), &["remote", "add", "origin", &url]);
     human(src.path(), &["push", "origin", "main"]);
+    // Make the server really lack the converted versions: the push sent them
+    // as manifests, so drop those. Only a repair that sends the blobs whole
+    // can bring them back.
+    let slashed = |p: &PathBuf| p.to_string_lossy().replace(char::from(92), "/");
+    let local = files_under(&src.path().join(".mediagit"));
+    let converted: Vec<String> = oids
+        .iter()
+        .filter(|o| {
+            !local
+                .iter()
+                .any(|p| slashed(p).contains("manifests/") && p.ends_with(o.as_str()))
+        })
+        .cloned()
+        .collect();
+    assert!(
+        converted.len() >= 2,
+        "expected converted versions, got {converted:?}"
+    );
+    let mut dropped = 0;
+    for p in files_under(&repos.path().join("rp")) {
+        let name = p.file_name().unwrap().to_string_lossy().into_owned();
+        if slashed(&p).contains("manifests/") && converted.contains(&name) {
+            std::fs::remove_file(&p).unwrap();
+            dropped += 1;
+        }
+    }
+    assert!(
+        dropped >= 2,
+        "expected converted manifests on the server, dropped {dropped}"
+    );
+    // A restarted server has no cached manifests, so it sees the deletion.
+    server.abort();
+    let (base, _server) = start_server(repos.path().to_path_buf()).await;
+    let url = format!("{base}/rp");
+    human(src.path(), &["remote", "remove", "origin"]);
+    human(src.path(), &["remote", "add", "origin", &url]);
     human(src.path(), &["push", "origin", "main", "--repair"]);
     assert!(
         files_under(&src.path().join(".mediagit/tmp")).is_empty(),
         "the repair left temp files"
     );
+    let on_server = files_under(&repos.path().join("rp"));
+    let whole: Vec<_> = on_server
+        .iter()
+        .filter(|p| slashed(p).contains("objects/"))
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    for oid in &oids[..oids.len() - 1] {
+        if on_server
+            .iter()
+            .any(|p| slashed(p).contains("manifests/") && p.ends_with(oid))
+        {
+            continue;
+        }
+        assert!(
+            whole.contains(oid),
+            "repair did not send {oid} to the server"
+        );
+    }
     clone_and_check(&url, "clip.bin", &oids);
 }
 
