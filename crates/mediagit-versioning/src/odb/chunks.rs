@@ -909,12 +909,7 @@ impl ObjectDatabase {
         }
 
         // Check manifest existence too
-        if self
-            .storage
-            .exists(&format!("manifests/{}", key))
-            .await
-            .unwrap_or(false)
-        {
+        if self.dedup_to_manifest(&key).await {
             let mut metrics = self.metrics.write().await;
             metrics.record_write(data.len() as u64, false);
             return Ok(oid);
@@ -1483,11 +1478,7 @@ impl ObjectDatabase {
         };
 
         // Check if we already have this file
-        if self
-            .storage
-            .exists(&format!("manifests/{}", file_oid.to_hex()))
-            .await?
-        {
+        if self.dedup_to_manifest(&file_oid.to_hex()).await {
             debug!("File already exists in storage: {}", file_oid);
             // Report full file size so progress bar stays accurate
             if let Some(ref cb) = on_progress {
@@ -3164,6 +3155,22 @@ impl ObjectDatabase {
         Ok(std::str::from_utf8(&meta)
             .ok()
             .and_then(super::delta::meta_size))
+    }
+
+    /// A writer that finds `manifests/<oid>` already there writes nothing, so
+    /// an old orphan manifest would keep its old mtime and fall outside gc's
+    /// grace period before any ref names it. Write the stored bytes back
+    /// unchanged (sealed or not) to refresh the mtime. `false`: the manifest
+    /// is not there, or could not be refreshed, and the caller writes it.
+    async fn dedup_to_manifest(&self, hex: &str) -> bool {
+        let key = format!("manifests/{hex}");
+        if !self.storage.exists(&key).await.unwrap_or(false) {
+            return false;
+        }
+        match self.storage.get(&key).await {
+            Ok(bytes) => self.storage.put(&key, &bytes).await.is_ok(),
+            Err(_) => false,
+        }
     }
 
     /// Get the chunk manifest for a chunked object

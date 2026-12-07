@@ -2891,6 +2891,59 @@ mod tests {
         );
     }
 
+    /// A writer (stash, add) that finds an old orphan manifest already stored
+    /// writes nothing. The dedup must refresh it, or the next sweep deletes the
+    /// version before any ref names it.
+    #[tokio::test]
+    async fn dedup_onto_old_orphan_manifest_survives_the_sweep() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let objects = tmp.path().join("objects");
+        let local = Arc::new(mediagit_storage::LocalBackend::new(&objects).await.unwrap());
+        let odb = mediagit_versioning::ObjectDatabase::with_optimizations(
+            local.clone(),
+            100,
+            Some(mediagit_versioning::ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let data: Vec<u8> = (0..1_500_000u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
+        let file = tmp.path().join("stash.bin");
+        std::fs::write(&file, &data).unwrap();
+        let oid = odb
+            .write_chunked_from_file(&file, "stash.bin", None, None)
+            .await
+            .unwrap();
+        age_files(&objects, ""); // everything is two hours old: orphan, past grace
+
+        // The writer dedups onto it; no ref names it yet.
+        let again = odb
+            .write_chunked_from_file(&file, "stash.bin", None, None)
+            .await
+            .unwrap();
+        assert_eq!(again, oid);
+
+        let gc = GarbageCollector::new(local, tmp.path());
+        let mut reachable = HashSet::new();
+        let scan = gc.scan(&mut reachable).await.unwrap();
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stats.manifests_deleted, 0, "the manifest was swept");
+        assert_eq!(stats.chunks_deleted, 0, "its chunks were swept");
+        let back = odb.read(&oid).await.unwrap();
+        assert_eq!(Oid::hash(&back), oid, "BLAKE3 != oid");
+        assert_eq!(back, data);
+    }
+
     /// With the lock held past the wait, orphan manifests stay too: the scan
     /// that listed them is stale and nothing can re-check it.
     #[tokio::test]
