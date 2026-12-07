@@ -51,6 +51,7 @@ zeroize = "1.8"
 
 # Internal dependencies
 mediagit-versioning = { path = "../mediagit-versioning" }
+mediagit-storage = { path = "../mediagit-storage" }
 
 [dev-dependencies]
 # Synthesising responses for the 429-backoff tests without a live server.
@@ -60,3 +61,6 @@ http = "1"
 # put_compressed_chunk path (BLAKE3 vs the requested chunk_id) instead of a
 # stand-in. Already a transitive dependency via mediagit-versioning.
 mediagit-storage = { path = "../mediagit-storage" }
+# T5 sealing test: the process key is a set-once global, so it has its own test binary.
+mediagit-compression = { path = "../mediagit-compression" }
+mediagit-security = { path = "../mediagit-security" }

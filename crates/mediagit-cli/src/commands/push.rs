@@ -232,8 +232,20 @@ impl PushCmd {
         let (mut credentials, cred_source) =
             crate::repo::resolve_credentials_tiered(&repo_root, &config, remote);
         let build_client = |creds: mediagit_protocol::Credentials| {
-            let mut c =
-                mediagit_protocol::ProtocolClient::new(remote_url.clone()).with_credentials(creds);
+            // Large versions that gc stored as differences are re-chunked the way
+            // `add` chunks them (same strategy and seed) into a temp store.
+            let delta_off = matches!(
+                std::env::var("MEDIAGIT_DELTA_ENABLED").as_deref(),
+                Ok("0" | "false")
+            );
+            let mut c = mediagit_protocol::ProtocolClient::new(remote_url.clone())
+                .with_credentials(creds)
+                .with_rechunk(mediagit_protocol::Rechunk {
+                    tmp_root: storage_path.join("tmp"),
+                    strategy: mediagit_versioning::ChunkStrategy::MediaAware,
+                    delta_enabled: !delta_off,
+                    cdc_seed: config.cdc_seed,
+                });
             if let Some(n) = config.performance.upload_concurrency {
                 c = c.with_concurrent_uploads(n);
             }

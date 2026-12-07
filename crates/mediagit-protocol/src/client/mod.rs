@@ -266,6 +266,8 @@ pub struct ProtocolClient {
     /// over the internal default (32; 24 for pack range reads) but is itself overridden by the
     /// `MEDIAGIT_DOWNLOAD_CONCURRENCY` env var. Set via `with_concurrent_downloads`.
     concurrent_downloads: Option<usize>,
+    /// Re-chunk large versions stored as differences on push. Set via `with_rechunk`.
+    rechunk: Option<Rechunk>,
 }
 
 /// OP-2: absolute wall-clock budget for a download (pull / fetch / clone).
@@ -861,6 +863,9 @@ where
 pub(crate) mod admin;
 pub(crate) mod browse;
 pub mod escrow;
+mod rechunk;
+
+pub use rechunk::{RECHUNK_PREFIX, Rechunk, Rechunked, clean_stale_rechunk_dirs};
 pub(crate) mod locks;
 pub(crate) mod packs;
 pub(crate) mod pull;
@@ -891,6 +896,7 @@ impl ProtocolClient {
             operation_id,
             concurrent_uploads: None,
             concurrent_downloads: None,
+            rechunk: None,
         }
     }
 
@@ -942,6 +948,14 @@ impl ProtocolClient {
         self
     }
 
+    /// Push large versions that `gc --repack` stored as differences as manifest +
+    /// chunks, re-chunked into a temp store under `rechunk.tmp_root`. Without
+    /// this they go whole in the metadata pack.
+    pub fn with_rechunk(mut self, rechunk: Rechunk) -> Self {
+        self.rechunk = Some(rechunk);
+        self
+    }
+
     /// Create a shallow copy of this client with a different concurrent_downloads
     /// cap. reqwest::Client is Arc-based so the connection pool is shared.
     /// Used by the parallel fetch path to bound per-branch download fan-out.
@@ -953,6 +967,7 @@ impl ProtocolClient {
             operation_id: self.operation_id.clone(),
             concurrent_uploads: self.concurrent_uploads,
             concurrent_downloads: Some(n),
+            rechunk: self.rechunk.clone(),
         }
     }
 

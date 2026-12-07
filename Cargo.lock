@@ -4537,6 +4537,8 @@ dependencies = [
  "futures",
  "hex",
  "http 1.4.2",
+ "mediagit-compression",
+ "mediagit-security",
  "mediagit-storage",
  "mediagit-versioning",
  "reqwest",

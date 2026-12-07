@@ -41,7 +41,8 @@ pub mod types;
 // Re-export commonly used types
 pub use client::{
     Credentials, DeleteRepoResult, LockInfo, ProtocolClient, PushPhase, PushProgress, PushStats,
-    RepairReport, RepoGrant, RepoSummary, UserGrant,
+    RECHUNK_PREFIX, Rechunk, Rechunked, RepairReport, RepoGrant, RepoSummary, UserGrant,
+    clean_stale_rechunk_dirs,
 };
 pub use streaming::{
     DownloadConfig, DownloadHandle, StreamingDownloader, StreamingUploader, TransferProgress,

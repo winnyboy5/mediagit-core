@@ -73,6 +73,9 @@ impl ProtocolClient {
         force: bool,
     ) -> Result<(RefUpdateResponse, PushStats)> {
         let mut stats = PushStats::default();
+        if let Some(cfg) = &self.rechunk {
+            clean_stale_rechunk_dirs(&cfg.tmp_root);
+        }
 
         // Collect commit OIDs from ref updates (what we want to push)
         let mut commit_oids = Vec::new();
@@ -123,9 +126,17 @@ impl ProtocolClient {
             // Only upload if there are new objects
             if !objects.is_empty() {
                 // Generate and upload pack file with new objects only
-                let (pack, chunked_oids) = self.generate_pack(odb, objects).await?;
+                let (pack, chunked_oids, rechunked) =
+                    self.generate_pack(odb, objects, true).await?;
                 stats.bytes_uploaded = pack.len();
                 self.upload_pack_file(&pack.path, pack.byte_len).await?;
+
+                if let Some(r) = &rechunked {
+                    let (_chunks, chunk_bytes) = self
+                        .upload_chunked_objects(&r.odb, &r.oids, |_, _| {})
+                        .await?;
+                    stats.bytes_uploaded += chunk_bytes as usize;
+                }
 
                 // Upload chunked objects (large files) if any
                 if !chunked_oids.is_empty() {
@@ -176,6 +187,9 @@ impl ProtocolClient {
         F: Fn(PushProgress),
     {
         let mut stats = PushStats::default();
+        if let Some(cfg) = &self.rechunk {
+            clean_stale_rechunk_dirs(&cfg.tmp_root);
+        }
 
         // Collect commit OIDs from ref updates (what we want to push)
         let mut commit_oids = Vec::new();
@@ -260,7 +274,7 @@ impl ProtocolClient {
                 message: "Generating pack...".to_string(),
             });
 
-            let (pack, chunked_oids) = self.generate_pack(odb, objects).await?;
+            let (pack, chunked_oids, rechunked) = self.generate_pack(odb, objects, true).await?;
             stats.bytes_uploaded = pack.len();
 
             on_progress(PushProgress {
@@ -306,6 +320,22 @@ impl ProtocolClient {
                 // RP-1: the `??` discarded the upload's own byte count, so
                 // `bytes_uploaded` kept only the metadata pack size assigned
                 // above and the summary under-reported by orders of magnitude.
+                let (_chunks, chunk_bytes) = tokio::time::timeout_at(push_deadline, upload)
+                    .await
+                    .map_err(|_| deadline_err())??;
+                stats.bytes_uploaded += chunk_bytes as usize;
+            }
+
+            if let Some(r) = &rechunked {
+                let upload =
+                    self.upload_chunked_objects(&r.odb, &r.oids, |bytes_done, bytes_total| {
+                        on_progress(PushProgress {
+                            phase: PushPhase::Uploading,
+                            current: bytes_done,
+                            total: bytes_total,
+                            message: String::new(),
+                        });
+                    });
                 let (_chunks, chunk_bytes) = tokio::time::timeout_at(push_deadline, upload)
                     .await
                     .map_err(|_| deadline_err())??;
@@ -573,18 +603,49 @@ impl ProtocolClient {
         &self,
         odb: &ObjectDatabase,
         objects: Vec<(Oid, ObjectType)>,
-    ) -> Result<(GeneratedPack, Vec<Oid>)> {
+        allow_rechunk: bool,
+    ) -> Result<(GeneratedPack, Vec<Oid>, Option<Rechunked>)> {
+        let rechunk = self.rechunk.as_ref().filter(|_| allow_rechunk);
         // First, filter out chunked objects
         let mut chunked_objects: Vec<Oid> = Vec::new();
         let mut non_chunked: Vec<(Oid, ObjectType)> = Vec::new();
+        // Large versions stored as differences: no manifest, so not chunked here.
+        let mut converted: Vec<Oid> = Vec::new();
+        let trees: Vec<Oid> = objects
+            .iter()
+            .filter(|(_, t)| *t == ObjectType::Tree)
+            .map(|(oid, _)| *oid)
+            .collect();
 
         for (oid, object_type) in objects {
             if object_type == ObjectType::Blob && odb.is_chunked(&oid).await.unwrap_or(false) {
                 tracing::debug!(oid = %oid, "Skipping chunked blob in pack generation");
                 chunked_objects.push(oid);
+            } else if object_type == ObjectType::Blob
+                && rechunk.is_some()
+                && odb.is_large_blob(&oid).await.unwrap_or(false)
+            {
+                converted.push(oid);
             } else {
                 non_chunked.push((oid, object_type));
             }
+        }
+
+        let mut rechunked = None;
+        if let Some(cfg) = rechunk.filter(|_| !converted.is_empty()) {
+            tracing::info!(
+                count = converted.len(),
+                "Re-chunking large versions for push"
+            );
+            let r = self.rechunk_converted(odb, cfg, &converted, &trees).await?;
+            // One the chunker would not chunk goes whole, as any small blob.
+            non_chunked.extend(
+                converted
+                    .iter()
+                    .filter(|oid| !r.oids.contains(oid))
+                    .map(|oid| (*oid, ObjectType::Blob)),
+            );
+            rechunked = Some(r);
         }
 
         if !chunked_objects.is_empty() {
@@ -637,6 +698,7 @@ impl ProtocolClient {
                 byte_len,
             },
             chunked_objects,
+            rechunked,
         ))
     }
 
@@ -2536,7 +2598,7 @@ impl ProtocolClient {
                 .cloned()
                 .collect();
             let n = to_reupload.len();
-            let (pack, _) = self.generate_pack(odb, to_reupload).await?;
+            let (pack, _, _) = self.generate_pack(odb, to_reupload, false).await?;
             match self.upload_pack_file(&pack.path, pack.byte_len).await {
                 Ok(()) => repaired += n,
                 Err(_) => unrepairable.extend(invalid_objects.iter().cloned()),
