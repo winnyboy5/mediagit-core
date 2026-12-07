@@ -275,7 +275,7 @@ async fn a_plain_object_database_seals_once_the_process_is_keyed() {
     // `repack_with_bases` deltas the old version against the next newer one.
     let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
     let stats = pack_odb
-        .repack_with_bases(0, true, &next_newer)
+        .repack_with_bases(0, true, &next_newer, &std::collections::HashSet::new())
         .await
         .expect("repack");
     assert!(

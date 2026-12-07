@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Aswin Krishnamoorthy
 
 use super::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `MEDIAGIT_REPACK_CHUNKS` — gate for consolidating loose chunks into
 /// Track-F-style cloud packs during `gc --repack` (GA I9). Default enabled;
@@ -759,7 +759,7 @@ impl ObjectDatabase {
         max_objects: usize,
         remove_loose: bool,
     ) -> anyhow::Result<RepackStats> {
-        self.repack_with_bases(max_objects, remove_loose, &HashMap::new())
+        self.repack_with_bases(max_objects, remove_loose, &HashMap::new(), &HashSet::new())
             .await
     }
 
@@ -770,11 +770,16 @@ impl ObjectDatabase {
     /// `MAX_DELTA_DEPTH`, and the map must not lead the object back to
     /// itself; otherwise the object is stored whole. Only `gc --repack`
     /// passes a non-empty map.
+    ///
+    /// `keep_loose_chunks` are chunks no live manifest names. They are left
+    /// loose, so the grace-protected sweep can still delete them: a chunk
+    /// packed once is never freed.
     pub async fn repack_with_bases(
         &self,
         max_objects: usize,
         remove_loose: bool,
         next_newer: &HashMap<Oid, Oid>,
+        keep_loose_chunks: &HashSet<Oid>,
     ) -> anyhow::Result<RepackStats> {
         use crate::pack::PackWriter;
 
@@ -787,7 +792,8 @@ impl ObjectDatabase {
         // files under "chunks/"). Most repo bytes in a media-VCS live in
         // chunks, not bare-hex objects — see list_loose_chunks() docs.
         let loose_objects = self.list_loose_objects().await?;
-        let loose_chunks = self.list_loose_chunks().await?;
+        let mut loose_chunks = self.list_loose_chunks().await?;
+        loose_chunks.retain(|c| !keep_loose_chunks.contains(c));
         stats.loose_objects_found = loose_objects.len() + loose_chunks.len();
 
         if loose_objects.is_empty() && loose_chunks.is_empty() {

@@ -104,6 +104,59 @@ impl KeptList {
     }
 }
 
+/// `.mediagit/gc/zp-freeable`: chunks a conversion made unused that no sweep
+/// has deleted yet (grace), and the bytes the differences took that have not
+/// been netted against freed bytes. A later gc credits them when it deletes
+/// the chunks, so "freed from large files" is reported by the run that frees.
+/// Lines: `<chunks/hex> <bytes>`, and one `zp <bytes>`.
+pub(super) fn pending_path(repo_root: &Path) -> PathBuf {
+    repo_root.join(".mediagit").join("gc").join("zp-freeable")
+}
+
+pub(super) fn load_pending(repo_root: &Path, stats: &mut GcStats) {
+    let Ok(text) = std::fs::read_to_string(pending_path(repo_root)) else {
+        return;
+    };
+    for line in text.lines() {
+        let mut f = line.split_whitespace();
+        let (Some(key), Some(n)) = (f.next(), f.next().and_then(|n| n.parse::<u64>().ok())) else {
+            continue;
+        };
+        if key == "zp" {
+            stats.large_zp_bytes += n;
+        } else {
+            stats.large_freeable.push((key.to_string(), n));
+        }
+    }
+}
+
+pub(super) fn save_pending(repo_root: &Path, stats: &GcStats) -> Result<()> {
+    let path = pending_path(repo_root);
+    if stats.large_freeable.is_empty() && stats.large_zp_bytes == 0 {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
+    }
+    let mut text = format!(
+        "zp {}
+",
+        stats.large_zp_bytes
+    );
+    for (key, n) in &stats.large_freeable {
+        text.push_str(&format!(
+            "{key} {n}
+"
+        ));
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path).context("replacing the freeable list")
+}
+
 /// Does a kept line still hold? `base` is today's next newer version and
 /// `unique_now` what freeing this version would free today. A line whose base
 /// changed is decided again; a depth line with the same base is final; a gate
@@ -484,6 +537,15 @@ impl GarbageCollector {
             .count() as u64;
         stats.large_kept_gain = next_kept.len() as u64 - stats.large_kept_depth;
         KeptList(next_kept).save(repo_root)?;
+        // A pending chunk that is gone (deleted another way) is not freeable.
+        let mut still_there = Vec::new();
+        for (key, n) in std::mem::take(&mut stats.large_freeable) {
+            if self.storage.exists(&key).await.unwrap_or(true) {
+                still_there.push((key, n));
+            }
+        }
+        stats.large_freeable = still_there;
+        save_pending(repo_root, stats)?;
 
         stats.large_stored_as_differences += converted;
         if converted > 0 && !opts.quiet {
@@ -804,11 +866,16 @@ mod tests {
         age_all(&objects);
         let old = repo.sweep().await;
         assert_eq!(old.chunks_deleted, 4, "chunk 0 of v2..v5, nothing shared");
-        stats.credit_large_freed(&old.deleted_chunk_keys);
         let expected: u64 =
             stats.large_freeable.iter().map(|(_, n)| n).sum::<u64>() - stats.large_zp_bytes;
+        stats.credit_large_freed(&old.deleted_chunk_keys);
         assert!(stats.large_bytes_freed > 0);
         assert_eq!(stats.large_bytes_freed, expected);
+        assert!(stats.large_freeable.is_empty(), "credited entries are done");
+        assert_eq!(
+            stats.large_zp_bytes, 0,
+            "the differences' bytes are netted once"
+        );
         repo.assert_intact().await;
     }
 
@@ -1092,6 +1159,34 @@ mod tests {
         assert!(!repo.converted(0).await);
         drop(held);
         assert_eq!(repo.run().await.large_stored_as_differences, 2);
+        repo.assert_intact().await;
+    }
+
+    /// Conversions made in one run are credited by the run that deletes the
+    /// chunks, with the differences' bytes netted once.
+    #[tokio::test]
+    async fn later_run_credits_chunks_an_earlier_conversion_freed() {
+        let repo = Repo::with_versions(3).await;
+        let first = repo.run().await;
+        assert_eq!(first.large_stored_as_differences, 2);
+        assert!(pending_path(&repo.root).exists());
+        age_all(&repo.root.join(".mediagit").join("objects"));
+        let swept = repo.sweep().await;
+        assert!(swept.chunks_deleted > 0);
+
+        let mut later = GcStats::default();
+        load_pending(&repo.root, &mut later);
+        assert_eq!(later.large_freeable.len(), first.large_freeable.len());
+        let gross: u64 = later.large_freeable.iter().map(|(_, n)| n).sum();
+        let zp = later.large_zp_bytes;
+        later.credit_large_freed(&swept.deleted_chunk_keys);
+        assert_eq!(later.large_bytes_freed, gross.saturating_sub(zp));
+        assert!(later.large_bytes_freed > 0);
+        save_pending(&repo.root, &later).unwrap();
+        assert!(
+            !pending_path(&repo.root).exists(),
+            "nothing pending is left"
+        );
         repo.assert_intact().await;
     }
 }

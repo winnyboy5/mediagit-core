@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { test } from '@playwright/test'
@@ -17,6 +17,16 @@ const count = (repo: string, sub: string) => {
   const root = join(repo, '.mediagit', 'objects')
   const store = readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory())
   try { return store ? readdirSync(join(root, store.name, sub)).length : -1 } catch { return 0 }
+}
+
+/** Make every file under `dir` two hours old, so the 1 h grace period has passed. */
+const age = (dir: string) => {
+  const t = new Date(Date.now() - 2 * 3600_000)
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name)
+    if (e.isDirectory()) age(p)
+    else utimesSync(p, t, t)
+  }
 }
 
 test('D-01 gc --repack: large files stored as differences, freed after grace, read back', async () => {
@@ -53,6 +63,12 @@ test('D-01 gc --repack: large files stored as differences, freed after grace, re
   rec.check(d.large_bytes_freed === 0 && d.chunk_sweep_skipped === false, 'nothing freed inside the grace period, sweep not skipped', `freed ${String(d.large_bytes_freed)}`)
   const human = await sh(['gc', '--repack', '--yes'])
   rec.check(human.code === 0 && !/Large files stored as differences/.test(out(human)), 'a second run has nothing new to convert', out(human).slice(-160))
+
+  // Past the grace period the next gc frees the chunks the conversion left loose,
+  // and the figure for large files says how much.
+  age(join(repo, '.mediagit', 'objects'))
+  const later2 = data((await sh(['--machine', 'gc', '--repack', '--yes'])).stdout)
+  rec.check(Number(later2.chunks_deleted) > 0 && Number(later2.large_bytes_freed) > 0, 'after the grace period the next gc frees the unused chunks and reports it', JSON.stringify(later2).slice(0, 300))
 
   // A later preview has nothing left to convert.
   const later = data((await sh(['--machine', 'gc', '--repack', '--dry-run'])).stdout)

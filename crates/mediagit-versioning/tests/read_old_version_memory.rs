@@ -73,7 +73,9 @@ async fn old_version_read_holds_base_and_output_only() {
         oids.push(odb.write(ObjectType::Blob, &version(i)).await.unwrap());
     }
     let map: HashMap<_, _> = oids.windows(2).map(|w| (w[0], w[1])).collect();
-    odb.repack_with_bases(0, true, &map).await.unwrap();
+    odb.repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     drop(odb);
 
     // Fresh database: no object cache, no locator.

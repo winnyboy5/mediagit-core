@@ -201,13 +201,15 @@ struct GcStats {
 
     /// `--repack`: large files stored as differences from a newer version
     large_stored_as_differences: u64,
-    /// Bytes those differences take (delta + meta)
+    /// Bytes the differences take (delta + meta) that are not yet netted
+    /// against freed bytes (carried in `.mediagit/gc/zp-freeable`)
     large_zp_bytes: u64,
     /// Times a difference was encoded (kept or not)
     large_encode_calls: u64,
-    /// Chunk keys the conversions made unused, with their stored sizes
+    /// Chunk keys conversions made unused and no sweep has deleted yet, with
+    /// their stored sizes (this run's and earlier runs')
     large_freeable: Vec<(String, u64)>,
-    /// Of `large_freeable`, what the sweep actually deleted, minus `large_zp_bytes`
+    /// Of `large_freeable`, what this run's sweep deleted, minus the differences' bytes
     large_bytes_freed: u64,
     /// Large files kept as they are, by reason (state after this run)
     large_kept_remote: u64,
@@ -246,7 +248,12 @@ impl GcStats {
             .filter(|(key, _)| deleted.contains(key))
             .map(|(_, bytes)| bytes)
             .sum();
-        self.large_bytes_freed = freed.saturating_sub(self.large_zp_bytes);
+        // The differences' own bytes are netted once, against what is freed.
+        let netted = freed.min(self.large_zp_bytes);
+        self.large_bytes_freed = freed - netted;
+        self.large_zp_bytes -= netted;
+        self.large_freeable
+            .retain(|(key, _)| !deleted.contains(key));
     }
 
     /// Format bytes into human-readable units
@@ -1697,6 +1704,27 @@ impl GarbageCollector {
             .await
     }
 
+    /// Loose chunks that no manifest names (chunk-delta bases included).
+    async fn dead_chunk_ids(&self) -> Result<HashSet<Oid>> {
+        let manifests: Vec<Oid> = self
+            .list_all_manifests()
+            .await?
+            .into_iter()
+            .map(|(oid, _)| oid)
+            .collect();
+        let live = self.reachable_chunk_ids(&manifests).await?;
+        Ok(self
+            .list_all_chunks()
+            .await?
+            .iter()
+            .filter_map(|key| {
+                key.strip_prefix("chunks/")
+                    .and_then(|h| Oid::from_hex(h).ok())
+            })
+            .filter(|id| !live.contains(id))
+            .collect())
+    }
+
     /// Delete orphan chunk deltas under the exclusive `chunks.lock`, after
     /// listing the manifests again: a writer may have deduped to a chunk whose
     /// delta (`chunk_exists` counts a delta `.meta`) the scan called orphan.
@@ -1965,6 +1993,9 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
     // Large files: old versions become differences from a newer one. Before
     // the scan, so the scan sees the manifests already gone; the sweep below
     // frees their chunks. Only on an explicit `--repack`, never in auto-gc.
+    if !opts.dry_run {
+        chunked::load_pending(&repo_root, &mut stats);
+    }
     if opts.repack && !opts.dry_run && !opts.auto {
         gc.chunked_differences_step(&repo_root, opts, &mut stats)
             .await;
@@ -2170,6 +2201,11 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
                 .await?;
             stats.chunk_sweep_skipped = chunk_stats.chunk_sweep_skipped;
             stats.credit_large_freed(&chunk_stats.deleted_chunk_keys);
+            if let Err(e) = chunked::save_pending(&repo_root, &stats) {
+                stats
+                    .errors
+                    .push(format!("Could not save the freeable list: {e:#}"));
+            }
 
             stats.manifests_deleted = chunk_stats.manifests_deleted;
             stats.chunks_deleted = chunk_stats.chunks_deleted;
@@ -2344,8 +2380,20 @@ async fn repack_step(gc: &GarbageCollector, opts: &GcOptions, stats: &mut GcStat
         Default::default()
     });
 
+    // Chunks no manifest names are not packed: they wait out the grace period
+    // loose, and the sweep deletes them. A packed chunk is never freed.
+    let keep_loose = match gc.dead_chunk_ids().await {
+        Ok(ids) => ids,
+        Err(e) => {
+            stats.errors.push(format!(
+                "Repack left out nothing, could not list dead chunks: {e}"
+            ));
+            HashSet::new()
+        }
+    };
+
     match odb
-        .repack_with_bases(opts.max_pack_size, true, &next_newer)
+        .repack_with_bases(opts.max_pack_size, true, &next_newer, &keep_loose)
         .await
     {
         Ok(repack_stats) => {

@@ -58,7 +58,9 @@ async fn read_after_another_instance_rewrote_packs_logs_no_failed_read() {
         oids.push(a.write(ObjectType::Blob, &version(i)).await.unwrap());
     }
     let map: HashMap<Oid, Oid> = oids.windows(2).map(|w| (w[0], w[1])).collect();
-    a.repack_with_bases(0, true, &map).await.unwrap();
+    a.repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     // A's locator now knows the first pack.
     assert_eq!(a.read(&oids[0]).await.unwrap(), version(0));
     let old_packs = storage.list_objects("packs/").await.unwrap();
@@ -68,7 +70,9 @@ async fn read_after_another_instance_rewrote_packs_logs_no_failed_read() {
     let b = odb(&storage);
     oids.push(b.write(ObjectType::Blob, &version(3)).await.unwrap());
     let map: HashMap<Oid, Oid> = oids.windows(2).map(|w| (w[0], w[1])).collect();
-    b.repack_with_bases(0, true, &map).await.unwrap();
+    b.repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     let new_packs = storage.list_objects("packs/").await.unwrap();
     assert!(
         old_packs.iter().any(|k| !new_packs.contains(k)),
@@ -96,7 +100,9 @@ async fn a_pack_that_is_really_gone_still_warns_and_errors() {
     let storage = Arc::new(MockBackend::new());
     let a = odb(&storage);
     let oid = a.write(ObjectType::Blob, &version(0)).await.unwrap();
-    a.repack_with_bases(0, true, &HashMap::new()).await.unwrap();
+    a.repack_with_bases(0, true, &HashMap::new(), &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(a.read(&oid).await.unwrap(), version(0)); // locator loaded
     a.invalidate_cache(&oid).await;
     for key in storage.list_objects("packs/").await.unwrap() {

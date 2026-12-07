@@ -167,6 +167,80 @@ fn gc_machine_report_has_large_fields() {
     assert_eq!(d["large_bytes_freed"], 0, "{d}");
 }
 
+fn age_all(dir: &Path) {
+    let old = std::time::SystemTime::now() - Duration::from_secs(7200);
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            age_all(&p);
+        } else {
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+    }
+}
+
+/// With the default grace period the first `gc --repack` converts but cannot
+/// free: the chunks of the converted versions are young orphans. They must
+/// stay loose (not be packed with everything else), so a later gc frees them
+/// and says how much.
+#[test]
+fn later_gc_frees_chunks_the_first_repack_left_loose() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    human(dir, &["init", "-q"]);
+    for i in 0..3u8 {
+        std::fs::write(dir.join("clip.bin"), version(i)).unwrap();
+        human(dir, &["add", "clip.bin"]);
+        human(dir, &["commit", "-m", &format!("v{i}")]);
+    }
+    let run = || {
+        let out = mediagit()
+            .env("MEDIAGIT_GC_GRACE_SECS", "3600")
+            .args(["--machine", "gc", "--repack", "--yes"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["data"].clone()
+    };
+    let first = run();
+    assert_eq!(first["large_stored_as_differences"], 2, "{first}");
+    assert_eq!(first["large_bytes_freed"], 0, "{first}");
+    assert!(
+        files_under(&store(dir).join("chunks")) > 0,
+        "the unused chunks were packed instead of left loose"
+    );
+
+    age_all(&store(dir));
+    let later = run();
+    assert!(later["chunks_deleted"].as_u64().unwrap() > 0, "{later}");
+    assert!(
+        later["chunk_bytes_reclaimed"].as_u64().unwrap() > 0,
+        "{later}"
+    );
+    assert!(
+        later["large_bytes_freed"].as_u64().unwrap() > 0,
+        "the later run must report what it freed from large files: {later}"
+    );
+
+    human(dir, &["fsck", "--full"]);
+    assert_eq!(std::fs::read(dir.join("clip.bin")).unwrap(), version(2));
+    for i in [1u8, 0] {
+        human(dir, &["reset", "--hard", "HEAD~1"]);
+        assert_eq!(std::fs::read(dir.join("clip.bin")).unwrap(), version(i));
+    }
+}
+
 /// An `add` that trips auto-gc runs gc in its own process. Its shared chunk
 /// lock must be gone by then, or the sweep waits out its 30 s and skips the
 /// chunk delete.

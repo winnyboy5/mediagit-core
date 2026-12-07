@@ -72,7 +72,10 @@ async fn repack_chain_reverse_zp() {
     let storage = Arc::new(MockBackend::new());
     let odb = new_odb(&storage);
     let (oids, map) = write_chain(&odb, 4).await;
-    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(stats.delta_objects, 3, "v1-v3 are deltas, v4 is full");
     assert_eq!(zp_entries(&storage).await, 3);
     assert_reads_back(&storage, &oids).await;
@@ -83,7 +86,10 @@ async fn repack_depth_keyframe() {
     let storage = Arc::new(MockBackend::new());
     let odb = new_odb(&storage);
     let (oids, map) = write_chain(&odb, 13).await;
-    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     // Keyframes sit at fixed places counted from the oldest version: index 9
     // (v9) is whole, so v0..v8 chain to it and v10, v11 chain to the tip v12.
     // 13 versions, 2 whole, 11 deltas.
@@ -105,7 +111,12 @@ async fn repack_gate_keeps_full_when_zp_bigger() {
         .await
         .unwrap();
     let stats = odb
-        .repack_with_bases(0, true, &HashMap::from([(a, b)]))
+        .repack_with_bases(
+            0,
+            true,
+            &HashMap::from([(a, b)]),
+            &std::collections::HashSet::new(),
+        )
         .await
         .unwrap();
     assert_eq!(stats.delta_objects, 0, "unrelated bytes: ZP is not smaller");
@@ -119,7 +130,10 @@ async fn repack_cycle_in_map_stays_full() {
     let odb = new_odb(&storage);
     let (oids, _) = write_chain(&odb, 2).await;
     let cyc = HashMap::from([(oids[0], oids[1]), (oids[1], oids[0])]);
-    let stats = odb.repack_with_bases(0, true, &cyc).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &cyc, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(
         stats.delta_objects, 0,
         "a base chain must never reach itself"
@@ -134,7 +148,10 @@ async fn repack_warns_about_versions_kept_whole_by_a_loop() {
     let (oids, _) = write_chain(&odb, 3).await;
     // v0 <-> v1 loop; v2 has no link.
     let cyc = HashMap::from([(oids[0], oids[1]), (oids[1], oids[0])]);
-    let stats = odb.repack_with_bases(0, true, &cyc).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &cyc, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert!(
         stats
             .warnings
@@ -190,7 +207,9 @@ async fn old_pack_then_loose(
 ) -> (Vec<Oid>, String) {
     let (mut oids, map) = write_chain(odb, 2).await;
     let m = if first_map { map } else { HashMap::new() };
-    odb.repack_with_bases(0, true, &m).await.unwrap();
+    odb.repack_with_bases(0, true, &m, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     let old = pack_keys(storage).await;
     assert_eq!(old.len(), 1);
     oids.push(odb.write(ObjectType::Blob, &version(2)).await.unwrap());
@@ -208,7 +227,12 @@ async fn rewrite_incremental_reencodes_old_versions() {
     let (oids, old_key) = old_pack_then_loose(&storage, &odb, true).await;
     assert_eq!(zp_entries(&storage).await, 1, "first pack: v0 against v1");
     let stats = odb
-        .repack_with_bases(0, true, &chain_map(&oids))
+        .repack_with_bases(
+            0,
+            true,
+            &chain_map(&oids),
+            &std::collections::HashSet::new(),
+        )
         .await
         .unwrap();
     assert_eq!(stats.delta_objects, 2, "v0 and v1 are deltas, v2 is full");
@@ -230,7 +254,9 @@ async fn rewrite_carries_unreachable_entries() {
     let (oids, _) = old_pack_then_loose(&storage, &odb, false).await;
     // `stray` and v0 appear neither as keys nor as values of the map.
     let map = HashMap::from([(oids[1], oids[2])]);
-    odb.repack_with_bases(0, true, &map).await.unwrap();
+    odb.repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     let keys = pack_keys(&storage).await;
     assert_eq!(keys.len(), 1);
     let held = pack_oids(&storage, &keys[0]).await;
@@ -252,7 +278,10 @@ async fn rewrite_keeps_old_delta_entries_as_stored() {
     // (a valid stored form is not decided again); v1, the old tip, becomes a
     // delta on v2.
     let map = HashMap::from([(oids[0], oids[2]), (oids[1], oids[2])]);
-    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(stats.reencoded, 1, "only the old tip");
     let bytes = storage.get(&pack_keys(&storage).await[0]).await.unwrap();
     let on = |base: &Oid| {
@@ -312,7 +341,12 @@ async fn rewrite_keeps_old_pack_when_readback_fails() {
     });
     let odb = ObjectDatabase::with_smart_compression(wrapped.clone(), 100);
     let stats = odb
-        .repack_with_bases(0, true, &chain_map(&oids))
+        .repack_with_bases(
+            0,
+            true,
+            &chain_map(&oids),
+            &std::collections::HashSet::new(),
+        )
         .await
         .unwrap();
     assert!(
@@ -358,9 +392,14 @@ async fn assert_cloud_pack_untouched(with_jsonl: bool) {
         before.push(storage.get(k).await.unwrap());
     }
     let (oids, _) = old_pack_then_loose(&storage, &odb, false).await;
-    odb.repack_with_bases(0, true, &chain_map(&oids))
-        .await
-        .unwrap();
+    odb.repack_with_bases(
+        0,
+        true,
+        &chain_map(&oids),
+        &std::collections::HashSet::new(),
+    )
+    .await
+    .unwrap();
     for (k, b) in keys.iter().zip(&before) {
         assert_eq!(&storage.get(k).await.unwrap(), b, "{k} changed");
     }
@@ -389,17 +428,17 @@ async fn rewrite_dedupes_oid_in_two_packs() {
     let odb = new_odb(&storage);
     let (oids, _) = write_chain(&odb, 2).await;
     // Keep loose copies: two packs now hold v0 and v1 (a crash leftover).
-    odb.repack_with_bases(0, false, &HashMap::new())
+    odb.repack_with_bases(0, false, &HashMap::new(), &std::collections::HashSet::new())
         .await
         .unwrap();
     let v2 = odb.write(ObjectType::Blob, &version(2)).await.unwrap();
-    odb.repack_with_bases(0, false, &HashMap::new())
+    odb.repack_with_bases(0, false, &HashMap::new(), &std::collections::HashSet::new())
         .await
         .unwrap();
     assert_eq!(pack_keys(&storage).await.len(), 2);
     let all = [oids[0], oids[1], v2];
     let stats = odb
-        .repack_with_bases(0, true, &chain_map(&all))
+        .repack_with_bases(0, true, &chain_map(&all), &std::collections::HashSet::new())
         .await
         .unwrap();
     assert_eq!(stats.objects_packed, 3, "each oid is written once");
@@ -418,9 +457,14 @@ async fn rewrite_stale_locator_other_process() {
     // B indexes the old pack, then A rewrites it away.
     let b = new_odb(&storage);
     assert_eq!(b.read(&oids[0]).await.unwrap(), version(0));
-    a.repack_with_bases(0, true, &chain_map(&oids))
-        .await
-        .unwrap();
+    a.repack_with_bases(
+        0,
+        true,
+        &chain_map(&oids),
+        &std::collections::HashSet::new(),
+    )
+    .await
+    .unwrap();
     b.clear_cache().await;
     for (i, oid) in oids.iter().enumerate() {
         assert_eq!(b.read(oid).await.unwrap(), version(i), "version {i}");
@@ -462,7 +506,12 @@ async fn rewrite_leaves_chunked_files_alone() {
         "fixture must be chunked"
     );
     let stats = odb
-        .repack_with_bases(0, true, &chain_map(&oids))
+        .repack_with_bases(
+            0,
+            true,
+            &chain_map(&oids),
+            &std::collections::HashSet::new(),
+        )
         .await
         .unwrap();
     assert_eq!(stats.delta_objects, 0);
@@ -491,7 +540,10 @@ async fn rewrite_skips_packs_with_nothing_to_gain() {
     let odb = new_odb(&storage);
     let (oids, _) = old_pack_then_loose(&storage, &odb, true).await;
     let map = chain_map(&oids);
-    let first = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let first = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     let packs_after_first = pack_keys(&storage).await;
     assert_eq!(packs_after_first.len(), 1);
     let bytes_after_first = storage.get(&packs_after_first[0]).await.unwrap();
@@ -501,7 +553,10 @@ async fn rewrite_skips_packs_with_nothing_to_gain() {
         .write(ObjectType::Blob, &xorshift(4, 10_000))
         .await
         .unwrap();
-    let idle = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let idle = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert!(pack_keys(&storage).await.contains(&packs_after_first[0]));
     assert_eq!(idle.carried_objects, 0);
     assert_eq!(
@@ -511,7 +566,10 @@ async fn rewrite_skips_packs_with_nothing_to_gain() {
 
     // Nothing loose at all: nothing is read or written.
     let before = pack_keys(&storage).await;
-    let nothing = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let nothing = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(pack_keys(&storage).await, before);
     assert_eq!(nothing.packs_rewritten, 0);
 
@@ -521,7 +579,10 @@ async fn rewrite_skips_packs_with_nothing_to_gain() {
         .write(ObjectType::Blob, &xorshift(5, 10_000))
         .await
         .unwrap();
-    let third = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let third = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     let keys = pack_keys(&storage).await;
     assert!(
         keys.contains(&packs_after_first[0]),
@@ -589,7 +650,12 @@ async fn rewrite_leaves_pack_with_unreadable_index_alone() {
     });
     let odb = ObjectDatabase::with_smart_compression(wrapped, 100);
     let stats = odb
-        .repack_with_bases(0, true, &chain_map(&oids))
+        .repack_with_bases(
+            0,
+            true,
+            &chain_map(&oids),
+            &std::collections::HashSet::new(),
+        )
         .await
         .unwrap();
     // v1 (the base of nothing here) and v0 live in the unreadable pack, so v2
@@ -621,7 +687,12 @@ async fn rewrite_reencodes_a_constant_number_per_run() {
     for i in 0..25 {
         oids.push(odb.write(ObjectType::Blob, &version(i)).await.unwrap());
         let s = odb
-            .repack_with_bases(0, true, &chain_map(&oids))
+            .repack_with_bases(
+                0,
+                true,
+                &chain_map(&oids),
+                &std::collections::HashSet::new(),
+            )
             .await
             .unwrap();
         counts.push(s.reencoded);
@@ -689,7 +760,10 @@ async fn rewrite_copies_old_delta_that_has_no_link_any_more() {
     let v0_before = entry_bytes(&storage, &oids[0]).await;
     assert_eq!(&v0_before[..5], b"DELTA");
     let map: HashMap<Oid, Oid> = [(oids[1], oids[2])].into();
-    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(stats.reencoded, 1, "only the old tip");
     assert_eq!(entry_bytes(&storage, &oids[0]).await, v0_before);
     assert_reads_back(&storage, &oids).await;
@@ -713,7 +787,7 @@ async fn rewrite_stays_flat_when_links_drop_out_of_the_map() {
             .map(|(_, w)| (w[0], w[1]))
             .collect();
         counts.push(
-            odb.repack_with_bases(0, true, &map)
+            odb.repack_with_bases(0, true, &map, &std::collections::HashSet::new())
                 .await
                 .unwrap()
                 .reencoded,
@@ -754,7 +828,7 @@ async fn rewrite_stays_flat_across_reverts() {
             }
             prev = Some(oid);
             counts.push(
-                odb.repack_with_bases(0, true, &map)
+                odb.repack_with_bases(0, true, &map, &std::collections::HashSet::new())
                     .await
                     .unwrap()
                     .reencoded,
@@ -782,7 +856,12 @@ async fn rewrite_warns_when_the_size_limit_stops_it() {
     let (oids, old_key) = old_pack_then_loose(&storage, &odb, true).await;
     // The old pack holds 2 objects and 1 is loose: 3 do not fit in 2.
     let stats = odb
-        .repack_with_bases(2, true, &chain_map(&oids))
+        .repack_with_bases(
+            2,
+            true,
+            &chain_map(&oids),
+            &std::collections::HashSet::new(),
+        )
         .await
         .unwrap();
     assert!(
@@ -808,9 +887,14 @@ async fn rewrite_revert_does_not_flip_stored_entries() {
     let mut oids = Vec::new();
     for i in 0..12 {
         oids.push(odb.write(ObjectType::Blob, &version(i)).await.unwrap());
-        odb.repack_with_bases(0, true, &chain_map(&oids))
-            .await
-            .unwrap();
+        odb.repack_with_bases(
+            0,
+            true,
+            &chain_map(&oids),
+            &std::collections::HashSet::new(),
+        )
+        .await
+        .unwrap();
     }
     let zp_before = zp_entries(&storage).await;
     let depths_before = stored_depths(&storage).await;
@@ -818,7 +902,10 @@ async fn rewrite_revert_does_not_flip_stored_entries() {
     map.insert(oids[11], oids[5]);
     // An unrelated new object makes the run happen.
     let other = odb.write(ObjectType::Blob, &version(20)).await.unwrap();
-    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
     assert_eq!(stats.reencoded, 0, "nothing old is decided again");
     assert_eq!(zp_entries(&storage).await, zp_before);
     let depths = stored_depths(&storage).await;
@@ -839,7 +926,7 @@ async fn rewrite_over_deep_stored_chain_never_loses_data() {
     let storage = Arc::new(MockBackend::new());
     let odb = new_odb(&storage);
     let tip = odb.write(ObjectType::Blob, &version(11)).await.unwrap();
-    odb.repack_with_bases(0, true, &HashMap::new())
+    odb.repack_with_bases(0, true, &HashMap::new(), &std::collections::HashSet::new())
         .await
         .unwrap();
     let full = entry_bytes(&storage, &tip).await;
@@ -879,7 +966,10 @@ async fn rewrite_over_deep_stored_chain_never_loses_data() {
     let newest = odb.write(ObjectType::Blob, &version(12)).await.unwrap();
     let mut map = chain_map(&oids);
     map.insert(tip, newest);
-    let stats = odb.repack_with_bases(0, true, &map).await.unwrap();
+    let stats = odb
+        .repack_with_bases(0, true, &map, &std::collections::HashSet::new())
+        .await
+        .unwrap();
 
     let fresh = new_odb(&storage);
     for i in &readable {

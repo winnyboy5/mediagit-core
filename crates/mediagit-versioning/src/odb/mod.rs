@@ -1740,7 +1740,10 @@ mod tests {
         let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
         let revised_oid = odb.write(ObjectType::Blob, &revised).await.unwrap();
         let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
-        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
+        let stats = odb
+            .repack_with_bases(0, true, &next_newer, &std::collections::HashSet::new())
+            .await
+            .unwrap();
         assert!(stats.delta_objects > 0, "delta branch must run");
 
         // Loose copies gone, or the fresh read would never touch the pack.
@@ -1958,7 +1961,12 @@ mod tests {
 
         let b = odb.write(ObjectType::Blob, b"newer version").await.unwrap();
         let stats = odb
-            .repack_with_bases(0, true, &std::collections::HashMap::from([(a, b)]))
+            .repack_with_bases(
+                0,
+                true,
+                &std::collections::HashMap::from([(a, b)]),
+                &std::collections::HashSet::new(),
+            )
             .await
             .unwrap();
         assert_eq!(stats.packs_rewritten, 1);
@@ -2212,7 +2220,10 @@ mod tests {
         let old = odb.write(ObjectType::Blob, &base).await.unwrap();
         let new = odb.write(ObjectType::Blob, &revised).await.unwrap();
         let next_newer = std::collections::HashMap::from([(old, new)]);
-        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
+        let stats = odb
+            .repack_with_bases(0, true, &next_newer, &std::collections::HashSet::new())
+            .await
+            .unwrap();
         assert_eq!(stats.delta_objects, 1, "the old version is a ZP delta");
         assert!(
             inner.exists(&old.to_hex()).await.unwrap(),
@@ -2239,7 +2250,10 @@ mod tests {
 
         let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
         let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
-        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
+        let stats = odb
+            .repack_with_bases(0, true, &next_newer, &std::collections::HashSet::new())
+            .await
+            .unwrap();
         assert_eq!(stats.delta_objects, 1, "base was rewritten into this pack");
         let packs = storage.list_objects("packs/").await.unwrap();
         assert_eq!(packs.len(), 1, "old pack replaced: {packs:?}");
@@ -2272,7 +2286,10 @@ mod tests {
 
         let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
         let next_newer = std::collections::HashMap::from([(base_oid, revised_oid)]);
-        let stats = odb.repack_with_bases(0, true, &next_newer).await.unwrap();
+        let stats = odb
+            .repack_with_bases(0, true, &next_newer, &std::collections::HashSet::new())
+            .await
+            .unwrap();
         assert_eq!(stats.delta_objects, 0, "base is outside the new pack");
         assert!(storage.exists(&cloud_key).await.unwrap());
 
