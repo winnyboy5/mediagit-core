@@ -12,7 +12,7 @@ use mediagit_versioning::{
     BranchManager, Commit, FileMode, Index, ObjectType, Oid, RefDatabase, RefType, Reflog, Tag,
     Tree,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -208,7 +208,7 @@ struct GcStats {
     large_encode_calls: u64,
     /// Chunk keys conversions made unused and no sweep has deleted yet, with
     /// their stored sizes (this run's and earlier runs')
-    large_freeable: Vec<(String, u64)>,
+    large_freeable: HashMap<String, u64>,
     /// Of `large_freeable`, what this run's sweep deleted, minus the differences' bytes
     large_bytes_freed: u64,
     /// Large files kept as they are, by reason (state after this run)
@@ -237,18 +237,15 @@ pub(crate) mod words {
 }
 
 impl GcStats {
-    /// Bytes freed on large files: the stored size of the chunks the
-    /// conversions made unused **and** the sweep actually deleted, minus what
-    /// the differences take. Never negative.
     /// Note a chunk a conversion made unused. One entry per key: a chunk freed,
     /// re-used by a writer and freed again must not be credited twice.
     fn note_freeable(&mut self, key: String, bytes: u64) {
-        match self.large_freeable.iter_mut().find(|(k, _)| *k == key) {
-            Some(entry) => entry.1 = bytes,
-            None => self.large_freeable.push((key, bytes)),
-        }
+        self.large_freeable.insert(key, bytes);
     }
 
+    /// Bytes freed on large files: the stored size of the chunks the
+    /// conversions made unused **and** the sweep actually deleted, minus what
+    /// the differences take. Never negative.
     fn credit_large_freed(&mut self, deleted_chunk_keys: &[String]) {
         let deleted: HashSet<&String> = deleted_chunk_keys.iter().collect();
         let freed: u64 = self
@@ -261,8 +258,7 @@ impl GcStats {
         let netted = freed.min(self.large_zp_bytes);
         self.large_bytes_freed = freed - netted;
         self.large_zp_bytes -= netted;
-        self.large_freeable
-            .retain(|(key, _)| !deleted.contains(key));
+        self.large_freeable.retain(|key, _| !deleted.contains(key));
     }
 
     /// Format bytes into human-readable units

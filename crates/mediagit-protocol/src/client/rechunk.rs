@@ -20,6 +20,9 @@ use std::time::{Duration, SystemTime};
 pub const RECHUNK_PREFIX: &str = "push-rechunk-";
 /// A directory with no `.lock` is a crash between mkdir and lock: it is stale after this.
 const NO_LOCK_STALE_AFTER: Duration = Duration::from_secs(3600);
+/// A dir younger than this is never touched: its owner may not have taken
+/// the lock yet, and a cleaner that locked first would make it fail.
+const MIN_AGE: Duration = Duration::from_secs(60);
 
 /// How a push re-chunks a converted version. Set with `ProtocolClient::with_rechunk`.
 /// Without it, such a version goes whole in the metadata pack, as before Hook 2.
@@ -86,13 +89,14 @@ impl Rechunked {
     }
 }
 
-/// Remove temp stores of pushes that no longer run: a `.lock` that can be taken
-/// (the OS drops a dead process's lock), or no `.lock` and older than an hour.
+/// Remove temp stores of pushes that no longer run, if older than a minute: a
+/// `.lock` that can be taken (the OS drops a dead process's lock), or no
+/// `.lock` and older than an hour.
 pub fn clean_stale_rechunk_dirs(root: &Path) {
-    clean_stale(root, NO_LOCK_STALE_AFTER);
+    clean_stale(root, MIN_AGE, NO_LOCK_STALE_AFTER);
 }
 
-fn clean_stale(root: &Path, no_lock_stale_after: Duration) {
+fn clean_stale(root: &Path, min_age: Duration, no_lock_stale_after: Duration) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
     };
@@ -105,15 +109,18 @@ fn clean_stale(root: &Path, no_lock_stale_after: Duration) {
         if !is_ours || !dir.is_dir() {
             continue;
         }
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok());
+        if age.is_none_or(|a| a < min_age) {
+            continue;
+        }
         let stale = match File::options().write(true).open(dir.join(".lock")) {
             // Take the probe lock, drop it, then delete.
             Ok(f) => f.try_lock().is_ok(),
-            Err(_) => entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| SystemTime::now().duration_since(t).ok())
-                .is_some_and(|age| age > no_lock_stale_after),
+            Err(_) => age.is_some_and(|a| a > no_lock_stale_after),
         };
         if stale {
             let _ = std::fs::remove_dir_all(&dir);
@@ -157,6 +164,10 @@ impl ProtocolClient {
             cfg.cdc_seed,
         );
 
+        // ponytail: every candidate is re-chunked before the first upload, so temp
+        // disk is the unique chunk bytes of ALL converted versions in this push
+        // (up to the history's total size when a whole history goes to an empty
+        // remote). Re-chunk and upload in byte-bounded batches if that bites.
         let mut done = Vec::new();
         for oid in candidates {
             // One at a time: the decode is the memory peak, about the file's size twice.
@@ -240,11 +251,25 @@ mod tests {
         std::fs::create_dir(&other).unwrap();
 
         std::thread::sleep(Duration::from_millis(20));
-        clean_stale(root.path(), Duration::from_millis(10));
+        clean_stale(
+            root.path(),
+            Duration::from_millis(5),
+            Duration::from_millis(10),
+        );
         assert!(!dead.exists(), "unlocked .lock is dead");
         assert!(!no_lock.exists(), "no .lock and old is stale");
         assert!(live.path.exists(), "a held lock is alive");
         assert!(other.exists(), "other dirs are left alone");
+    }
+
+    #[test]
+    fn a_young_dir_with_a_free_lock_is_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let young = root.path().join("push-rechunk-4-dd");
+        std::fs::create_dir(&young).unwrap();
+        File::create(young.join(".lock")).unwrap();
+        clean_stale_rechunk_dirs(root.path());
+        assert!(young.exists(), "a cleaner must not lock a fresh dir first");
     }
 
     #[test]

@@ -832,10 +832,7 @@ impl ProtocolClient {
         // Get manifest for this object
         let manifest = match odb.get_chunk_manifest(oid).await? {
             Some(m) => m,
-            None => {
-                tracing::warn!(oid = %oid, "No manifest found for chunked object");
-                return Ok((chunks_uploaded, upload_bytes, upload_bytes_total));
-            }
+            None => anyhow::bail!("No manifest found for chunked object {oid}"),
         };
 
         // Get all chunk IDs
@@ -1824,10 +1821,7 @@ impl ProtocolClient {
             // Get manifest for this object
             let manifest = match odb.get_chunk_manifest(oid).await? {
                 Some(m) => m,
-                None => {
-                    tracing::warn!(oid = %oid, "No manifest found for chunked object");
-                    continue;
-                }
+                None => anyhow::bail!("No manifest found for chunked object {oid}"),
             };
 
             // Get all chunk IDs

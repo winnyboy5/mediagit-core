@@ -536,10 +536,10 @@ impl GarbageCollector {
         stats.large_kept_gain = next_kept.len() as u64 - stats.large_kept_depth;
         KeptList(next_kept).save(repo_root)?;
         // A pending chunk that is gone (deleted another way) is not freeable.
-        let mut still_there = Vec::new();
+        let mut still_there = HashMap::new();
         for (key, n) in std::mem::take(&mut stats.large_freeable) {
             if self.storage.exists(&key).await.unwrap_or(true) {
-                still_there.push((key, n));
+                still_there.insert(key, n);
             }
         }
         stats.large_freeable = still_there;
@@ -864,8 +864,7 @@ mod tests {
         age_all(&objects);
         let old = repo.sweep().await;
         assert_eq!(old.chunks_deleted, 4, "chunk 0 of v2..v5, nothing shared");
-        let expected: u64 =
-            stats.large_freeable.iter().map(|(_, n)| n).sum::<u64>() - stats.large_zp_bytes;
+        let expected: u64 = stats.large_freeable.values().sum::<u64>() - stats.large_zp_bytes;
         stats.credit_large_freed(&old.deleted_chunk_keys);
         assert!(stats.large_bytes_freed > 0);
         assert_eq!(stats.large_bytes_freed, expected);
@@ -1187,7 +1186,7 @@ mod tests {
         let mut later = GcStats::default();
         load_pending(&repo.root, &mut later);
         assert_eq!(later.large_freeable.len(), first.large_freeable.len());
-        let gross: u64 = later.large_freeable.iter().map(|(_, n)| n).sum();
+        let gross: u64 = later.large_freeable.values().sum();
         let zp = later.large_zp_bytes;
         later.credit_large_freed(&swept.deleted_chunk_keys);
         assert_eq!(later.large_bytes_freed, gross.saturating_sub(zp));

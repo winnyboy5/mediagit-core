@@ -275,8 +275,9 @@ Freed after the grace period.
 "Freed from large files" is also printed by a later run that frees chunks of an
 earlier conversion, even when that run converts nothing.
 
-If writers hold the chunk lock for 30 seconds, `gc` deletes no chunks in that
-run and prints "Chunk clean-up skipped: writers are busy. The next clean-up
+If writers hold the chunk lock for 30 seconds, the chunk clean-up deletes
+nothing in that run: no chunks, no orphan manifests, no chunk deltas. The other
+steps still run. `gc` prints "Chunk clean-up skipped: writers are busy. The next clean-up
 tries again."
 
 ### Quiet mode

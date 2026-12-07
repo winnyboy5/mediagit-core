@@ -253,3 +253,79 @@ async fn push_rechunk_temp_removed_on_error() {
     let left = files_under(&src.path().join(".mediagit/tmp"));
     assert!(left.is_empty(), "the failed push left {left:?}");
 }
+
+/// Clone `url` and check every version of `name` back to the first.
+fn clone_and_check(url: &str, name: &str, oids: &[String]) {
+    let parent = TempDir::new().unwrap();
+    let copy = parent.path().join("copy");
+    human(parent.path(), &["clone", url, copy.to_str().unwrap()]);
+    human(&copy, &["fsck", "--full"]);
+    for (back, i) in (0..oids.len()).rev().enumerate() {
+        if back > 0 {
+            human(&copy, &["reset", "--hard", "HEAD~1"]);
+        }
+        let data = std::fs::read(copy.join(name)).unwrap();
+        assert_eq!(mediagit_versioning::Oid::hash(&data).to_hex(), oids[i]);
+    }
+}
+
+/// `push --repair` has no upload step for a temp store: a converted version
+/// goes up whole there, and the remote still reads back byte-exact.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_repair_with_converted_versions_reads_back() {
+    let repos = TempDir::new().unwrap();
+    let (base, _server) = start_server(repos.path().to_path_buf()).await;
+    std::fs::create_dir_all(repos.path().join("rp")).unwrap();
+    let url = format!("{base}/rp");
+    let src = TempDir::new().unwrap();
+    let oids = converted_repo(src.path(), 4);
+    human(src.path(), &["remote", "add", "origin", &url]);
+    human(src.path(), &["push", "origin", "main"]);
+    human(src.path(), &["push", "origin", "main", "--repair"]);
+    assert!(
+        files_under(&src.path().join(".mediagit/tmp")).is_empty(),
+        "the repair left temp files"
+    );
+    clone_and_check(&url, "clip.bin", &oids);
+}
+
+/// A large `.jpg` is chunked by `add` (streaming path) but the push chunker
+/// skips compressed formats: such a converted version goes whole in the
+/// metadata pack, and the remote still reads it back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn push_unchunkable_converted_version_goes_whole() {
+    let repos = TempDir::new().unwrap();
+    let (base, _server) = start_server(repos.path().to_path_buf()).await;
+    std::fs::create_dir_all(repos.path().join("wh")).unwrap();
+    let url = format!("{base}/wh");
+    let src = TempDir::new().unwrap();
+    let dir = src.path();
+    human(dir, &["init", "-q"]);
+    let mut oids = Vec::new();
+    for i in 0..3u8 {
+        std::fs::write(dir.join("clip.jpg"), version(i)).unwrap();
+        human(dir, &["add", "clip.jpg"]);
+        human(dir, &["commit", "-m", &format!("v{i}")]);
+        oids.push(mediagit_versioning::Oid::hash(&version(i)).to_hex());
+    }
+    human(dir, &["gc", "--repack", "--yes"]);
+    human(dir, &["remote", "add", "origin", &url]);
+    human(dir, &["push", "origin", "main"]);
+    assert!(files_under(&dir.join(".mediagit/tmp")).is_empty());
+
+    // The two converted versions are whole objects on the server; the newest
+    // was never converted and is a manifest.
+    let on_server = files_under(&repos.path().join("wh"));
+    let slashed = |p: &PathBuf| p.to_string_lossy().replace(char::from(92), "/");
+    let has = |kind: &str, oid: &str| {
+        on_server
+            .iter()
+            .any(|p| slashed(p).contains(kind) && slashed(p).ends_with(oid))
+    };
+    assert!(
+        has("objects/", &oids[0]) && has("objects/", &oids[1]),
+        "converted versions did not go whole"
+    );
+    assert!(has("manifests/", &oids[2]));
+    clone_and_check(&url, "clip.jpg", &oids);
+}
