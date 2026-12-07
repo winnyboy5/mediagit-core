@@ -16,6 +16,10 @@
 /// After this depth, objects are stored as full copies to break the chain.
 pub const MAX_DELTA_DEPTH: u8 = 10;
 
+/// Deepest `deltas/` chain a chunked version converted to a ZP difference may
+/// sit at (Hook 2): bounds restore cost to a few hops.
+pub const CHUNKED_ZP_MAX_DEPTH: u8 = 4;
+
 /// Maximum allowed object size (16 GB).
 /// This prevents memory allocation failures from corrupted chunk manifests
 /// that may contain extremely large total_size values.

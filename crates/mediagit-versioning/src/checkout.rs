@@ -2636,18 +2636,31 @@ mod case_twin_tests {
         use crate::ObjectType;
         use mediagit_storage::mock::{GetCountingBackend, MockBackend};
         let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
-        let odb = ObjectDatabase::new(counting.clone(), 100);
+        let odb = ObjectDatabase::with_optimizations(
+            counting.clone(),
+            100,
+            Some(crate::ChunkStrategy::Fixed { size: 1024 * 1024 }),
+            false,
+            0,
+        );
         let base: Vec<u8> = (0..11 * 1024 * 1024u32)
             .map(|i| (i * 13 % 251) as u8)
             .collect();
         // Over MAX_CACHEABLE_OBJECT_SIZE, so a second read cannot hide behind the cache.
         let mut old = base.clone();
         old[500..600].fill(7);
-        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
-        let old_oid = odb
-            .put_sized_prefix_delta_for_test(&base_oid, &old)
+        let base_oid = odb
+            .write_chunked(ObjectType::Blob, &base, "f.bin")
             .await
             .unwrap();
+        let old_oid = odb
+            .write_chunked(ObjectType::Blob, &old, "f.bin")
+            .await
+            .unwrap();
+        odb.store_chunked_as_prefix_delta(&old_oid, &base_oid, 1, u64::MAX)
+            .await
+            .unwrap()
+            .expect("converted");
         odb.invalidate_cache(&old_oid).await;
 
         let tmp = tempfile::tempdir().unwrap();

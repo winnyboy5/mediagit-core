@@ -333,33 +333,103 @@ impl ObjectDatabase {
         Ok(Some(oid))
     }
 
-    /// Test support (T2 replaces it with the real convert): store `target` as
-    /// a ZP delta of `base` with a sized meta. No gate, no read-back, and the
-    /// manifest or loose copy of `target` is left alone.
-    #[doc(hidden)]
-    pub async fn put_sized_prefix_delta_for_test(
+    /// Store the chunked blob `oid` as a ZP prefix difference against `base`
+    /// and drop its manifest (Hook 2). `depth` is the depth the stored
+    /// version gets: it must be `base`'s depth + 1 and at most
+    /// `CHUNKED_ZP_MAX_DEPTH`. Returns the bytes written (delta + meta), or
+    /// `None` when nothing was changed: not chunked, over the cap or the
+    /// size limit, no gain (`delta + meta >= max_bytes`), or `base` leads back
+    /// to `oid`.
+    ///
+    /// Write order: payload, then `.meta` (the commit marker), then a BLAKE3
+    /// read-back of the whole chain, and only then the manifest delete. Until
+    /// that last step every reader takes the manifest, so any stop leaves
+    /// every version readable; fsck treats a half-written pair beside a
+    /// manifest as a leftover, not damage. A failed read-back deletes the pair
+    /// and returns an error. A leftover pair from an earlier stop is deleted
+    /// first and the delta re-encoded: it is never trusted.
+    pub async fn store_chunked_as_prefix_delta(
         &self,
+        oid: &Oid,
         base: &Oid,
-        target: &[u8],
-    ) -> anyhow::Result<Oid> {
-        let base_data = self.read(base).await?;
-        let oid = Oid::hash(target);
-        let bytes = DeltaEncoder::encode_prefix(&base_data, target)
-            .ok_or_else(|| anyhow::anyhow!("ZP encode refused"))?
-            .to_bytes();
-        let packed = if let Some(sc) = &self.smart_compressor {
-            sc.compress_typed(&bytes, CompressionObjectType::Unknown)?
-        } else {
-            self.compressor.compress(&bytes)?
+        depth: u8,
+        max_bytes: u64,
+    ) -> anyhow::Result<Option<u64>> {
+        use crate::delta::PREALLOC_LIMIT;
+        if oid == base || depth > CHUNKED_ZP_MAX_DEPTH {
+            return Ok(None);
+        }
+        let Some(manifest) = self.get_chunk_manifest(oid).await? else {
+            return Ok(None);
         };
+        if manifest.total_size as usize > PREALLOC_LIMIT {
+            return Ok(None);
+        }
+        if let Some(m) = self.get_chunk_manifest(base).await?
+            && m.total_size as usize > PREALLOC_LIMIT
+        {
+            return Ok(None);
+        }
+        // A base with a manifest is read from it, whatever a leftover says.
+        let base_depth = if self.is_chunked(base).await? {
+            0
+        } else {
+            self.get_delta_depth(base).await?
+        };
+        if base_depth + 1 != depth || self.delta_chain_contains(base, oid).await? {
+            return Ok(None);
+        }
+
+        let hex = oid.to_hex();
+        let (delta_key, meta_key) = (format!("deltas/{hex}"), format!("deltas/{hex}.meta"));
+        let packed = {
+            let base_data = self.read(base).await?;
+            let target = self.read(oid).await?;
+            let Some(delta) = DeltaEncoder::encode_prefix(&base_data, &target) else {
+                return Ok(None);
+            };
+            drop(base_data);
+            let bytes = delta.to_bytes();
+            let size = target.len();
+            drop(target);
+            drop(delta);
+            let packed = if let Some(sc) = &self.smart_compressor {
+                sc.compress_typed(&bytes, CompressionObjectType::Unknown)?
+            } else {
+                self.compressor.compress(&bytes)?
+            };
+            (packed, size)
+        };
+        let (packed, size) = packed;
+        let meta = format!("base:{}:depth:{}:size:{}", base.to_hex(), depth, size);
+        let written = (packed.len() + meta.len()) as u64;
+        if written >= max_bytes {
+            return Ok(None);
+        }
+
+        // Never trust a leftover pair of an interrupted convert.
+        for key in [&meta_key, &delta_key] {
+            if self.storage.exists(key).await? {
+                self.storage.delete(key).await?;
+            }
+        }
+        self.storage.put(&delta_key, &packed).await?;
+        drop(packed);
+        let verified = match self.storage.put(&meta_key, meta.as_bytes()).await {
+            Ok(()) => self.verify_blob_delta(oid).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = verified {
+            let _ = self.storage.delete(&meta_key).await;
+            let _ = self.storage.delete(&delta_key).await;
+            return Err(e.context(format!("ZP read-back of {oid} failed; kept as it was")));
+        }
         self.storage
-            .put(&format!("deltas/{}", oid.to_hex()), &packed)
-            .await?;
-        let meta = format!("base:{}:depth:1:size:{}", base.to_hex(), target.len());
-        self.storage
-            .put(&format!("deltas/{}.meta", oid.to_hex()), meta.as_bytes())
-            .await?;
-        Ok(oid)
+            .delete(&format!("manifests/{hex}"))
+            .await
+            .map_err(|e| e.context(format!("deleting the manifest of {oid}")))?;
+        self.cache.invalidate(oid).await;
+        Ok(Some(written))
     }
 
     /// Reconstruct a `deltas/<oid>` blob and check its BLAKE3 (every hop is

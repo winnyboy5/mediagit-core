@@ -808,15 +808,28 @@ mod tests {
     #[tokio::test]
     async fn diff_converted_side_is_too_large() {
         let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
-        let odb = ObjectDatabase::new(counting.clone(), 100);
-        let base: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let odb = ObjectDatabase::with_optimizations(
+            counting.clone(),
+            100,
+            Some(mediagit_versioning::ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let base: Vec<u8> = (0..1_500_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let mut target = base.clone();
         target[100..200].fill(3);
-        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
-        let blob = odb
-            .put_sized_prefix_delta_for_test(&base_oid, &target)
+        let base_oid = odb
+            .write_chunked(ObjectType::Blob, &base, "c.bin")
             .await
             .unwrap();
+        let blob = odb
+            .write_chunked(ObjectType::Blob, &target, "c.bin")
+            .await
+            .unwrap();
+        odb.store_chunked_as_prefix_delta(&blob, &base_oid, 1, u64::MAX)
+            .await
+            .unwrap()
+            .expect("converted");
         odb.invalidate_cache(&blob).await;
         counting.reset();
 

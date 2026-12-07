@@ -340,16 +340,10 @@ async fn merge_with_converted_base_matches_chunked() {
             );
         }
         if convert {
-            use mediagit_storage::StorageBackend;
-            let converted = odb
-                .put_sized_prefix_delta_for_test(&oids[0], &theirs_data)
+            odb.store_chunked_as_prefix_delta(&oids[1], &oids[0], 1, u64::MAX)
                 .await
-                .unwrap();
-            assert_eq!(converted, oids[1]);
-            storage
-                .delete(&format!("manifests/{}", oids[1].to_hex()))
-                .await
-                .unwrap();
+                .unwrap()
+                .expect("converted");
             assert!(odb.is_large_blob(&oids[1]).await.unwrap());
             assert!(!odb.is_chunked(&oids[1]).await.unwrap());
         }

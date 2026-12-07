@@ -498,24 +498,37 @@ impl FsckChecker {
             objects.len()
         };
 
-        for (idx, oid) in objects.iter().take(max_check).enumerate() {
-            if options.verbose && (idx + 1) % 100 == 0 {
-                debug!("Checked {}/{} objects", idx + 1, max_check);
-            }
-
-            self.verify_object(oid, report).await?;
-            report.objects_checked += 1;
-        }
-
-        // Blobs stored as `deltas/<oid>` have no bare key and no manifest, so
-        // the listing above never sees them. Reconstruct each one (every hop
-        // is BLAKE3-checked), one at a time so only one decode is alive.
         let delta_keys: HashSet<String> = self
             .storage
             .list_objects("deltas/")
             .await?
             .into_iter()
             .collect();
+
+        for (idx, oid) in objects.iter().take(max_check).enumerate() {
+            if options.verbose && (idx + 1) % 100 == 0 {
+                debug!("Checked {}/{} objects", idx + 1, max_check);
+            }
+
+            // A blob stored only as `deltas/<oid>` is reconstructed below.
+            if delta_keys.contains(&format!("deltas/{}.meta", oid.to_hex()))
+                && !self.odb.is_chunked(oid).await.unwrap_or(false)
+            {
+                continue;
+            }
+            self.verify_object(oid, report).await?;
+            report.objects_checked += 1;
+        }
+
+        // Blobs stored as `deltas/<oid>` have no bare key and no manifest.
+        // Reconstruct each one (every hop is BLAKE3-checked), one at a time so
+        // only one decode is alive.
+        //
+        // A convert writes payload, then `.meta`, then deletes the manifest
+        // last, so while a manifest stands a half-written pair (either half
+        // missing, or a failed read-back that is being rolled back) is a
+        // leftover, not damage: readers take the manifest. The manifest is
+        // looked up after the failure is seen, never before.
         for key in &delta_keys {
             let Some(hex) = key.strip_prefix("deltas/") else {
                 continue;
@@ -525,11 +538,23 @@ impl FsckChecker {
                     continue;
                 };
                 if let Err(e) = self.odb.verify_blob_delta(&oid).await {
+                    let leftover = self.odb.is_chunked(&oid).await.unwrap_or(false);
                     report.add_issue(
                         FsckIssue::new(
-                            IssueSeverity::Error,
+                            if leftover {
+                                IssueSeverity::Warning
+                            } else {
+                                IssueSeverity::Error
+                            },
                             IssueCategory::ChecksumMismatch,
-                            format!("Blob delta {oid} fails verification: {e:#}"),
+                            format!(
+                                "Blob delta {oid} fails verification{}: {e:#}",
+                                if leftover {
+                                    " (leftover; manifest still stands)"
+                                } else {
+                                    ""
+                                }
+                            ),
                         )
                         .with_oid(oid),
                     );
@@ -537,10 +562,17 @@ impl FsckChecker {
                 report.objects_checked += 1;
             } else if let Ok(oid) = Oid::from_hex(hex)
                 && !delta_keys.contains(&format!("{key}.meta"))
+                // The meta may have landed since the listing.
+                && !self.storage.exists(&format!("{key}.meta")).await.unwrap_or(false)
             {
+                let leftover = self.odb.is_chunked(&oid).await.unwrap_or(false);
                 report.add_issue(
                     FsckIssue::new(
-                        IssueSeverity::Error,
+                        if leftover {
+                            IssueSeverity::Warning
+                        } else {
+                            IssueSeverity::Error
+                        },
                         IssueCategory::InvalidFormat,
                         format!("Blob delta {oid} has a payload but no .meta"),
                     )
@@ -1700,6 +1732,19 @@ impl FsckChecker {
         let manifest_keys = self.storage.list_objects("manifests/").await?;
         for key in manifest_keys {
             if let Some(hex) = key.strip_prefix("manifests/")
+                && let Ok(oid) = Oid::from_hex(hex)
+            {
+                objects.insert(oid);
+            }
+        }
+
+        // Blobs stored only as `deltas/<oid>` (+ `.meta`): no bare key, no
+        // manifest. Not listing them hid converted versions from the commit
+        // scan and the dangling check.
+        for key in self.storage.list_objects("deltas/").await? {
+            if let Some(hex) = key
+                .strip_prefix("deltas/")
+                .and_then(|k| k.strip_suffix(".meta"))
                 && let Ok(oid) = Oid::from_hex(hex)
             {
                 objects.insert(oid);
@@ -4726,23 +4771,58 @@ mod tests {
         assert!(pieces.contains(&("blob-delta", format!("deltas/{hex}"))));
     }
 
-    /// The commit scan must not decode a blob stored as a sized `deltas/`
-    /// difference (a loose copy keeps it listed, as in the half-converted state).
-    #[tokio::test]
-    async fn fsck_commit_scan_skips_converted() {
+    /// A version stored only as a sized `deltas/` difference (manifest
+    /// dropped, no loose copy), over a counting store.
+    async fn converted_only_fixture() -> (
+        Arc<mediagit_storage::mock::GetCountingBackend>,
+        FsckChecker,
+        Oid,
+    ) {
         use mediagit_storage::mock::GetCountingBackend;
         let counting = Arc::new(GetCountingBackend::new(Arc::new(MockBackend::new())));
-        let odb = ObjectDatabase::new(counting.clone(), 100);
-        let base: Vec<u8> = (0..60_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let odb = ObjectDatabase::with_optimizations(
+            counting.clone(),
+            100,
+            Some(crate::ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let base: Vec<u8> = (0..1_500_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let mut target = base.clone();
         target[100..200].fill(3);
-        let base_oid = odb.write(ObjectType::Blob, &base).await.unwrap();
-        let blob = odb.write(ObjectType::Blob, &target).await.unwrap();
-        odb.put_sized_prefix_delta_for_test(&base_oid, &target)
+        let base_oid = odb
+            .write_chunked(ObjectType::Blob, &base, "c.bin")
             .await
             .unwrap();
+        let blob = odb
+            .write_chunked(ObjectType::Blob, &target, "c.bin")
+            .await
+            .unwrap();
+        odb.store_chunked_as_prefix_delta(&blob, &base_oid, 1, u64::MAX)
+            .await
+            .unwrap()
+            .expect("converted");
+        assert!(
+            !counting.exists(&blob.to_hex()).await.unwrap(),
+            "no loose copy"
+        );
+        assert!(!odb.is_chunked(&blob).await.unwrap(), "no manifest");
+        (counting.clone(), FsckChecker::new(counting), blob)
+    }
 
-        let checker = FsckChecker::new(counting.clone());
+    #[tokio::test]
+    async fn list_all_objects_lists_deltas_only_versions() {
+        let (_c, checker, blob) = converted_only_fixture().await;
+        let mut report = FsckReport::new();
+        let all = checker.list_all_objects(&mut report).await.unwrap();
+        assert!(all.contains(&blob), "a converted version must be listed");
+    }
+
+    /// The commit scan must not decode a blob stored as a sized `deltas/`
+    /// difference.
+    #[tokio::test]
+    async fn fsck_commit_scan_skips_converted() {
+        let (counting, checker, blob) = converted_only_fixture().await;
         counting.reset();
         let mut report = FsckReport::new();
         checker.store_commit_scan(&mut report).await.unwrap();
