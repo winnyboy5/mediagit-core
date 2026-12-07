@@ -174,6 +174,7 @@ function runGc() {
               <dt>Large files kept: no space saved</dt><dd class="mono">{{ n(m.gc.report.large_kept_gain) }}</dd>
             </template>
           </dl>
+          <p v-if="m.gc.report.large_stored_as_differences && !m.gc.report.large_bytes_freed && !m.gc.report.chunk_sweep_skipped" class="muted" data-testid="gc-grace">Freed after the grace period.</p>
           <p v-if="m.gc.report.chunk_sweep_skipped" class="muted" data-testid="gc-skipped">Chunk clean-up skipped: writers are busy. The next clean-up tries again.</p>
           <ul v-if="m.gc.report.errors.length" class="issues" aria-label="Clean-up problems">
             <li v-for="e in m.gc.report.errors" :key="e">{{ e }}</li>

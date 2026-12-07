@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { test } from '@playwright/test'
@@ -9,13 +9,22 @@ import { Recorder, workDir } from './rec'
 // mocked spec and a Rust test pin the GUI side to the same text.
 
 const out = (r: { stdout: string; stderr: string }) => `${r.stdout}\n${r.stderr}`.trim()
+const data = (stdout: string): Record<string, unknown> => {
+  try { return (JSON.parse(stdout) as { data: Record<string, unknown> }).data } catch { return {} }
+}
+/** Files in `<repo>/.mediagit/objects/<store>/<sub>`. */
+const count = (repo: string, sub: string) => {
+  const root = join(repo, '.mediagit', 'objects')
+  const store = readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory())
+  try { return store ? readdirSync(join(root, store.name, sub)).length : -1 } catch { return 0 }
+}
 
-test('D-01 gc --repack: large files stored as differences, freed, read back', async () => {
+test('D-01 gc --repack: large files stored as differences, freed after grace, read back', async () => {
   const rec = await Recorder.start('D-01', 'gc-large-differences')
   const repo = workDir('D-01')
   rmSync(repo, { recursive: true, force: true })
   mkdirSync(repo, { recursive: true })
-  const sh = (args: string[]) => rec.cli(repo, args, { quietFrame: true })
+  const sh = (args: string[], env?: Record<string, string>) => rec.cli(repo, args, { quietFrame: true, env })
 
   // Three 6 MiB versions that share one body: each differs by a small edit.
   const body = randomBytes(6 * 1024 * 1024)
@@ -30,30 +39,53 @@ test('D-01 gc --repack: large files stored as differences, freed, read back', as
     await sh(['add', 'clip.bin'])
     await sh(['commit', '-m', `v${i + 1}`])
   }
+  const manifests = count(repo, 'manifests')
+  rec.check(manifests >= 3, 'the file is chunked: one manifest per version', `manifests ${manifests}`)
 
-  const prev = await sh(['gc', '--repack', '--dry-run'])
-  rec.check(prev.code === 0 && !/Large files stored as differences/.test(out(prev)), 'a preview converts nothing', out(prev).slice(-160))
+  // A preview changes nothing.
+  const prev = data((await sh(['--machine', 'gc', '--repack', '--dry-run'])).stdout)
+  rec.check(prev.dry_run === true && prev.large_stored_as_differences === 0 && count(repo, 'manifests') === manifests, 'a preview converts nothing and removes no manifest', JSON.stringify(prev).slice(0, 200))
 
+  // A real run, default grace period: converted, nothing freed yet.
   const run = await sh(['--machine', 'gc', '--repack', '--yes'])
-  let d: Record<string, unknown> = {}
-  try { d = (JSON.parse(run.stdout) as { data: Record<string, unknown> }).data } catch { /* reported below */ }
-  rec.check(run.code === 0 && d.large_stored_as_differences === 2, '--machine: 2 large files stored as differences', JSON.stringify(d).slice(0, 300))
-  rec.check(Number(d.large_bytes_freed) > 0 && d.chunk_sweep_skipped === false, '--machine: bytes freed, sweep not skipped', `freed ${String(d.large_bytes_freed)}`)
+  const d = data(run.stdout)
+  rec.check(run.code === 0 && d.large_stored_as_differences === 2, '2 large files stored as differences', JSON.stringify(d).slice(0, 300))
+  rec.check(d.large_bytes_freed === 0 && d.chunk_sweep_skipped === false, 'nothing freed inside the grace period, sweep not skipped', `freed ${String(d.large_bytes_freed)}`)
+  const human = await sh(['gc', '--repack', '--yes'])
+  rec.check(human.code === 0 && !/Large files stored as differences/.test(out(human)), 'a second run has nothing new to convert', out(human).slice(-160))
 
-  const again = await sh(['gc', '--repack', '--yes'])
-  rec.check(again.code === 0 && !/Large files stored as differences/.test(out(again)), 'a second run has nothing new to convert', out(again).slice(-160))
-
-  const human = await sh(['gc', '--repack', '--dry-run'])
-  rec.check(human.code === 0, 'a later preview still works', out(human).slice(-120))
+  // A later preview has nothing left to convert.
+  const later = data((await sh(['--machine', 'gc', '--repack', '--dry-run'])).stdout)
+  rec.check(later.dry_run === true && later.large_stored_as_differences === 0, 'a later preview finds nothing left to convert', JSON.stringify(later).slice(0, 200))
 
   const fsck = await sh(['fsck', '--full'])
-  rec.check(fsck.code === 0, 'fsck is clean after the conversion', out(fsck).slice(-160))
+  rec.check(fsck.code === 0, 'fsck is clean after the conversion and the sweep', out(fsck).slice(-160))
 
   // Every version reads back byte for byte (reset walks the history).
+  const tip = readFileSync(join(repo, 'clip.bin')).equals(versions[2]!)
+  rec.check(tip, 'version 3 (newest) is byte for byte')
   for (const i of [1, 0]) {
     const r = await sh(['reset', '--hard', 'HEAD~1'])
-    const same = r.code === 0 && readFileSync(join(repo, 'clip.bin')).equals(versions[i])
+    const same = r.code === 0 && readFileSync(join(repo, 'clip.bin')).equals(versions[i]!)
     rec.check(same, `version ${i + 1} restores byte for byte`, `exit ${r.code}`)
   }
+
+  // Grace 0 from the start: the same run converts and frees, and says how much.
+  const repo2 = workDir('D-01b')
+  rmSync(repo2, { recursive: true, force: true })
+  mkdirSync(repo2, { recursive: true })
+  const sh2 = (args: string[], env?: Record<string, string>) => rec.cli(repo2, args, { quietFrame: true, env })
+  await sh2(['init'])
+  for (const [i, v] of versions.entries()) {
+    writeFileSync(join(repo2, 'clip.bin'), v)
+    await sh2(['add', 'clip.bin'])
+    await sh2(['commit', '-m', `v${i + 1}`])
+  }
+  const quick = data((await sh2(['--machine', 'gc', '--repack', '--yes'], { MEDIAGIT_GC_GRACE_SECS: '0' })).stdout)
+  rec.check(quick.large_stored_as_differences === 2 && Number(quick.large_bytes_freed) > 0, 'grace 0: 2 converted and bytes freed from large files', JSON.stringify(quick).slice(0, 300))
+  const fsck2 = await sh2(['fsck', '--full'])
+  rec.check(fsck2.code === 0, 'fsck is clean after a conversion that freed bytes', out(fsck2).slice(-160))
+  await sh2(['reset', '--hard', 'HEAD~2'])
+  rec.check(readFileSync(join(repo2, 'clip.bin')).equals(versions[0]!), 'the oldest version restores byte for byte after its chunks were freed')
   await rec.finish()
 })

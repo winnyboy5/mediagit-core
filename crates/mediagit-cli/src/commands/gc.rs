@@ -230,6 +230,8 @@ pub(crate) mod words {
     pub const KEPT_GAIN: &str = "Large files kept: no space saved";
     pub const SKIPPED: &str = "Chunk clean-up skipped: writers are busy";
     pub const SKIPPED_HELP: &str = "The next clean-up tries again.";
+    /// Shown when files were converted but nothing was freed yet.
+    pub const GRACE_HINT: &str = "Freed after the grace period.";
 }
 
 impl GcStats {
@@ -367,6 +369,12 @@ impl GcStats {
                     .yellow()
                     .bold()
             );
+        }
+        if self.large_stored_as_differences > 0
+            && self.large_bytes_freed == 0
+            && !self.chunk_sweep_skipped
+        {
+            println!("{}", words::GRACE_HINT);
         }
         if self.chunk_sweep_skipped {
             println!(
@@ -2161,12 +2169,6 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
                 )
                 .await?;
             stats.chunk_sweep_skipped = chunk_stats.chunk_sweep_skipped;
-            if chunk_stats.chunk_sweep_skipped && !opts.quiet {
-                println!(
-                    "{} Writers hold the chunk lock; chunk delete skipped (the next gc retries)",
-                    style("ℹ").blue()
-                );
-            }
             stats.credit_large_freed(&chunk_stats.deleted_chunk_keys);
 
             stats.manifests_deleted = chunk_stats.manifests_deleted;
@@ -3558,7 +3560,19 @@ mod tests {
     #[test]
     fn gui_uses_the_same_words() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let view = std::fs::read_to_string(root.join("ui/src/views/MaintenanceView.vue")).unwrap();
+        let file = std::fs::read_to_string(root.join("ui/src/views/MaintenanceView.vue")).unwrap();
+        // Only what the page shows: the template, without HTML comments.
+        let start = file
+            .find(
+                "
+<template>",
+            )
+            .expect("template");
+        let end = file.rfind("</template>").expect("template end");
+        let mut view = file[start..end].to_string();
+        while let (Some(a), Some(b)) = (view.find("<!--"), view.find("-->")) {
+            view.replace_range(a..b + 3, "");
+        }
         for w in [
             words::STORED,
             words::FREED,
@@ -3567,6 +3581,7 @@ mod tests {
             words::KEPT_GAIN,
             words::SKIPPED,
             words::SKIPPED_HELP,
+            words::GRACE_HINT,
         ] {
             assert!(view.contains(w), "MaintenanceView.vue lacks: {w}");
         }

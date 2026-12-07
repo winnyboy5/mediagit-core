@@ -80,7 +80,17 @@ test.describe('Maintenance: states', () => {
     await expect(big.locator('dt', { hasText: 'Large files kept: chain too long' }).locator('+ dd')).toHaveText('1')
     await expect(big.locator('dt', { hasText: 'Large files kept: no space saved' }).locator('+ dd')).toHaveText('3')
     await expect(page.getByTestId('gc-skipped')).toHaveText('Chunk clean-up skipped: writers are busy. The next clean-up tries again.')
+    await expect(page.getByTestId('gc-grace')).toHaveCount(0)
     await expectNoAxeViolations(page)
+  })
+
+  test('large files converted but not freed yet: says why, and no skipped line', async ({ page }) => {
+    await boot(page, { repo_gc: fixture('gc_large_grace') })
+    await card(page, 'gc').getByRole('checkbox', { name: 'Preview only' }).click()
+    await card(page, 'gc').getByRole('button', { name: 'Clean up…' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up', exact: true }).click()
+    await expect(page.getByTestId('gc-grace')).toHaveText('Freed after the grace period.')
+    await expect(page.getByTestId('gc-skipped')).toHaveCount(0)
   })
 
   test('a result with no large-file work has no large-file rows', async ({ page }) => {
