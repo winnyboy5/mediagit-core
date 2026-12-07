@@ -408,7 +408,9 @@ impl StashCmd {
         }
 
         // 2. Override with working-tree modifications and untracked files
-        //    (write blobs to ODB)
+        //    (write blobs to ODB). Shared `chunks.lock` while chunks are
+        //    reused and manifests written.
+        let chunks_lock = crate::chunks_lock::shared(&repo_root).await?;
         for (path, content_oid) in working_tree_changes.iter().chain(untracked_changes.iter()) {
             let full_path = repo_root.join(path);
             // Large files are chunked straight from disk (same threshold as `add`).
@@ -437,6 +439,7 @@ impl StashCmd {
                 ));
             }
         }
+        drop(chunks_lock);
 
         // 3. Override with index entries (staged changes take priority)
         for entry in &staged {

@@ -611,6 +611,9 @@ impl AddCmd {
         let mut skipped_count = 0u64;
 
         if !self.dry_run && !files_to_add.is_empty() {
+            // Shared `chunks.lock` while chunks are checked and manifests
+            // written; dropped at the end of this block, before any auto-gc.
+            let _chunks_lock = crate::chunks_lock::shared(&repo_root).await?;
             if use_parallel {
                 // --- PARALLEL FILE PROCESSING ---
                 let max_concurrent = self.jobs.unwrap_or_else(|| num_cpus::get().min(8));

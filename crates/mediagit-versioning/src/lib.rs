@@ -119,7 +119,7 @@ pub use merge::{
 };
 pub use metrics::OdbMetrics;
 pub use object::ObjectType;
-pub use odb::{ObjectDatabase, RepackStats};
+pub use odb::{CHUNKED_ZP_MAX_DEPTH, ObjectDatabase, RepackStats};
 pub use oid::{Oid, StorageKey};
 pub use pack::{
     DEFAULT_PACK_BYTES, DEFAULT_PACK_CHUNKS, PackHeader, PackIndex, PackKind, PackMetadata,

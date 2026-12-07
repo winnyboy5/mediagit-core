@@ -194,6 +194,21 @@ struct GcStats {
     pack_bytes_saved: u64,
     /// Loose objects deleted after packing
     loose_objects_removed: u64,
+    /// The chunk delete was skipped: writers held `chunks.lock` past the wait
+    chunk_sweep_skipped: bool,
+    /// Chunk keys this run's sweep deleted
+    deleted_chunk_keys: Vec<String>,
+
+    /// `--repack`: large files stored as differences from a newer version
+    large_stored_as_differences: u64,
+    /// Bytes those differences take (delta + meta)
+    large_zp_bytes: u64,
+    /// Times a difference was encoded (kept or not)
+    large_encode_calls: u64,
+    /// Chunk keys the conversions made unused, with their stored sizes
+    large_freeable: Vec<(String, u64)>,
+    /// Of `large_freeable`, what the sweep actually deleted, minus `large_zp_bytes`
+    large_bytes_freed: u64,
     /// Time taken for operation
     duration_secs: f64,
 
@@ -202,6 +217,20 @@ struct GcStats {
 }
 
 impl GcStats {
+    /// Bytes freed on large files: the stored size of the chunks the
+    /// conversions made unused **and** the sweep actually deleted, minus what
+    /// the differences take. Never negative.
+    fn credit_large_freed(&mut self, deleted_chunk_keys: &[String]) {
+        let deleted: HashSet<&String> = deleted_chunk_keys.iter().collect();
+        let freed: u64 = self
+            .large_freeable
+            .iter()
+            .filter(|(key, _)| deleted.contains(key))
+            .map(|(_, bytes)| bytes)
+            .sum();
+        self.large_bytes_freed = freed.saturating_sub(self.large_zp_bytes);
+    }
+
     /// Format bytes into human-readable units
     fn format_bytes(bytes: u64) -> String {
         const KB: u64 = 1024;
@@ -338,6 +367,8 @@ struct Scan {
     orphan_blob_deltas: Vec<(String, String, u64)>,
     orphan_chunk_deltas: Vec<(String, String, u64)>,
 }
+
+mod chunked;
 
 impl GarbageCollector {
     /// The read-only scan: which loose objects, manifests, chunks and deltas
@@ -1545,6 +1576,58 @@ impl GarbageCollector {
         Ok((regenerated, pruned))
     }
 
+    /// Delete orphan manifests, then orphan chunks, under the exclusive
+    /// `chunks.lock`. The scan's orphan list is a snapshot: a writer may have
+    /// since written a manifest that reuses one of those chunks (it checked
+    /// the chunk existed, skipped the upload, and wrote the manifest later).
+    /// With the lock held no writer is mid-flight, so the manifests are
+    /// listed again and every chunk any of them names is dropped from the
+    /// list. If writers hold the lock past `wait`, no chunk is deleted (the
+    /// next gc retries); the manifest delete does not need the lock.
+    async fn sweep_chunks(
+        &self,
+        repo_root: &Path,
+        orphan_manifests: &[String],
+        orphan_chunks: &[(String, u64)],
+        wait: std::time::Duration,
+        verbose: bool,
+    ) -> Result<GcStats> {
+        let Some(_guard) = crate::chunks_lock::exclusive(repo_root, wait).await? else {
+            warn!(
+                "chunks.lock is held by a writer; skipping the chunk delete (the next gc retries)"
+            );
+            let mut stats = self
+                .delete_chunks_and_manifests(orphan_manifests, &[], false, verbose)
+                .await?;
+            stats.chunk_sweep_skipped = true;
+            return Ok(stats);
+        };
+        let doomed: HashSet<&String> = orphan_manifests.iter().collect();
+        let still_named: Vec<Oid> = self
+            .list_all_manifests()
+            .await?
+            .into_iter()
+            .filter(|(_, key)| !doomed.contains(key))
+            .map(|(oid, _)| oid)
+            .collect();
+        let live: HashSet<String> = if orphan_chunks.is_empty() {
+            HashSet::new()
+        } else {
+            self.reachable_chunk_ids(&still_named)
+                .await?
+                .iter()
+                .map(|id| format!("chunks/{}", id.to_hex()))
+                .collect()
+        };
+        let doomed_chunks: Vec<(String, u64)> = orphan_chunks
+            .iter()
+            .filter(|(key, _)| !live.contains(key))
+            .cloned()
+            .collect();
+        self.delete_chunks_and_manifests(orphan_manifests, &doomed_chunks, false, verbose)
+            .await
+    }
+
     /// Delete orphaned manifests and chunks
     async fn delete_chunks_and_manifests(
         &self,
@@ -1611,6 +1694,7 @@ impl GarbageCollector {
                         }
                         stats.chunks_deleted += 1;
                         stats.chunk_bytes_reclaimed += size;
+                        stats.deleted_chunk_keys.push(key.clone());
                     }
                     Err(e) => {
                         let err_msg = format!("Failed to delete chunk {}: {}", key, e);
@@ -1746,6 +1830,14 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
 
     let gc = GarbageCollector::new(storage.clone(), &storage_path);
     let mut stats = GcStats::default();
+
+    // Large files: old versions become differences from a newer one. Before
+    // the scan, so the scan sees the manifests already gone; the sweep below
+    // frees their chunks. Only on an explicit `--repack`, never in auto-gc.
+    if opts.repack && !opts.dry_run && !opts.auto {
+        gc.chunked_differences_step(&repo_root, opts, &mut stats)
+            .await;
+    }
 
     // Step 1: Build reachability graph
     if !opts.quiet {
@@ -1937,8 +2029,22 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
             stats.chunk_bytes_reclaimed = chunk_total_size;
         } else {
             let chunk_stats = gc
-                .delete_chunks_and_manifests(&orphan_manifests, &orphan_chunks, false, opts.verbose)
+                .sweep_chunks(
+                    &repo_root,
+                    &orphan_manifests,
+                    &orphan_chunks,
+                    crate::chunks_lock::SWEEP_WAIT,
+                    opts.verbose,
+                )
                 .await?;
+            stats.chunk_sweep_skipped = chunk_stats.chunk_sweep_skipped;
+            if chunk_stats.chunk_sweep_skipped && !opts.quiet {
+                println!(
+                    "{} Writers hold the chunk lock; chunk delete skipped (the next gc retries)",
+                    style("ℹ").blue()
+                );
+            }
+            stats.credit_large_freed(&chunk_stats.deleted_chunk_keys);
 
             stats.manifests_deleted = chunk_stats.manifests_deleted;
             stats.chunks_deleted = chunk_stats.chunks_deleted;
@@ -2475,6 +2581,156 @@ mod tests {
                 f.set_modified(old).unwrap();
             }
         }
+    }
+
+    /// A repo with one old orphan chunk and nothing else. Returns the gc, the
+    /// repo root and the chunk id.
+    async fn orphan_chunk_repo(tmp: &Path) -> (GarbageCollector, Oid) {
+        let objects = tmp.join("objects");
+        let local = mediagit_storage::LocalBackend::new(&objects).await.unwrap();
+        let chunk = Oid::hash(b"orphan chunk a new manifest will reuse");
+        local
+            .put(&format!("chunks/{}", chunk.to_hex()), b"chunk bytes")
+            .await
+            .unwrap();
+        age_files(&objects, &chunk.to_hex());
+        (GarbageCollector::new(Arc::new(local), tmp), chunk)
+    }
+
+    /// A manifest naming `chunk`, written the way a deduping `add` would.
+    async fn put_manifest_naming(gc: &GarbageCollector, name: &str, chunk: Oid) {
+        let manifest = mediagit_versioning::ChunkManifest {
+            chunks: vec![mediagit_versioning::ChunkRef {
+                id: chunk,
+                offset: 0,
+                size: 1,
+                chunk_type: mediagit_versioning::ChunkType::Generic,
+                codec_hint: Default::default(),
+            }],
+            total_size: 1,
+            filename: None,
+        };
+        gc.storage
+            .put(
+                &format!("manifests/{}", Oid::hash(name.as_bytes()).to_hex()),
+                &manifest.to_bytes().unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The scan is a snapshot. A manifest written after it that reuses a chunk
+    /// the scan called orphan must keep that chunk.
+    #[tokio::test]
+    async fn new_manifest_between_scan_and_delete_keeps_chunk() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        let scan = gc.scan(&mut HashSet::new()).await.unwrap();
+        let key = format!("chunks/{}", chunk.to_hex());
+        assert_eq!(scan.orphan_chunks.len(), 1, "the scan calls it an orphan");
+        put_manifest_naming(&gc, "writer", chunk).await;
+
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stats.chunks_deleted, 0, "a named chunk was deleted");
+        assert!(gc.storage.exists(&key).await.unwrap());
+    }
+
+    /// Control: with no new manifest the orphan chunk is deleted.
+    #[tokio::test]
+    async fn sweep_deletes_a_chunk_nothing_names() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        let scan = gc.scan(&mut HashSet::new()).await.unwrap();
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(stats.chunks_deleted, 1);
+        assert!(
+            !gc.storage
+                .exists(&format!("chunks/{}", chunk.to_hex()))
+                .await
+                .unwrap()
+        );
+    }
+
+    /// A writer holds the shared lock, dedups to an orphan chunk, and writes
+    /// its manifest after the sweep started waiting. The sweep waits, looks
+    /// again, and keeps the chunk.
+    #[tokio::test]
+    async fn sweep_waits_for_shared_chunks_lock() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        let scan = gc.scan(&mut HashSet::new()).await.unwrap();
+        let writer_lock = crate::chunks_lock::shared(tmp.path()).await.unwrap();
+        let storage = gc.storage.clone();
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let gc2 = GarbageCollector::new(storage, Path::new("."));
+            put_manifest_naming(&gc2, "writer", chunk).await;
+            drop(writer_lock);
+        });
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_secs(10),
+                false,
+            )
+            .await
+            .unwrap();
+        writer.await.unwrap();
+        assert!(!stats.chunk_sweep_skipped);
+        assert_eq!(stats.chunks_deleted, 0, "the sweep did not wait");
+        assert!(
+            gc.storage
+                .exists(&format!("chunks/{}", chunk.to_hex()))
+                .await
+                .unwrap()
+        );
+    }
+
+    /// Writers that hold the lock past the wait: no chunk is deleted.
+    #[tokio::test]
+    async fn sweep_skips_chunk_delete_when_lock_stays_held() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, chunk) = orphan_chunk_repo(tmp.path()).await;
+        let scan = gc.scan(&mut HashSet::new()).await.unwrap();
+        let _writer = crate::chunks_lock::shared(tmp.path()).await.unwrap();
+        let stats = gc
+            .sweep_chunks(
+                tmp.path(),
+                &scan.orphan_manifests,
+                &scan.orphan_chunks,
+                std::time::Duration::from_millis(200),
+                false,
+            )
+            .await
+            .unwrap();
+        assert!(stats.chunk_sweep_skipped);
+        assert_eq!(stats.chunks_deleted, 0);
+        assert!(
+            gc.storage
+                .exists(&format!("chunks/{}", chunk.to_hex()))
+                .await
+                .unwrap()
+        );
     }
 
     /// A push uploads chunks and deltas before the manifest and ref that

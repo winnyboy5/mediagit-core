@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: BUSL-1.1
+// Copyright (C) 2025-2026 Aswin Krishnamoorthy
+//! Hook 2: `gc --repack` stores old versions of a chunked file as differences
+//! from the next newer one, every version still reads back, and the chunk lock
+//! that makes the sweep safe never stalls an `add` that triggers auto-gc.
+
+use assert_cmd::Command;
+use std::path::Path;
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
+
+#[allow(deprecated)]
+fn mediagit() -> Command {
+    let mut c = Command::cargo_bin("mediagit").unwrap();
+    c.env("MEDIAGIT_AUTHOR_NAME", "Test User")
+        .env("MEDIAGIT_AUTHOR_EMAIL", "test@example.com")
+        .env("MEDIAGIT_NO_KEYRING", "1")
+        .env("MEDIAGIT_GC_GRACE_SECS", "0");
+    c
+}
+
+fn human(dir: &Path, args: &[&str]) {
+    mediagit().args(args).current_dir(dir).assert().success();
+}
+
+fn random(seed: u64, n: usize) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..n)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+/// Six MiB: chunked by `add`.
+fn version(i: u8) -> Vec<u8> {
+    let mut v = random(1, 6 * 1024 * 1024);
+    v[i as usize * 1000..i as usize * 1000 + 64].fill(i + 1);
+    v
+}
+
+/// `.mediagit/objects/<repo id>`: the one directory the store lives in.
+fn store(dir: &Path) -> std::path::PathBuf {
+    std::fs::read_dir(dir.join(".mediagit/objects"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.is_dir())
+        .expect("store directory")
+}
+
+fn files_under(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| {
+            let p = e.path();
+            if p.is_dir() { files_under(&p) } else { 1 }
+        })
+        .sum()
+}
+
+#[test]
+fn gc_repack_converts_large_versions_and_reads_back() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    human(dir, &["init", "-q"]);
+    for i in 0..3u8 {
+        std::fs::write(dir.join("clip.bin"), version(i)).unwrap();
+        human(dir, &["add", "clip.bin"]);
+        human(dir, &["commit", "-m", &format!("v{i}")]);
+    }
+    let objects = store(dir);
+    assert!(
+        files_under(&objects.join("manifests")) >= 3,
+        "the file must be chunked for this test to mean anything"
+    );
+    let chunks_before = files_under(&objects.join("chunks"));
+
+    let out = mediagit()
+        .args(["gc", "--repack", "--yes"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+
+    // The repack step that follows packs the new deltas, so the report is the
+    // witness, not the loose `deltas/` directory.
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        report.contains("2 large files stored as differences from a newer version"),
+        "{report}"
+    );
+    assert!(
+        files_under(&objects.join("chunks")) < chunks_before,
+        "the chunks only the old versions used are freed"
+    );
+
+    // Every version is still intact: fsck re-hashes each stored object.
+    human(dir, &["fsck", "--full"]);
+    assert_eq!(std::fs::read(dir.join("clip.bin")).unwrap(), version(2));
+    for i in [1u8, 0] {
+        human(dir, &["reset", "--hard", "HEAD~1"]);
+        assert_eq!(
+            std::fs::read(dir.join("clip.bin")).unwrap(),
+            version(i),
+            "version {i}"
+        );
+    }
+    human(dir, &["fsck", "--full"]);
+}
+
+/// An `add` that trips auto-gc runs gc in its own process. Its shared chunk
+/// lock must be gone by then, or the sweep waits out its 30 s and skips the
+/// chunk delete.
+#[test]
+fn add_then_auto_gc_no_stall() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path();
+    human(dir, &["init", "-q"]);
+    let write_all = |round: u64| {
+        std::fs::write(dir.join("big.bin"), random(round, 6 * 1024 * 1024)).unwrap();
+        for i in 0..110u32 {
+            std::fs::write(dir.join(format!("f{i}.txt")), format!("{round} {i}")).unwrap();
+        }
+    };
+    write_all(1);
+    human(dir, &["add", "--all"]);
+    let chunks_one = files_under(&store(dir).join("chunks"));
+    assert!(chunks_one > 0, "big.bin must be chunked");
+
+    // Re-staging orphans the first generation: 110+ loose blobs, a manifest
+    // and its chunks, so auto-gc passes its threshold and sweeps the chunks.
+    write_all(2);
+    let start = Instant::now();
+    mediagit()
+        .env("MEDIAGIT_AUTO_GC_INTERVAL", "1")
+        .args(["add", "--all"])
+        .current_dir(dir)
+        .assert()
+        .success();
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "add waited {:?}: it held chunks.lock while auto-gc ran",
+        start.elapsed()
+    );
+    assert!(
+        files_under(&store(dir).join("chunks")) < chunks_one * 3 / 2,
+        "the old chunks were not swept: the chunk delete was skipped"
+    );
+    human(dir, &["fsck", "--full"]);
+}

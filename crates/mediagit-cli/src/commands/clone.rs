@@ -562,6 +562,9 @@ url = "{}"
             // credentials and the repo. Anything that fails from here has data
             // behind it worth resuming from.
             data_phase.store(true, std::sync::atomic::Ordering::SeqCst);
+            // Shared `chunks.lock` from the first chunk-exists check to the last
+            // manifest write; dropped before any auto-gc.
+            let chunks_lock = crate::chunks_lock::shared(&target_dir).await?;
             let chunked_oids = client
                 .pull_streaming(&odb, &remote_ref_name, vec![])
                 .await?;
@@ -649,6 +652,7 @@ url = "{}"
                 // path: these entries are written here and skipped at Step 9.
                 files_written += checkout_mgr.write_entries(ready).await?;
             }
+            drop(chunks_lock);
 
             // Step 8: Update refs
             let ref_update =

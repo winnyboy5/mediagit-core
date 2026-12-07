@@ -359,6 +359,14 @@ async fn restore_from_remote(
 
     let Some(odb) = repair.odb() else { return };
     let refdb = RefDatabase::new(mediagit_dir);
+    // Shared `chunks.lock` while chunks are reused and manifests written.
+    let _chunks_lock = match crate::chunks_lock::shared(repo_path).await {
+        Ok(lock) => lock,
+        Err(e) => {
+            note(&format!("{e:#}"));
+            return;
+        }
+    };
     for branch in branches {
         match client.pull_streaming(&odb, &branch, vec![]).await {
             Ok(chunked) if !chunked.is_empty() => {

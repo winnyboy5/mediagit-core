@@ -377,6 +377,9 @@ impl PullCmd {
             let download_pb = progress.spinner("Receiving objects...");
 
             // Use streaming pull - objects are written directly to ODB as they're received
+            // Shared `chunks.lock` from the first chunk-exists check to the last
+            // manifest write; dropped before any auto-gc.
+            let chunks_lock = crate::chunks_lock::shared(&repo_root).await?;
             let chunked_oids = client.pull_streaming(&odb, &remote_ref, local_have).await?;
 
             if !self.quiet() {
@@ -442,6 +445,7 @@ impl PullCmd {
                     );
                 }
             }
+            drop(chunks_lock);
 
             // Reuse remote OID fetched at the top of the function (L180)
             // instead of making a second get_refs() HTTP call.

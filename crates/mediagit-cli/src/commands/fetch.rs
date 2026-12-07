@@ -416,8 +416,12 @@ impl FetchCmd {
                     let client = Arc::new(client.with_download_cap(download_per_branch));
                     let odb = Arc::clone(&odb);
                     let local_have = local_have.clone();
+                    let repo_root = repo_root.clone();
                     // Box::pin avoids large_futures lint; state machine lives on heap.
                     Box::pin(async move {
+                        // Shared `chunks.lock` while chunks are reused and
+                        // manifests written.
+                        let _chunks_lock = crate::chunks_lock::shared(&repo_root).await?;
                         let chunked_oids =
                             client.pull_streaming(&odb, &p.ref_name, local_have).await?;
                         if !chunked_oids.is_empty() {
@@ -516,6 +520,8 @@ impl FetchCmd {
                 }
 
                 let download_pb = progress.spinner(&format!("Fetching {}...", branch_name));
+                // Shared `chunks.lock` while chunks are reused and manifests written.
+                let chunks_lock = crate::chunks_lock::shared(&repo_root).await?;
                 let chunked_oids = client
                     .pull_streaming(&odb, &branch_ref.name, local_have.clone())
                     .await?;
@@ -534,6 +540,8 @@ impl FetchCmd {
                         println!("    Downloaded {} chunks", chunks_downloaded);
                     }
                 }
+
+                drop(chunks_lock);
 
                 let remote_oid = mediagit_versioning::Oid::from_hex(&branch_ref.oid)
                     .map_err(|e| anyhow::anyhow!("Invalid remote OID: {}", e))?;
@@ -674,6 +682,9 @@ pub(crate) async fn fetch_tags(
     local_have: &[String],
     verbose: bool,
 ) -> Result<usize> {
+    // Shared `chunks.lock` while tag objects and their chunks are written.
+    let _chunks_lock =
+        crate::chunks_lock::shared(storage_path.parent().unwrap_or(storage_path)).await?;
     let mut tag_count = 0;
     // Collect tag-meta refs for a second pass after tag refs are written.
     let mut tag_meta_refs: Vec<(String, String)> = Vec::new();
