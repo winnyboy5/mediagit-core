@@ -151,6 +151,15 @@ Two consequences:
   chains are at most 10 deep, a difference is kept only if it is smaller, and
   every read is checked against the BLAKE3 hash. `push` and `clone` send
   whole objects.
+- **A large file that `add` stored as chunks is handled by the same command.**
+  `gc --repack` stores an old chunked version as one difference from the next
+  newer version, in a chain at most **4** deep. It keeps the difference only
+  when it is smaller than the chunks only that version uses. With remotes
+  configured, only a version that every remote already has is converted. `push`
+  sends such a version as chunks again, so a remote never stores differences.
+  The freed chunks are deleted by a later `gc`, after
+  `MEDIAGIT_GC_GRACE_SECS` (default 3600). See
+  [`mediagit gc`](../cli/gc.md#large-files-stored-as-differences).
 
 To check that chains are actually intact, use the integrity checker:
 

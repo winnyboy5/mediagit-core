@@ -15,6 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kind in packs (`DELTA` entry whose payload starts with `ZP`), so the compat
   fixture was regenerated. No backward compatibility is promised for older
   builds reading such packs.
+- **`gc --repack` also stores old versions of large chunked files as
+  differences.** An old version becomes one difference from the next newer
+  version (`deltas/<oid>` with a `.meta` that has a `size` field), and its
+  manifest is deleted last. Chains are at most 4 deep, a difference is kept
+  only if it is smaller than the chunks only that version uses, and with
+  remotes configured only a version that every remote has is converted. The
+  freed chunks wait out `MEDIAGIT_GC_GRACE_SECS` (default 3600) and a later
+  `gc` deletes them. `push` sends a converted version as chunks, so a remote
+  never stores differences. `gc` prints "Large files stored as differences",
+  "Freed from large files" and the "Large files kept: ..." lines, and
+  `--machine` adds `large_stored_as_differences`, `large_bytes_freed`,
+  `large_kept_remote`, `large_kept_depth`, `large_kept_gain` and
+  `chunk_sweep_skipped`. The compat fixture was regenerated.
 - `gc --dry-run --repack` now writes nothing.
 - `gc --machine` reports `packed_objects`, `stored_as_differences`,
   `pack_bytes`, `pack_bytes_saved` and `loose_objects_removed`. The desktop Maintenance view shows them.

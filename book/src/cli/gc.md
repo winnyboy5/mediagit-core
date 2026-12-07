@@ -224,7 +224,60 @@ $ mediagit gc --repack --max-pack-size=500
   loose objects.
 - Other pack files are never rewritten or deleted. These are packs that `push`
   and `clone` create and packs of file chunks.
-- `push` and `clone` send whole objects, not differences.
+- `push` and `clone` send whole objects, not differences. A large file that is
+  stored as differences (see below) is sent as chunks.
+
+### Large files stored as differences
+
+`gc --repack` also stores an old version of a large file as a difference from
+the next newer version. A large file is one that `add` stored as chunks. The
+steps below apply to it only.
+
+- It runs only with `--repack`, and not with `--dry-run` or `--auto`.
+- The newest version stays as chunks. An older version is stored as one
+  difference from the next newer version. Its chunks that no other version
+  uses are then deleted.
+- A chain of such differences is at most 4 deep. A version that would make
+  a longer chain stays as it is, and `gc` counts it under
+  "Large files kept: chain too long".
+- A difference is kept only when it is smaller than the chunks only that version
+  uses. Otherwise the version stays as it is, and `gc` counts it under
+  "Large files kept: no space saved".
+- A version larger than 64 MiB stays as it is. So does a version whose chunks
+  are not all in the repository (for example after a lazy clone).
+- If the repository has remotes, only a version that every configured remote
+  already has is converted. `gc` counts the others under
+  "Large files kept: not on every remote". Push first, then run `gc --repack`
+  again. A repository with no remote converts every old version.
+- The difference is read back and checked against the BLAKE3 hash before the
+  old manifest is deleted. Every later read is checked the same way.
+- `push` sends such a version as chunks again, so a remote never stores
+  differences of large files.
+
+The space is not freed in the same run. The chunks that a conversion leaves
+unused are young, and `gc` keeps anything written in the last
+`MEDIAGIT_GC_GRACE_SECS` seconds (default `3600`, see
+[Prune grace period](#prune-grace-period)). They are not packed, so a later
+`gc` deletes them once they are old enough and reports the bytes as
+"Freed from large files". That run need not use `--repack`.
+
+`gc` prints a count line only when it is not 0. An example of a first run
+with the default grace period:
+
+```
+Large files stored as differences: 2
+Large files kept: not on every remote: 1
+Large files kept: no space saved: 1
+Freed from large files: 0 bytes
+Freed after the grace period.
+```
+
+"Freed from large files" is also printed by a later run that frees chunks of an
+earlier conversion, even when that run converts nothing.
+
+If writers hold the chunk lock for 30 seconds, `gc` deletes no chunks in that
+run and prints "Chunk clean-up skipped: writers are busy. The next clean-up
+tries again."
 
 ### Quiet mode
 
@@ -239,6 +292,15 @@ With `--machine`, the `gc` report has five more fields, all numbers:
 `packed_objects`, `stored_as_differences`, `pack_bytes`, `pack_bytes_saved`
 and `loose_objects_removed`. They are 0 unless `--repack` ran, and always 0 on a
 `--dry-run`.
+
+It has five more for large files, all numbers:
+`large_stored_as_differences` ("Large files stored as differences"),
+`large_bytes_freed` ("Freed from large files"), `large_kept_remote`
+("Large files kept: not on every remote"), `large_kept_depth`
+("Large files kept: chain too long") and `large_kept_gain`
+("Large files kept: no space saved"). The boolean `chunk_sweep_skipped` is
+true when "Chunk clean-up skipped: writers are busy". The Maintenance view of
+the desktop app shows the same words.
 
 ## Exit Status
 

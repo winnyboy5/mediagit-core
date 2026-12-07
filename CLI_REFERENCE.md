@@ -60,7 +60,7 @@ see [book/src/architecture/](book/src/architecture/README.md).
 
 | Command | Description | Reference |
 |---------|-------------|-----------|
-| `gc` | Garbage collection and optimization. `--repack` also stores older versions as differences from the next newer one; `--machine` adds `packed_objects`, `stored_as_differences`, `pack_bytes`, `pack_bytes_saved`, `loose_objects_removed` | [book/src/cli/gc.md](book/src/cli/gc.md) |
+| `gc` | Garbage collection and optimization. `--repack` also stores older versions as differences from the next newer one; `--machine` adds `packed_objects`, `stored_as_differences`, `pack_bytes`, `pack_bytes_saved`, `loose_objects_removed`, and for large files `large_stored_as_differences`, `large_bytes_freed`, `large_kept_remote`, `large_kept_depth`, `large_kept_gain`, `chunk_sweep_skipped` | [book/src/cli/gc.md](book/src/cli/gc.md) |
 | `fsck` | Check repository integrity | [book/src/cli/fsck.md](book/src/cli/fsck.md) |
 | `verify` | Quick integrity verification (BLAKE3 checksums, ref validity) | [book/src/cli/verify.md](book/src/cli/verify.md) |
 | `stats` | Show repository statistics | [book/src/cli/stats.md](book/src/cli/stats.md) |

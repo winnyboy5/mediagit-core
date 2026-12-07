@@ -226,6 +226,26 @@ Chain depth: 3
 - `mediagit gc` does **not** optimize chains — it only reclaims orphaned
   delta objects
 
+### Large chunked versions as differences
+`mediagit gc --repack` can store an old chunked version as one ZP prefix
+difference from the next newer version, instead of as its manifest and chunks.
+
+- Stored as `deltas/<oid>` (a zstd frame) with `deltas/<oid>.meta`, a line
+  `base:<hex>:depth:<n>:size:<N>`. The manifest is deleted last, so a reader
+  always finds the manifest first, and a version with a `.meta` that has a
+  `size` field and no manifest is a large version stored as a difference.
+- The chain is at most 4 deep (`CHUNKED_ZP_MAX_DEPTH`). The depth is found by
+  walking the `.meta` bases, never from the stored `depth` field.
+- Each hop is checked against the BLAKE3 hash of the version it rebuilds.
+- One `gc --repack` converts at a time (`.mediagit/gc.lock`). Writers hold
+  `.mediagit/chunks.lock` shared, and the chunk sweep takes it exclusive, so a
+  chunk a writer just reused is not deleted.
+- `push` re-chunks such a version into a temporary store under
+  `.mediagit/tmp/push-rechunk-*` (the repo's chunk strategy and CDC seed, the
+  real file name), uploads it as manifest and chunks, and removes the store.
+  A remote never stores a difference of a large file.
+- `mediagit fsck --full` lists and verifies these differences.
+
 ## Integrity Verification
 
 ### Read-Time Verification
