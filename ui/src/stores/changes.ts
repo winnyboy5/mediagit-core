@@ -190,7 +190,7 @@ export const useChangesStore = defineStore('changes', () => {
     let id = ''
     try {
       await ops.track(
-        { kind: 'add', label, retry: () => void stagePaths(paths, label), cancel: () => api.cancelOp(id) },
+        { kind: 'add', label, bannered: true, retry: () => void stagePaths(paths, label), cancel: () => api.cancelOp(id) },
         async (report, opId) => {
           id = opId
           const join = new ProgressJoin()
@@ -267,7 +267,7 @@ export const useChangesStore = defineStore('changes', () => {
     preview.value = null
     try {
       await ops.track(
-        { kind: 'commit', label: `Save version "${text.split('\n')[0]!.slice(0, 40)}"`, retry: () => void commit() },
+        { kind: 'commit', bannered: true, label: `Save version "${text.split('\n')[0]!.slice(0, 40)}"`, retry: () => void commit() },
         async () => {
           const r = await api.commit(root, text, commitOpts())
           if (commitForm.dryRun) {
@@ -316,7 +316,7 @@ export const useChangesStore = defineStore('changes', () => {
     error.value = null
     preview.value = null
     try {
-      await ops.track({ kind: 'other', label, retry: () => void unstagePaths(paths, label) }, () => api.unstage(root, paths), () => label.replace(/^Unstaging/, 'Unstaged'))
+      await ops.track({ kind: 'other', label, bannered: true, retry: () => void unstagePaths(paths, label) }, () => api.unstage(root, paths), () => label.replace(/^Unstaging/, 'Unstaged'))
       clearSelection()
     } catch (e) {
       error.value = toApiError(e)

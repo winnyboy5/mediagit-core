@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed } from 'vue'
 import { getActivePinia } from 'pinia'
-import { routerKey } from 'vue-router'
 import { CircleAlert } from 'lucide-vue-next'
 import { useRepoStore } from '@/stores/repo'
 import { useUnlockStore } from '@/stores/unlock'
+import { errorAction } from '@/lib/errorActions'
 import { plainError } from '@/lib/errorText'
 import Button from './Button.vue'
 
 const props = defineProps<{ code: string; message: string; details?: string }>()
 const emit = defineEmits<{ retry: [] }>()
-const router = inject(routerKey, null)
 
 // The first sentence names the problem; any rest is the explanation.
 // After a Cancel the error is "cancelled": on a repository left locked, say it is locked. Any other error keeps its own text.
@@ -36,9 +35,11 @@ const parts = computed(() => {
 // The code is often just "error"; the raw text, kept under Details, says what failed.
 const raw = computed(() => `${props.message}
 ${view.value.details}`)
+// Older or generic errors only say it in words.
 const noRemote = computed(() => /no remote|remote .*(not (found|configured|set))|no such remote/i.test(raw.value))
-// Retrying cannot fix a missing repo, a missing remote or a refusal; the table decides the rest.
-const canRetry = computed(() => view.value.retry && !noRemote.value && !/not a mediagit repository|protected|refused/i.test(raw.value))
+const action = computed(() => errorAction(noRemote.value && props.code === 'error' ? 'remote_missing' : props.code, () => emit('retry')))
+// Retrying cannot fix a missing repo or a refusal; the table decides the rest.
+const canRetry = computed(() => view.value.retry && !action.value && !/not a mediagit repository|protected|refused/i.test(raw.value))
 </script>
 
 <template>
@@ -51,7 +52,7 @@ const canRetry = computed(() => view.value.retry && !noRemote.value && !/not a m
       <pre class="mono">{{ view.details }}</pre>
     </details>
     <Button v-if="locked" variant="primary" @click="unlockThenRetry">Unlock…</Button>
-    <Button v-else-if="noRemote && router" variant="secondary" @click="router.push('/branches/sync')">Add remote</Button>
+    <Button v-else-if="action" variant="secondary" @click="action.run">{{ action.label }}</Button>
     <Button v-else-if="canRetry" variant="secondary" @click="emit('retry')">Retry</Button>
   </div>
 </template>

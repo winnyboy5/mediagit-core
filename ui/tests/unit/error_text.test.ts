@@ -46,10 +46,9 @@ describe('plainError', () => {
     expect(v.details).toBe(msg)
   })
 
-  it('a missing author identity says to add it in Settings', () => {
+  it('a missing author identity asks for name and email', () => {
     const v = plainError('author_missing', 'cannot commit: author identity is not configured.\n\nSet it once:\n\n  mediagit config set author.name "Your Name"')
     expect(v.text).toMatch(/name and email/)
-    expect(v.text).toMatch(/Settings/)
     expect(v.text).not.toMatch(/mediagit config/)
     expect(v.details).toContain('mediagit config set author.name')
     expect(v.retry).toBe(false)
@@ -125,6 +124,11 @@ describe('ErrorState actions follow the code and the raw text', () => {
     mount(ErrorState, { props: { code, message, details }, global: { provide: { [routerKey as symbol]: { push: () => {} } } } })
   const GENERIC = 'Something went wrong. Try again; if it keeps happening, open Details and send them to support.'
   it('a missing remote offers Add remote, not Retry', () => {
+    const w = show('remote_missing', GENERIC, "No such remote: 'origin'")
+    expect(w.text()).toContain('Add remote')
+    expect(w.text()).not.toContain('Retry')
+  })
+  it('a generic error that says "No such remote" still offers Add remote', () => {
     const w = show('error', GENERIC, "No such remote: 'origin'")
     expect(w.text()).toContain('Add remote')
     expect(w.text()).not.toContain('Retry')

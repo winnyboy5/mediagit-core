@@ -3,7 +3,7 @@ import { createPinia, getActivePinia, setActivePinia } from 'pinia'
 
 const api = vi.hoisted(() => ({ pull: vi.fn(), repoStatus: vi.fn(), cancelOp: vi.fn(), mergeControl: vi.fn(), mergeResolve: vi.fn(), merge: vi.fn(), tagCreate: vi.fn(), branchList: vi.fn(), branchSwitch: vi.fn(), tagList: vi.fn(), stashList: vi.fn(), log: vi.fn() }))
 vi.mock('@/api', async (orig) => ({ ...(await orig<typeof import('@/api')>()), api }))
-vi.mock('@/router', () => ({ router: { push: vi.fn() } }))
+vi.mock('@/router', () => ({ router: { push: vi.fn(), currentRoute: { value: { path: '/' } } } }))
 
 import { useMergeStore } from '@/stores/merge'
 import { useRepoStore } from '@/stores/repo'

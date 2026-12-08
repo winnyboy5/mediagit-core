@@ -170,6 +170,15 @@ describe('ErrorState scope', () => {
     const u = useUnlockStore()
     useRepoStore().path = REPO
     u.locked.add(REPO)
+    const w = mount(ErrorState, { props: { code: 'remote_missing', message: "Remote 'origin' not found in configuration" }, global: { provide: { [routerKey as symbol]: { push: () => {} } } } })
+    expect(w.text()).not.toContain('This repository is locked')
+    expect(w.text()).not.toContain('Unlock')
+    expect(w.text()).toContain('Add remote')
+  })
+  it('a non-lock error on a locked repo with only words about a remote still gets Add remote', async () => {
+    const u = useUnlockStore()
+    useRepoStore().path = REPO
+    u.locked.add(REPO)
     const w = mount(ErrorState, { props: { code: 'error', message: "Remote 'origin' not found in configuration" }, global: { provide: { [routerKey as symbol]: { push: () => {} } } } })
     expect(w.text()).not.toContain('This repository is locked')
     expect(w.text()).not.toContain('Unlock')

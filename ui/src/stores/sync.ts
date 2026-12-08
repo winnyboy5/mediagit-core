@@ -4,12 +4,15 @@ import { api, toApiError, type ApiError, type FetchReport, type MergeReport, typ
 import { load, save } from '@/lib/persist'
 import { mergeSummary } from '@/lib/merge'
 import { emptyForm, pushIsRisky, summarizeTransfer, transferOpts } from '@/lib/sync'
+import { useToast } from '@/components/useToast'
 import { router } from '@/router'
 import { useMergeStore } from './merge'
 import { useOpsStore, type OpKind } from './ops'
 import { useRepoStore } from './repo'
 
 const KEY = 'mg.lastsync'
+/** The Sync page shows a failed transfer in its own banner, with the same action button. */
+const onSyncPage = () => router.currentRoute.value.path === '/branches/sync'
 export type TransferKind = Extract<OpKind, 'fetch' | 'pull' | 'push'>
 const TRANSFERS: readonly OpKind[] = ['fetch', 'pull', 'push']
 /** A pull that hit a clash reports the same shape as a merge that stopped. */
@@ -20,6 +23,7 @@ const LABEL: Record<TransferKind, string> = { fetch: 'Fetch', pull: 'Get latest'
 export const useSyncStore = defineStore('sync', () => {
   const repo = useRepoStore()
   const ops = useOpsStore()
+  const toast = useToast()
 
   const remotes = shallowRef<RemoteReport[]>([])
   const loaded = ref(false)
@@ -69,7 +73,7 @@ export const useSyncStore = defineStore('sync', () => {
     editing.value = true
     actionError.value = null
     try {
-      const r = await ops.track({ kind: 'other', label }, () => run(root))
+      const r = await ops.track({ kind: 'other', label, bannered: true }, () => run(root))
       token++ // a refresh still in flight must not put back an older list
       remotes.value = r.remotes
       return true
@@ -105,7 +109,7 @@ export const useSyncStore = defineStore('sync', () => {
     detail.value = null
     actionError.value = null
     try {
-      detail.value = await ops.track({ kind: 'other', label: `Check remote ${name}` }, () => api.remoteShow(root, name), () => `Checked ${name}`)
+      detail.value = await ops.track({ kind: 'other', label: `Check remote ${name}`, bannered: true }, () => api.remoteShow(root, name), () => `Checked ${name}`)
       return true
     } catch (e) {
       actionError.value = toApiError(e)
@@ -119,19 +123,19 @@ export const useSyncStore = defineStore('sync', () => {
   const confirmPushOpen = ref(false)
   const pushDeleteNeedsName = computed(() => form.push.delete && !form.push.refspecs.trim())
 
-  async function run(kind: TransferKind, confirmed = false) {
+  async function run(kind: TransferKind, confirmed = false, publish?: string) {
     if (!repo.path || busy.value) return false
     const root = repo.path
     const target = remote.value
     // Frozen now: the form may change while the transfer runs, and a retry repeats what was asked.
-    const opts = transferOpts(kind as 'push', form, confirmed)
+    const opts = publish ? { refspecs: [publish], setUpstream: true } : transferOpts(kind as 'push', form, confirmed)
     actionError.value = null
     stopped.value = null
     let id = ''
     const cancel = () => api.cancelOp(id)
     try {
       const done = await ops.track<FetchReport | PullReport | PushReport | MergeReport>(
-        { kind, label: `${LABEL[kind]}${target ? ` ${target}` : ''}`, cancel, retry: () => void run(kind, confirmed) },
+        { kind, bannered: onSyncPage(), label: publish ? `Publish branch ${publish}` : `${LABEL[kind]}${target ? ` ${target}` : ''}`, cancel, retry: () => void run(kind, confirmed, publish) },
         (report, opId) => {
           id = opId
           return kind === 'fetch'
@@ -161,6 +165,17 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
+  /** Push the current branch and make it follow the remote (`push --set-upstream`). */
+  const publish = () => {
+    const b = repo.status?.branch
+    if (!b?.name || b.detached) return Promise.resolve(false)
+    if (busy.value) {
+      toast.push({ kind: 'warning', title: `Publish branch ${b.name}`, description: 'Wait for the current transfer to finish, then try again.' })
+      return Promise.resolve(false)
+    }
+    return run('push', false, b.name)
+  }
+
   watch(
     () => repo.path,
     () => {
@@ -174,5 +189,5 @@ export const useSyncStore = defineStore('sync', () => {
     },
   )
 
-  return { remotes, remote, chosen, loaded, loading, error, actionError, stopped, active, busy, last, refresh, form, detail, pushNeedsConfirm, confirmPushOpen, pushDeleteNeedsName, addRemote, removeRemote, renameRemote, setRemoteUrl, showRemote, run }
+  return { remotes, remote, chosen, loaded, loading, error, actionError, stopped, active, busy, last, refresh, form, detail, pushNeedsConfirm, confirmPushOpen, pushDeleteNeedsName, addRemote, removeRemote, renameRemote, setRemoteUrl, showRemote, run, publish }
 })

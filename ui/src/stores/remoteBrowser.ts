@@ -105,7 +105,7 @@ export const useRemoteBrowserStore = defineStore('remoteBrowser', () => {
     let id = ''
     try {
       await ops.track(
-        { kind: 'download', label: `Download ${entry.name}`, cancel: () => api.cancelOp(id), retry: () => void download(folder) },
+        { kind: 'download', bannered: true, label: `Download ${entry.name}`, cancel: () => api.cancelOp(id), retry: () => void download(folder) },
         (report, opId) => {
           id = opId
           return api.download(root, downloadTarget(r, entry.path), gitRef.value, joinOut(folder, entry.name), opId, report)

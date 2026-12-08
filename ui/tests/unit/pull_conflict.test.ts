@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 const api = vi.hoisted(() => ({ pull: vi.fn(), repoStatus: vi.fn(), cancelOp: vi.fn() }))
 vi.mock('@/api', async (orig) => ({ ...(await orig<typeof import('@/api')>()), api }))
 const push = vi.hoisted(() => vi.fn())
-vi.mock('@/router', () => ({ router: { push } }))
+vi.mock('@/router', () => ({ router: { push, currentRoute: { value: { path: '/' } } } }))
 
 import { useMergeStore } from '@/stores/merge'
 import { useRepoStore } from '@/stores/repo'

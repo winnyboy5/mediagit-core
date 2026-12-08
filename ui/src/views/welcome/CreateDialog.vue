@@ -46,7 +46,7 @@ function createHere() {
 
 async function initIn(target: string, first?: string) {
   try {
-    await ops.track({ kind: 'init', label: `Create repository ${baseName(target)}` }, () => api.init(target, first), () => target)
+    await ops.track({ kind: 'init', bannered: true, label: `Create repository ${baseName(target)}` }, () => api.init(target, first), () => target)
   } catch (e) {
     const err = toApiError(e)
     // A folder that is already a repository: open it, as the person meant (Retry can never work).

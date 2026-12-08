@@ -32,7 +32,7 @@ export function useAction(after: () => Promise<unknown>) {
     error.value = null
     try {
       const value = await ops.track(
-        { kind: 'other', label, retry: secret ? undefined : () => void run(label, fn, summarize, warn, false, quiet), noRetry: secret, quiet },
+        { kind: 'other', label, retry: secret ? undefined : () => void run(label, fn, summarize, warn, false, quiet), noRetry: secret, quiet, bannered: true },
         (report, id) => {
           opId.value = id
           return fn(root, report)

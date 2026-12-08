@@ -6,6 +6,8 @@ export interface ToastItem {
   kind: ToastKind
   title: string
   description?: string
+  /** One button that runs this and closes the toast. */
+  action?: { label: string; run: () => void }
 }
 
 const MAX_VISIBLE = 3

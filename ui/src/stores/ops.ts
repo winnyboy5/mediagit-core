@@ -3,6 +3,7 @@ import { computed, ref, shallowRef } from 'vue'
 import type { ApiError, Progress } from '@/api'
 import { toApiError } from '@/api'
 import { useToast } from '@/components/useToast'
+import { errorAction } from '@/lib/errorActions'
 
 export type OpKind = 'push' | 'pull' | 'fetch' | 'clone' | 'add' | 'commit' | 'init' | 'download' | 'other'
 export type OpStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
@@ -38,6 +39,7 @@ export interface Op {
   id: string
   /** The view shows the result itself: record it in Activity but raise no toast. */
   quiet?: boolean
+  bannered?: boolean
   kind: OpKind
   label: string
   phase: string
@@ -64,6 +66,8 @@ export interface OpSpec {
   noRetry?: boolean
   /** The view shows the result itself: no toast on finish. */
   quiet?: boolean
+  /** The view shows a failure in its own banner (with the same action button): no error toast. */
+  bannered?: boolean
 }
 
 /** Bytes/s over the sample window, or null until two samples >= 2 s apart and 1% of the bytes exist. */
@@ -138,6 +142,7 @@ export const useOpsStore = defineStore('ops', () => {
       id,
       kind: spec.kind,
       quiet: spec.quiet,
+      bannered: spec.bannered,
       label: spec.label,
       phase: '',
       bars: new Map(),
@@ -204,6 +209,9 @@ export const useOpsStore = defineStore('ops', () => {
     if (!op || op.status !== 'running') return
     op.error = error
     end(op, error.code === 'cancelled' ? 'cancelled' : 'failed', at)
+    if (!op.quiet && !op.bannered && error.code !== 'cancelled') {
+      toast.push({ kind: 'error', title: op.label, description: error.message, action: errorAction(error.code, () => get(id)?.retry?.()) })
+    }
   }
 
   /** Request cancel: the backend kills the child and the pending run rejects with `cancelled`. */

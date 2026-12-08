@@ -16,6 +16,7 @@ import Select from '@/components/Select.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import TextField from '@/components/TextField.vue'
 import TransferStats from '@/components/TransferStats.vue'
+import { errorAction } from '@/lib/errorActions'
 import { refNameError } from '@/lib/inspect'
 import { timeAgo } from '@/lib/persist'
 import { etaOf, primaryBar, rateOf, useOpsStore } from '@/stores/ops'
@@ -45,6 +46,9 @@ const verbs: { kind: TransferKind; label: string; hint: string; icon: typeof Dow
   { kind: 'push', label: 'Send', hint: 'Share your saved versions (push)', icon: Upload },
 ]
 const fetchVerb = verbs[0]!
+const errAction = computed(() => (sync.actionError ? errorAction(sync.actionError.code) : undefined))
+// Same words as the header button: a branch with no upstream is published, not just sent.
+const pushLabel = computed(() => (branch.value?.name && !branch.value.detached && !up.value ? 'Publish' : 'Send'))
 
 // The transfer in flight, with every bar that is still moving.
 const active = computed(() => sync.active)
@@ -169,6 +173,7 @@ function go(kind: TransferKind) {
 
     <div v-if="sync.actionError" class="banner" role="alert">
       <span>{{ sync.actionError.message }}</span>
+      <Button v-if="errAction" size="sm" variant="secondary" @click="errAction.run">{{ errAction.label }}</Button>
       <Button size="sm" variant="ghost" @click="sync.actionError = null">Dismiss</Button>
     </div>
 
@@ -190,7 +195,7 @@ function go(kind: TransferKind) {
           <p class="branchline">
             <span>{{ branch?.name ?? 'No branch' }}</span>
             <template v-if="up"> follows <span>{{ up.name }}</span></template>
-            <template v-else> is not shared yet. Send it to share it.</template>
+            <template v-else> is not shared yet. {{ pushLabel }} it to share it.</template>
           </p>
         </div>
         <dl class="counts">
@@ -226,7 +231,7 @@ function go(kind: TransferKind) {
 
         <MoreOptions data-testid="sync-more">
           <p class="hint">These options apply to Fetch and to Get latest and Send at the top of the page.</p>
-          <SegmentedControl v-model="optKind" label="Options for" :options="verbs.map((v) => ({ value: v.kind, label: v.label }))" />
+          <SegmentedControl v-model="optKind" label="Options for" :options="verbs.map((v) => ({ value: v.kind, label: v.kind === 'push' && pushLabel === 'Publish' ? 'Publish branch' : v.label }))" />
           <div v-if="optKind === 'fetch'" class="opts">
             <TextField v-model="sync.form.fetch.branch" label="Only this branch" hint="Leave empty for the current branch." placeholder="main" mono :disabled="sync.form.fetch.all" />
             <OptionCheck v-model="sync.form.fetch.all" label="Every branch" flag="--all" />

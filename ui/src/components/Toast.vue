@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ToastClose, ToastDescription, ToastProvider, ToastRoot, ToastTitle, ToastViewport } from 'reka-ui'
+import { ToastAction, ToastClose, ToastDescription, ToastProvider, ToastRoot, ToastTitle, ToastViewport } from 'reka-ui'
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from 'lucide-vue-next'
 import { useToast } from './useToast'
 
@@ -14,7 +14,7 @@ const ICON = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert,
       :key="t.id"
       class="mg-toast"
       :class="`mg-${t.kind}`"
-      :type="t.kind === 'error' ? 'foreground' : 'background'"
+      type="background"
       :duration="t.kind === 'error' ? 2 ** 31 - 1 : 5000"
       @update:open="(o: boolean) => !o && dismiss(t.id)"
     >
@@ -22,6 +22,9 @@ const ICON = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert,
       <div class="mg-txt">
         <ToastTitle class="mg-t">{{ t.title }}</ToastTitle>
         <ToastDescription v-if="t.description" class="mg-d">{{ t.description }}</ToastDescription>
+        <ToastAction v-if="t.action" as-child :alt-text="t.action.label">
+          <button type="button" class="mg-act" @click="t.action.run(); dismiss(t.id)">{{ t.action.label }}</button>
+        </ToastAction>
       </div>
       <ToastClose class="mg-x" aria-label="Dismiss"><X :size="16" /></ToastClose>
     </ToastRoot>
@@ -83,6 +86,20 @@ const ICON = { success: CircleCheck, warning: TriangleAlert, error: CircleAlert,
   margin-top: var(--space-1);
   color: var(--text-muted);
   font-size: var(--fs-sm);
+}
+.mg-act {
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3);
+  height: var(--control-h-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.mg-act:hover {
+  background: var(--surface-2);
 }
 .mg-x {
   display: grid;

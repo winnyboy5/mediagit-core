@@ -23,11 +23,13 @@ watch(
 const up = computed(() => repo.status?.branch.upstream)
 const behind = computed(() => up.value?.behind ?? 0)
 const ahead = computed(() => up.value?.ahead ?? 0)
+// A branch that is not on the server yet is published: the first send also makes it follow the remote.
+const unpublished = computed(() => !!repo.status?.branch.name && !repo.status.branch.detached && !up.value)
 const none = computed(() => !repo.path || !sync.remote)
 
 function send() {
   // Overwriting or deleting on the remote is confirmed on the Sync page, where its options are.
-  if (!sync.pushNeedsConfirm) return void sync.run('push')
+  if (!sync.pushNeedsConfirm) return void (unpublished.value ? sync.publish() : sync.run('push'))
   sync.confirmPushOpen = true
   if (route.path !== '/branches/sync') void router.push('/branches/sync')
 }
@@ -39,7 +41,7 @@ function send() {
       <ArrowDown :size="16" aria-hidden="true" /> Get latest<span v-if="behind" class="n"> {{ behind }}</span>
     </Button>
     <Button :disabled="sync.busy || none || sync.pushDeleteNeedsName" :variant="ahead > 0 ? 'primary' : 'secondary'" @click="send">
-      <ArrowUp :size="16" aria-hidden="true" /> Send<span v-if="ahead" class="n"> {{ ahead }}</span>
+      <ArrowUp :size="16" aria-hidden="true" /> {{ unpublished ? 'Publish branch' : 'Send' }}<span v-if="ahead" class="n"> {{ ahead }}</span>
     </Button>
   </div>
 </template>
@@ -47,6 +49,7 @@ function send() {
 <style scoped>
 .acts {
   display: flex;
+  flex: none;
   gap: var(--space-2);
 }
 .n {

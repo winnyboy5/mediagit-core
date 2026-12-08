@@ -63,7 +63,7 @@ export const useLocksStore = defineStore('locks', () => {
     busy.value = key
     actionError.value = null
     try {
-      await ops.track({ kind: 'other', label }, () => run(root), () => done)
+      await ops.track({ kind: 'other', label, bannered: true }, () => run(root), () => done)
       return true
     } catch (e) {
       actionError.value = toApiError(e)

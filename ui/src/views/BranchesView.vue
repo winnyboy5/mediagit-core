@@ -17,10 +17,20 @@ import TextField from '@/components/TextField.vue'
 import { shortOid } from '@/lib/history'
 import { refNameError } from '@/lib/inspect'
 import { primaryBar } from '@/stores/ops'
+import { useSyncStore } from '@/stores/sync'
 import { useBranchesStore } from '@/stores/branches'
 
 const branches = useBranchesStore()
-onMounted(() => void branches.refresh())
+const sync = useSyncStore()
+onMounted(() => {
+  void branches.refresh()
+  if (!sync.loaded) void sync.refresh()
+})
+// Fetch records the server's new branches; then the list shows them.
+async function getFromServer() {
+  await sync.run('fetch')
+  await branches.refresh()
+}
 
 const firstLoad = computed(() => !branches.loaded && !branches.error)
 
@@ -182,6 +192,7 @@ function doDelete() {
         <h2 class="pt sr-only">Branches</h2>
       </div>
       <div class="tools">
+        <Button variant="secondary" :disabled="branches.busy || sync.busy || !sync.remote" @click="getFromServer">Get branches from server</Button>
         <Button variant="secondary" :disabled="branches.busy" @click="openCreate"><Plus :size="16" aria-hidden="true" /> New branch</Button>
       </div>
     </header>

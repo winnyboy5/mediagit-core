@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import { api } from '@/api'
+import IdentityDialog from '@/components/IdentityDialog.vue'
 import Toast from '@/components/Toast.vue'
 import ActivityDrawer from '@/shell/ActivityDrawer.vue'
 import UnlockDialog from '@/shell/UnlockDialog.vue'
@@ -112,6 +113,7 @@ onBeforeUnmount(() => {
     </div>
     <ActivityDrawer />
     <UnlockDialog />
+    <IdentityDialog />
     <Toast />
   </div>
 </template>

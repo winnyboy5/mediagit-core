@@ -46,7 +46,7 @@ async function submit() {
   let id = ''
   try {
     await ops.track(
-      { kind: 'clone', label: `Clone ${baseName(url.value)}`, cancel: () => api.cancelOp(id) },
+      { kind: 'clone', bannered: true, label: `Clone ${baseName(url.value)}`, cancel: () => api.cancelOp(id) },
       (report, opIdent) => {
         id = opIdent
         opId.value = opIdent
