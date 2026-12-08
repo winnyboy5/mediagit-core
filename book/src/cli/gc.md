@@ -280,6 +280,43 @@ nothing in that run: no chunks, no orphan manifests, no chunk deltas. The other
 steps still run. `gc` prints "Chunk clean-up skipped: writers are busy. The next clean-up
 tries again."
 
+### Measured results
+
+One machine (a Windows desktop, release builds), one local server, 3 samples per
+figure (medians), CDC seed `20260716`, grace period set to `0` so the space is
+freed in the same run. Each chain is the successive versions of one file, added
+and committed in order, pushed to a local server, then `gc --repack`. "Before"
+is the build without this feature. Every version was restored from the repository
+and from a clone and matched its original byte for byte, and `fsck --full` and
+`verify` passed.
+
+| Chain | Versions | Store, before | Store, after | Saved |
+|---|---|---|---|---|
+| botocore wheels (12 MB each) | 5 | 46.7 MB | 15.0 MB | 68% |
+| Debian `Packages.gz` (13 MB each) | 5 | 66.4 MB | 37.1 MB | 44% |
+| Figma UI kit (21-26 MB each) | 6 | 102.5 MB | 72.0 MB | 29.8% |
+
+Time and memory, after divided by before:
+
+| Chain | `add` | Newest checkout | Oldest checkout | `gc --repack` | Push of the converted history |
+|---|---|---|---|---|---|
+| botocore | 1.03 | 1.13 | 1.24 | 2.3 | 3.0 |
+| Debian | 1.11 | 0.82 | 1.34 | 2.1 | 1.5 |
+| Figma | 0.97 | 0.91 | 0.93 | 2.1 | 3.0 |
+
+The longest chain was 4 differences deep, which is the cap. On the Figma chain
+the `gc --repack` peak memory went from 21 MB to 75 MB and the peak of the push
+of the converted history from 96 MB to 132 MB. The figures are from one run on
+one machine, so treat small ratios as noise.
+
+Files that are not converted were unchanged: a 71 MB PSD (over the 64 MiB limit)
+and a 3 MB Blender file stored the same bytes before and after.
+
+With the default grace period, the first `gc --repack` of the botocore chain left
+49.1 MB (both forms are kept for an hour) and printed "Freed after the grace
+period." A later `gc --repack`, run after the file times in the repository were set two
+hours back, left 15.0 MB, the same as the grace-period-`0` run.
+
 ### Quiet mode
 
 ```bash
