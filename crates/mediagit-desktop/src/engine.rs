@@ -9,7 +9,7 @@
 //! process keeps its process-global state (at-rest key, cwd, prompts) per
 //! operation, and means the app exercises the same binary the test suites do.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -210,6 +210,8 @@ pub struct Engine {
     /// Set when [`Engine::locate`] failed: every run reports `cli_not_found`
     /// (never a PATH lookup), so the UI's startup gate can show its error screen.
     missing: Option<String>,
+    /// Repos whose last command said auto-gc is due (`gc_due` in the envelope).
+    gc_due: Arc<Mutex<HashSet<PathBuf>>>,
 }
 
 impl Engine {
@@ -219,7 +221,16 @@ impl Engine {
             bin,
             unlocked: Arc::default(),
             missing: None,
+            gc_due: Arc::default(),
         }
+    }
+
+    /// Whether a command in `repo` said auto-gc is due; clears the mark.
+    pub fn take_gc_due(&self, repo: &Path) -> bool {
+        self.gc_due
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(repo)
     }
 
     /// An engine with no CLI: every run fails with [`EngineError::CliNotFound`].
@@ -426,6 +437,14 @@ impl Engine {
             .await
             .map_err(|e| EngineError::Spawn(e.to_string()))?
             .map_err(|e| EngineError::Spawn(e.to_string()))?;
+        if let Some(repo) = repo
+            && gc_due(&out)
+        {
+            self.gc_due
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(repo.to_path_buf());
+        }
         let result = parse_envelope(&out).map_err(|e| match e {
             EngineError::Protocol(m) if !tail.is_empty() => {
                 EngineError::Protocol(format!("{m}; stderr: {}", scrub(&tail.join("\n"))))
@@ -533,6 +552,16 @@ pub fn parse_progress(line: &str) -> Option<Progress> {
     (t.kind == "progress").then_some(t.progress)
 }
 
+/// The success envelope says auto-gc is due (machine mode leaves it to the app).
+fn gc_due(stdout: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Due {
+        #[serde(default)]
+        gc_due: bool,
+    }
+    serde_json::from_str::<Due>(stdout.trim()).is_ok_and(|d| d.gc_due)
+}
+
 /// Parse the single stdout envelope.
 pub fn parse_envelope(stdout: &str) -> Result<Value, EngineError> {
     let line = stdout.trim();
@@ -595,6 +624,13 @@ mod tests {
             child.try_wait().unwrap().is_some(),
             "exited before returning"
         );
+    }
+
+    #[test]
+    fn gc_due_read_from_envelope() {
+        assert!(gc_due(r#"{"v":1,"ok":true,"data":{},"gc_due":true}"#));
+        assert!(!gc_due(r#"{"v":1,"ok":true,"data":{}}"#));
+        assert!(!gc_due("not json"));
     }
 
     #[test]

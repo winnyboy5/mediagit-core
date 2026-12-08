@@ -579,7 +579,27 @@ async fn write(
     repo: &Path,
     argv: &[String],
 ) -> Result<Value, EngineError> {
-    queues.write(repo, read(engine, repo, argv)).await
+    let result = queues.write(repo, read(engine, repo, argv)).await;
+    gc_if_due(engine, queues, repo);
+    result
+}
+
+/// The command said auto-gc is due: run `gc --auto` on the repo's write
+/// queue after it, in the background, so the save that asked returns at once
+/// and the next write waits its turn (BUG-040).
+fn gc_if_due(engine: &Engine, queues: &RepoQueues, repo: &Path) {
+    if !engine.take_gc_due(repo) {
+        return;
+    }
+    let lane = queues.lane(repo);
+    let engine = engine.clone();
+    let repo = repo.to_path_buf();
+    tauri::async_runtime::spawn(async move {
+        let _turn = lane.lock_owned().await;
+        if let Err(e) = engine.run(Some(&repo), &["gc", "--auto"], |_| {}).await {
+            log::warn!("auto-gc in {} failed: {e}", repo.display());
+        }
+    });
 }
 
 /// A queued write that streams progress. `cancellable` ops register under
@@ -634,7 +654,9 @@ async fn stream_with(
         }),
     );
     if !cancellable {
-        return run.await;
+        let result = run.await;
+        gc_if_due(engine, queues, repo);
+        return result;
     }
     let cancel = ops.register(op_id);
     let result = tokio::select! {
@@ -642,6 +664,7 @@ async fn stream_with(
         () = cancel.notified() => Err(EngineError::Cli { code: "cancelled".into(), message: "Cancelled".into(), details: None }),
     };
     ops.finish(op_id);
+    gc_if_due(engine, queues, repo);
     result
 }
 
