@@ -275,6 +275,18 @@ impl ImageMetadataParser {
         })
     }
 
+    /// Width, height and lowercase format name from the header only: no pixel
+    /// decode, no hash, no EXIF. For one-line summaries (`status`, `show`).
+    pub fn header_dims(data: &[u8], filename: &str) -> Result<(u32, u32, String)> {
+        let format = Self::detect_format(data, filename)?;
+        let (w, h) = image::ImageReader::new(Cursor::new(data))
+            .with_guessed_format()
+            .map_err(|e| MediaError::ImageError(e.to_string()))?
+            .into_dimensions()
+            .map_err(|e| MediaError::ImageError(e.to_string()))?;
+        Ok((w, h, format!("{format:?}").to_lowercase()))
+    }
+
     /// Calculate perceptual hash for an image
     fn calculate_perceptual_hash(img: &image::DynamicImage) -> Result<PerceptualHash> {
         // Use DoubleGradient (DCT-like) for best robustness
@@ -826,6 +838,20 @@ mod tests {
             SupportedImageFormat::from_extension("webp"),
             Some(SupportedImageFormat::WebP)
         );
+    }
+
+    #[tokio::test]
+    async fn header_dims_match_full_parse() {
+        let img = image::RgbImage::from_pixel(7, 3, image::Rgb([10, 20, 30]));
+        for (fmt, name) in [(ImageFormat::Png, "a.png"), (ImageFormat::Jpeg, "a.jpg")] {
+            let mut buf = Cursor::new(Vec::new());
+            img.write_to(&mut buf, fmt).unwrap();
+            let data = buf.into_inner();
+            let full = ImageMetadataParser::parse(&data, name).await.unwrap();
+            let (w, h, f) = ImageMetadataParser::header_dims(&data, name).unwrap();
+            assert_eq!((w, h), (full.width, full.height), "{name}");
+            assert_eq!(f, format!("{:?}", full.format).to_lowercase(), "{name}");
+        }
     }
 
     #[tokio::test]

@@ -59,13 +59,9 @@ pub async fn media_summary_line(data: &[u8], filename: &str) -> Option<String> {
 }
 
 async fn image_summary(data: &[u8], filename: &str) -> mediagit_media::Result<String> {
-    let meta = mediagit_media::ImageMetadataParser::parse(data, filename).await?;
-    Ok(format!(
-        "media: {}x{} {}",
-        meta.width,
-        meta.height,
-        format!("{:?}", meta.format).to_lowercase()
-    ))
+    // Header only: a full parse decodes pixels and hashes them (about 0.2 s per image).
+    let (w, h, format) = mediagit_media::ImageMetadataParser::header_dims(data, filename)?;
+    Ok(format!("media: {w}x{h} {format}"))
 }
 
 async fn video_summary(data: &[u8]) -> mediagit_media::Result<String> {
