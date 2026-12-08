@@ -58,6 +58,12 @@ downloads the main branch only), `switch` downloads it, creates the local branch
 and sets its upstream. Without a connection it stops and changes nothing:
 "This branch is not downloaded yet. Connect to the server and try again."
 
+A branch made on the server after your last fetch is found too. `switch` asks
+the remote of the current branch's upstream, else `origin`, and shows the same
+progress as `fetch`. If neither your repository nor the server has the branch,
+it fails with "Branch '<name>' is not here or on the server." (machine error
+code `branch_not_found`).
+
 | Option | Description |
 |--------|-------------|
 | `-c`, `--create` | Create and switch to a new branch |

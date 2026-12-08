@@ -416,7 +416,7 @@ struct GarbageCollector {
     branch_mgr: BranchManager,
     reflog: Reflog,
     /// Every key in storage, listed once for the duration of one [`Self::scan`]
-    /// (the scan runs inside every 50th commit via auto-gc, and listing the
+    /// (the scan runs inside every 100th commit via auto-gc, and listing the
     /// store seven times made it cost O(repo) times seven). `None` outside a
     /// scan, so every other caller lists fresh.
     snapshot: std::sync::Mutex<Option<Arc<Vec<String>>>>,
@@ -3327,7 +3327,7 @@ mod tests {
 
     /// One scan lists the store once and stats only what it may delete or
     /// protect, not every object (BUG-040: the scan is O(repo) and runs
-    /// inside every 50th commit).
+    /// inside every 100th commit).
     #[tokio::test]
     async fn scan_lists_once_and_stats_only_candidates() {
         let tmp = tempfile::TempDir::new().unwrap();

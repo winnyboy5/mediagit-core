@@ -42,7 +42,8 @@ lines.
 
 Files larger than 256 MB are skipped with a one-line message (the same cap
 used by the `status`/`show` media summary line, gated by
-`MEDIAGIT_MEDIA_META`). An unrecognized extension prints a clean one-line
+`MEDIAGIT_MEDIA_META`). The summary line for an image reads only the file
+header, so `status` stays fast with many images. An unrecognized extension prints a clean one-line
 message and exits `0` — this is not an error condition.
 
 ## Examples

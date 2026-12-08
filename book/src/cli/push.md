@@ -23,7 +23,12 @@ the remote before the first object is uploaded.
 
 Pushing a new, non-default branch (i.e. not `main`/`master`) without
 `-u`/`--set-upstream` or `--no-track` is refused with a suggestion to rerun
-with `-u`.
+with `-u`. The message is "Branch 'x' is not on the server yet." followed by
+`mediagit push -u <remote> <branch>`. Under `--machine` the error code is
+`no_upstream`.
+
+If the remote is not set up, `push` fails with the machine error code
+`remote_missing`. `pull` and `fetch` do the same.
 
 ## Options
 

@@ -174,6 +174,21 @@ $ mediagit gc --auto
 ...
 ```
 
+### Auto-gc after a save
+
+`add`, `commit`, `pull` and `clone` count as triggers. A full scan runs once
+every 100 triggers. Set `MEDIAGIT_AUTO_GC_INTERVAL` to change the number.
+
+In the terminal, the scan runs inside the command and prints
+"Cleaning up unused data..." when stderr is a terminal.
+
+In the desktop app, the save that hit the interval returns at once. The app
+then runs `gc --auto` in the background, never inside the save. Your next
+change waits until it is done. If the app closes before it runs, that scan
+waits for the next interval. Under `--machine`, the reply carries
+`"gc_due": true` when a scan is due, and the app uses it. The field is absent
+otherwise.
+
 ### Repack loose objects into pack files
 
 ```bash

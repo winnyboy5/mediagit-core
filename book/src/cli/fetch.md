@@ -23,6 +23,15 @@ Remote name (default: `origin`).
 #### `[BRANCH]`
 Specific branch to fetch. If omitted, fetches the current branch only; use `--all` for every branch.
 
+A plain `fetch` also looks at the other branches on the server. Each branch
+made since your last fetch or clone gets a remote-tracking ref and is listed as
+`+ New branch on server: <name>`. Its files are not downloaded until you use
+it, for example with `mediagit branch switch <name>`. This is the same as
+`clone`, and `fsck` stays clean.
+
+If the remote is not set up, `fetch` fails with the machine error code
+`remote_missing`.
+
 ## Options
 
 #### `--all`

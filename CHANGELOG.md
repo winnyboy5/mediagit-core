@@ -6,7 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+- **Several local servers in the desktop app (up to 5).** Server list has
+  **New local server…**, **Add server folder…**, **Find servers on this computer**
+  (127.0.0.1, ports 3000-3099 and 8080-8099) and **Remove server…**. "Remove from
+  list" keeps the files. "Remove and delete its data" needs the name typed, needs
+  the server stopped, and deletes only the server's own files in its folder, never
+  cloud bucket data or data outside the folder.
+- **Error buttons in the desktop app:** **Set name and email**, **Publish branch**
+  and **Add remote**. The top bar shows bytes, speed and time left for push, pull
+  and fetch.
+- `--machine` error codes `no_upstream`, `remote_missing` and `branch_not_found`.
+- `--machine` envelope field `gc_due` (present only when true).
+
 ### Changed
+- **`fetch` lists branches made on the server after the clone** as tracking refs
+  (`+ New branch on server: <name>`), without downloading them. `branch switch`
+  downloads a server-only branch (upstream remote, else `origin`) and shows
+  progress.
+- **Desktop auto-gc runs after the save, not inside it.** Under `--machine` the
+  scan is left to the caller (`gc_due`); the app then runs `gc --auto` in the
+  background. If the app closes first, the scan waits for the next interval
+  (default 100). The human CLI is unchanged and prints "Cleaning up unused data...".
+- **`status` is faster with many images:** the media summary reads only the image
+  header.
 - **`gc --repack` stores older versions as differences from the next newer
   version.** The newest version stays whole. Chains are at most 10 deep, a
   difference is kept only if it is smaller than the object stored whole, and

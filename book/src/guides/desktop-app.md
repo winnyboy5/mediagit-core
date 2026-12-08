@@ -92,8 +92,8 @@ Run and manage a MediaGit server from the app. You can also point it at a server
 
 **Run a server on this computer**
 
-1. Open Team, then Server, and choose **Set up local server**.
-2. Pick the server folder. It is where the server keeps its data. It must be empty or already hold a server, and it must not be inside one of your projects. You can change the folder only while the server is stopped; **Use default** returns to the app's own folder.
+1. Open Team, then Server, and choose **New local server…** in the server list.
+2. Give the server a name and pick its folder. The folder is where the server keeps its data. It must be empty or already hold a server, and it must not be inside one of your projects. A folder cannot be listed twice. To use another folder later, remove the server from the list and add the folder with **Add server folder…**.
 3. Create the first admin account (username, email, password).
 4. Under storage, choose where new repositories keep their files:
    - **This computer's folder** (the default).
@@ -106,6 +106,19 @@ Run and manage a MediaGit server from the app. You can also point it at a server
 Secrets you type here travel to the server program on its standard input only, never on a command line or in a log.
 
 The server listens on this computer only. Tick **Let other computers on my network connect** (while the server is stopped) to let others on your network use it; sign-in is always required. The Overview shows the address to share, what the server printed, and your own account. **Stop server** shuts it down cleanly; the app only ever stops a server that it started, and stops it when you quit.
+
+**Several local servers**
+
+You can list up to 5 local servers. Each one has its own name, folder, storage and port. The app stops every server it started when you quit.
+
+- **New local server…** makes another one, as above.
+- **Add server folder…** lists a folder that already holds a MediaGit server (it has a `mediagit-server.toml`), for example one you made with the command line. You can then start, stop and manage it here. Your files are not changed.
+- **Find servers on this computer** looks on 127.0.0.1, ports 3000-3099 and 8080-8099, for MediaGit servers that are not in the list yet. You can add what it finds by address.
+- **Remove server…** has two choices:
+  - **Remove from list** keeps every file. You can add the folder back with **Add server folder…**.
+  - **Remove and delete its data** needs you to type the server's name. When storage is a local folder, it deletes the server's repositories, settings, users, keys and log. It never deletes data in a cloud bucket, or data outside the server folder. If the folder holds other files, they stay and so does the folder.
+
+  The server must be stopped first. A server that is running outside the app must be stopped there first.
 
 **Other tabs**
 
@@ -132,7 +145,9 @@ When an action needs the passphrase of an encrypted repository, the app asks for
 
 ## Activity drawer
 
-Long actions (clone, fetch, pull, push, adding files, switching branches) appear in the activity drawer with live progress bars, so you can keep working elsewhere.
+Long actions (clone, fetch, pull, push, adding files, switching branches) appear in the activity drawer with live progress bars, so you can keep working elsewhere. The top bar shows bytes, speed and time left for push, pull and fetch.
+
+After a save that hits the auto-clean interval, the app runs `gc --auto` in the background. See [mediagit gc](../cli/gc.md).
 
 ## Installing
 
@@ -161,6 +176,12 @@ Only install builds you downloaded from the project's GitHub releases.
 
 ## If something goes wrong
 
-Errors appear with the message from the CLI. If the app cannot find the bundled `mediagit` program next to it, or the two were built at different versions, it says so on the first action (error `cli_not_found`). Run the same step in a terminal to see full output. The app also writes a log file in its log folder, including crashes, which is useful when reporting a problem.
+A failed action shows a message that says what to do. Some messages have a button:
+
+- **Set name and email**: you have not set your name and email yet. Fill them in, and the app saves them and tries the save again.
+- **Publish branch**: the branch is not on the server yet. The app pushes it and sets its upstream.
+- **Add remote**: the repository has no server yet. The button opens Sync.
+
+If something else fails, the message is from the CLI. If the app cannot find the bundled `mediagit` program next to it, or the two were built at different versions, it says so on the first action (error `cli_not_found`). Run the same step in a terminal to see full output. The app also writes a log file in its log folder, including crashes, which is useful when reporting a problem.
 
 Developers can point the app at a different build with the `MEDIAGIT_DESKTOP_CLI`, `MEDIAGIT_DESKTOP_SERVER` and `MEDIAGIT_DESKTOP_SERVER_DIR` environment variables; see `env-knobs.md`.

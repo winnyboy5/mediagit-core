@@ -25,7 +25,7 @@ see [book/src/architecture/](book/src/architecture/README.md).
 
 | Command | Description | Reference |
 |---------|-------------|-----------|
-| `branch` | Create, list, switch, protect, and delete branches | [book/src/cli/branch.md](book/src/cli/branch.md) |
+| `branch` | Create, list, switch, protect, and delete branches. `switch` downloads a branch that is only on the server (with progress); `branch_not_found` if neither side has it | [book/src/cli/branch.md](book/src/cli/branch.md) |
 | `merge` | Join development histories | [book/src/cli/merge.md](book/src/cli/merge.md) |
 | `rebase` | Rebase commits onto another branch | [book/src/cli/rebase.md](book/src/cli/rebase.md) |
 | `cherry-pick` | Apply changes from specific commits | [book/src/cli/cherry-pick.md](book/src/cli/cherry-pick.md) |
@@ -43,8 +43,8 @@ see [book/src/architecture/](book/src/architecture/README.md).
 |---------|-------------|-----------|
 | `clone` | Clone a remote repository | [book/src/cli/clone.md](book/src/cli/clone.md) |
 | `remote` | Manage remote repositories | [book/src/cli/remote.md](book/src/cli/remote.md) |
-| `fetch` | Fetch remote changes without merging | [book/src/cli/fetch.md](book/src/cli/fetch.md) |
-| `push` | Push local commits to a remote | [book/src/cli/push.md](book/src/cli/push.md) |
+| `fetch` | Fetch remote changes without merging. A plain `fetch` also lists branches made on the server since the last fetch (`+ New branch on server: <name>`) as tracking refs; they are not downloaded until used | [book/src/cli/fetch.md](book/src/cli/fetch.md) |
+| `push` | Push local commits to a remote. A new branch without an upstream fails with `no_upstream`; use `mediagit push -u <remote> <branch>` | [book/src/cli/push.md](book/src/cli/push.md) |
 | `pull` | Fetch and integrate remote changes | [book/src/cli/pull.md](book/src/cli/pull.md) |
 | `download` | Download a single file from a remote repository by path | [book/src/cli/download.md](book/src/cli/download.md) |
 | `auth` | Manage authentication with a MediaGit server | [book/src/cli/auth.md](book/src/cli/auth.md) |
@@ -88,6 +88,11 @@ mediagit -C <repo> --machine status
 `details` appears only when `message` is a rewritten plain sentence; it holds the raw
 error chain with URL credentials and query strings removed.
 
+A success envelope has `"gc_due":true` when an auto-gc scan came due during the
+command. The scan is not run; the caller runs `mediagit gc --auto` afterwards (the
+desktop app does this in the background). The field is absent otherwise. Without
+`--machine`, the scan runs inside the command as before.
+
 **Error codes and exit codes**
 
 | `error.code` | Meaning | Exit |
@@ -114,6 +119,9 @@ error chain with URL credentials and query strings removed.
 | `file_in_use` | Another program holds the file (Windows sharing or lock violation, Unix busy) | 1 |
 | `already_exists` | A file or folder with that name exists | 1 |
 | `disk_full` | No space left on the disk | 1 |
+| `no_upstream` | `push` of a new branch (not `main` or `master`) that has no upstream; `message` ends with `mediagit push -u <remote> <branch>` | 1 |
+| `remote_missing` | `push`, `pull` or `fetch` named a remote that is not in the configuration | 1 |
+| `branch_not_found` | `branch switch` found the branch neither in the repository nor on the server | 1 |
 | `internal` | The program panicked (a bug); always exit 2 | 2 |
 | `error` | Any other failure; `message` is the full error chain | 1 |
 
