@@ -992,6 +992,34 @@ pub async fn prune_lazy_refs(repo_root: &Path, odb: &ObjectDatabase) {
     }
 }
 
+/// Write a tracking ref for a server branch whose objects may not be local, and
+/// list it as "not downloaded" when its commit is absent, so fsck stays clean.
+/// Every writer of a tracking ref that skips the download goes through here.
+pub async fn write_tracking_ref(
+    refdb: &RefDatabase,
+    repo_root: &Path,
+    odb: &ObjectDatabase,
+    name: &str,
+    oid: mediagit_versioning::Oid,
+) -> Result<()> {
+    refdb
+        .write(&mediagit_versioning::Ref::new_direct(name.to_string(), oid))
+        .await?;
+    // ponytail: load-modify-save without a lock. Two commands at once can drop an
+    // entry; fsck then fails safe and the next fetch puts it back.
+    let mut lazy = mediagit_versioning::lazy_refs::load(repo_root);
+    let changed = if odb.exists(&oid).await.unwrap_or(false) {
+        lazy.remove(name).is_some()
+    } else {
+        lazy.insert(name.to_string(), oid) != Some(oid)
+    };
+    if changed {
+        mediagit_versioning::lazy_refs::save(repo_root, &lazy)
+            .context("Could not record the branches that were not downloaded")?;
+    }
+    Ok(())
+}
+
 /// Like [`collect_local_have`] but skips the object-presence filter.
 ///
 /// Useful for push paths where the client has just written the objects

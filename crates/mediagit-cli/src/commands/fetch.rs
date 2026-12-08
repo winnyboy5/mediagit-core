@@ -9,7 +9,7 @@
 use super::super::repo::{collect_local_have, create_storage_backend, find_repo_root};
 use crate::output;
 use crate::progress::{OperationStats, ProgressTracker};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
 use console::style;
 use futures::StreamExt;
@@ -275,32 +275,25 @@ impl FetchCmd {
         // does. `branch switch` then downloads one on use. Listed in the
         // "not downloaded" file so fsck reports Info, not a broken ref.
         if self.branch.is_none() && !self.all {
-            let mut lazy = mediagit_versioning::lazy_refs::load(&repo_root);
-            let mut found = Vec::new();
             for r in &remote_branches {
                 let name = r.name.strip_prefix("refs/heads/").unwrap_or(&r.name);
                 let tracking = format!("refs/remotes/{remote}/{name}");
-                if refdb.exists(&tracking).await?
-                    || branches_to_fetch.iter().any(|b| b.name == r.name)
-                {
-                    continue;
-                }
                 let Ok(oid) = mediagit_versioning::Oid::from_hex(&r.oid) else {
                     continue;
                 };
-                refdb.write(&Ref::new_direct(tracking.clone(), oid)).await?;
-                if !odb.exists(&oid).await.unwrap_or(false) {
-                    lazy.insert(tracking, oid);
+                if branches_to_fetch.iter().any(|b| b.name == r.name) {
+                    continue;
                 }
-                found.push(name.to_string());
-            }
-            if !found.is_empty() {
-                mediagit_versioning::lazy_refs::save(&repo_root, &lazy)
-                    .context("Could not record the branches that were not downloaded")?;
-                if !self.quiet() {
-                    for name in &found {
-                        println!("  {} New branch on server: {name}", style("+").green());
-                    }
+                // A ref already at the server's commit is rewritten, which
+                // repairs one that lost its "not downloaded" mark; one at an
+                // older commit is left to `fetch <branch>`.
+                let existing = refdb.read(&tracking).await.ok().and_then(|e| e.oid);
+                if existing.is_some_and(|e| e != oid) {
+                    continue;
+                }
+                crate::repo::write_tracking_ref(&refdb, &repo_root, &odb, &tracking, oid).await?;
+                if existing.is_none() && !self.quiet() {
+                    println!("  {} New branch on server: {name}", style("+").green());
                 }
             }
         }

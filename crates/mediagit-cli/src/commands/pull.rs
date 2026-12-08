@@ -276,9 +276,14 @@ impl PullCmd {
                         std::fs::create_dir_all(parent)?;
                     }
 
-                    let tracking_ref =
-                        mediagit_versioning::Ref::new_direct(tracking_ref_name.clone(), branch_oid);
-                    refdb.write(&tracking_ref).await?;
+                    crate::repo::write_tracking_ref(
+                        &refdb,
+                        &repo_root,
+                        &odb,
+                        &tracking_ref_name,
+                        branch_oid,
+                    )
+                    .await?;
                     tracking_refs_updated += 1;
 
                     if self.verbose() {

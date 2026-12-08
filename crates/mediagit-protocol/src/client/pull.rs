@@ -1142,6 +1142,10 @@ impl ProtocolClient {
                 // (ChunkRef.size = uncompressed) so bytes_done reaches total_manifest_bytes.
                 // Only credit on success; on partial error fallback covers all full_chunks.
                 if !pack_written.is_empty() {
+                    // Pack-mode chunks are downloads too: count them and their
+                    // wire bytes, or the caller reports "0 chunks, 0 bytes".
+                    total_chunks_downloaded += pack_written.len();
+                    total_net_bytes += pack_bytes.load(std::sync::atomic::Ordering::Relaxed);
                     bytes_done += pack_written
                         .iter()
                         .map(|oid| chunk_size_map.get(&oid.to_hex()).copied().unwrap_or(0))
