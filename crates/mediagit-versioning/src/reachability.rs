@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// Returns the set of visited OIDs (not including anything in `stop_at`).
 /// Traverses commits → (parents, tree), trees → (entries), and tags →
 /// (target). Blobs are leaf nodes. Chunked blobs are detected via
-/// [`ObjectDatabase::is_chunked`] and added to the result without reading
+/// [`ObjectDatabase::read_unless_large`] and added to the result without reading
 /// their data — matching the existing pack-walker behavior in
 /// `mediagit-server`.
 ///
@@ -63,12 +63,6 @@ where
     }
 
     while let Some(oid) = queue.pop_front() {
-        // Chunked blobs: never recurse, never read — the manifest lookup is
-        // cheap and avoids reassembling multi-GB files just to mark them.
-        if odb.is_large_blob(&oid).await.unwrap_or(false) {
-            continue;
-        }
-
         // Lenient read: unknown OIDs (stale haves, corrupted state) are
         // simply not expanded. They remain in `visited` so the caller sees
         // they were "reached".
@@ -80,9 +74,14 @@ where
         // from the pack while still answering 200, which manufactured silent
         // partial clones (see `collect_objects_bfs`, which now hard-errors).
         // If a want-side caller is ever added here, it needs a strict mode.
-        let data = match odb.read(&oid).await {
-            Ok(data) => data,
-            Err(_) => continue,
+        //
+        // Large blobs (chunked, or a sized `deltas/` difference) are leaves
+        // that are never reassembled; `read_unless_large` answers that with
+        // the same probes a plain `read` makes, so ordinary objects cost no
+        // extra request.
+        let data = match odb.read_unless_large(&oid).await {
+            Ok(Some(data)) => data,
+            Ok(None) | Err(_) => continue,
         };
 
         // Try commit, then tree, then tag, then fall through as blob (leaf).

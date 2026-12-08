@@ -2924,6 +2924,20 @@ impl ObjectDatabase {
     /// # }
     /// ```
     pub async fn read(&self, oid: &Oid) -> anyhow::Result<Vec<u8>> {
+        self.read_impl(oid, false)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("object {oid} is large"))
+    }
+
+    /// `read`, except that a chunked blob or a sized `deltas/` difference (see
+    /// [`Self::is_large_blob`]) is not reconstructed: `None`. It costs exactly
+    /// the probes `read` makes, so a walk that needs both the answer and the
+    /// bytes of ordinary objects pays for them once.
+    pub async fn read_unless_large(&self, oid: &Oid) -> anyhow::Result<Option<Vec<u8>>> {
+        self.read_impl(oid, true).await
+    }
+
+    async fn read_impl(&self, oid: &Oid, refuse_large: bool) -> anyhow::Result<Option<Vec<u8>>> {
         debug!(oid = %oid, "Reading object");
 
         // Check cache first
@@ -2931,7 +2945,7 @@ impl ObjectDatabase {
             debug!(oid = %oid, "Cache hit");
             let mut metrics = self.metrics.write().await;
             metrics.record_cache_hit();
-            return Ok((*cached).clone());
+            return Ok(Some((*cached).clone()));
         }
 
         // Cache miss - read from storage
@@ -2944,17 +2958,27 @@ impl ObjectDatabase {
         // Use to_hex() for consistent storage paths
         let manifest_key = format!("manifests/{}", oid.to_hex());
         if self.storage.exists(&manifest_key).await? {
+            if refuse_large {
+                return Ok(None);
+            }
             debug!(oid = %oid, "Found chunk manifest, reconstructing from chunks");
-            return self.read_chunked(oid).await;
+            return self.read_chunked(oid).await.map(Some);
         }
 
         // Check if object is delta-encoded
         let delta_meta_key = format!("deltas/{}.meta", oid.to_hex());
         if self.storage.exists(&delta_meta_key).await? {
+            if refuse_large && self.sized_delta_size(oid).await?.is_some() {
+                return Ok(None);
+            }
             debug!(oid = %oid, "Found delta metadata, reconstructing from delta");
-            return self.read_delta(oid).await;
+            return self.read_delta(oid).await.map(Some);
         }
+        self.read_stored(oid).await.map(Some)
+    }
 
+    /// The loose-object, then packed, read of `read`: no manifest, no delta.
+    async fn read_stored(&self, oid: &Oid) -> anyhow::Result<Vec<u8>> {
         // Try standard loose object path first
         let key = oid.to_hex();
         let storage_data = match self.storage.get(&key).await {
