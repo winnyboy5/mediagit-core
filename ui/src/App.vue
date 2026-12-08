@@ -6,12 +6,16 @@ import IdentityDialog from '@/components/IdentityDialog.vue'
 import Toast from '@/components/Toast.vue'
 import ActivityDrawer from '@/shell/ActivityDrawer.vue'
 import UnlockDialog from '@/shell/UnlockDialog.vue'
+import StartPrompt from '@/shell/StartPrompt.vue'
+import ChangePortDialog from '@/shell/ChangePortDialog.vue'
 import Inspector from '@/shell/Inspector.vue'
 import { useInspectedFiles } from '@/shell/inspected'
 import { HUBS, hubById, hubHome, sectionOf } from '@/shell/hubs'
 import ActivityPill from '@/shell/ActivityPill.vue'
 import Sidebar from '@/shell/Sidebar.vue'
 import { useRepoStore } from '@/stores/repo'
+import { useServerStore } from '@/stores/server'
+import { useSyncStore } from '@/stores/sync'
 import { useLocksStore } from '@/stores/locks'
 import { useShellStore } from '@/stores/shell'
 import { useTagsStashStore } from '@/stores/tagsStash'
@@ -20,6 +24,8 @@ const route = useRoute()
 const router = useRouter()
 const repo = useRepoStore()
 const shell = useShellStore()
+const server = useServerStore()
+const sync = useSyncStore()
 shell.watchViewport()
 
 const hasChrome = computed(() => route.meta.chrome !== 'none')
@@ -80,10 +86,15 @@ function refreshSoon() {
   clearTimeout(timer)
   timer = setTimeout(() => void repo.refresh(), 150)
 }
+// Back in the window: the server a repo uses may have stopped or come back meanwhile.
+function onFocus() {
+  refreshSoon()
+  if (repo.path && route.meta.chrome !== 'none') { void server.refreshFor(sync.sendUrl); void server.refreshFor(sync.mainUrl) }
+}
 let unlisten: (() => void) | undefined
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
-  window.addEventListener('focus', refreshSoon)
+  window.addEventListener('focus', onFocus)
   if (repo.path && !repo.status && route.meta.chrome !== 'none') void repo.refresh()
   try {
     unlisten = await api.onRepoChanged(refreshSoon)
@@ -93,7 +104,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
-  window.removeEventListener('focus', refreshSoon)
+  window.removeEventListener('focus', onFocus)
   clearTimeout(timer)
   unlisten?.()
 })
@@ -113,6 +124,8 @@ onBeforeUnmount(() => {
     </div>
     <ActivityDrawer />
     <UnlockDialog />
+    <StartPrompt />
+    <ChangePortDialog />
     <IdentityDialog />
     <Toast />
   </div>

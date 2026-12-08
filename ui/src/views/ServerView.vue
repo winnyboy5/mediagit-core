@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronDown, Plus } from 'lucide-vue-next'
 import { toApiError } from '@/api'
 import Button from '@/components/Button.vue'
+import Checkbox from '@/components/Checkbox.vue'
 import Dialog from '@/components/Dialog.vue'
 import DropdownMenu from '@/components/DropdownMenu.vue'
 import Select from '@/components/Select.vue'
@@ -11,7 +12,7 @@ import SideList from '@/components/SideList.vue'
 import TextField from '@/components/TextField.vue'
 import { plainError } from '@/lib/errorText'
 import { pickFolder } from '@/shell/useOpenRepo'
-import { MAX_LOCAL, useServerStore } from '@/stores/server'
+import { LOCAL_SERVER_LIMIT, useServerStore } from '@/stores/server'
 import AccessTab from './server/AccessTab.vue'
 import AddFolderDialog from './server/AddFolderDialog.vue'
 import FindServersDialog from './server/FindServersDialog.vue'
@@ -49,7 +50,7 @@ const selected = computed({
 const menu = computed(() => [
   {
     id: 'new',
-    label: server.atLimit ? `New local server… (${MAX_LOCAL} of ${MAX_LOCAL} in use)` : 'New local server…',
+    label: server.atLimit ? `New local server… (${server.servers?.length} of ${LOCAL_SERVER_LIMIT} in use)` : 'New local server…',
     disabled: server.atLimit,
   },
   { id: 'folder', label: 'Add server folder…' },
@@ -79,11 +80,14 @@ async function onMenu(id: string) {
   }
 }
 
+const portProblem = computed(() => !!server.local && ['port_in_use', 'port_taken'].includes(server.actionError?.code ?? ''))
 const addOpen = ref(false)
 const address = ref('')
 const addError = ref<string>()
+const addDefault = ref(true)
+watch(addOpen, (o) => o && (addDefault.value = !server.defaultServer))
 function add() {
-  if (server.addServer(address.value)) {
+  if (server.addServer(address.value, addDefault.value)) {
     addOpen.value = false
     address.value = ''
     addError.value = undefined
@@ -107,6 +111,7 @@ function add() {
 
     <div v-if="server.actionError" class="banner" role="alert">
       <span>{{ server.actionError.message }}</span>
+      <Button v-if="portProblem" size="sm" variant="secondary" @click="server.askPort(server.local!.id)">Change port…</Button>
       <Button size="sm" variant="ghost" @click="server.actionError = null">Dismiss</Button>
     </div>
     <div v-if="pickError" class="banner" role="alert">
@@ -131,6 +136,7 @@ function add() {
     <Dialog v-model:open="addOpen" title="Add a server" description="Another MediaGit server you can manage, like your studio's.">
       <form id="add-server" class="form" autocomplete="off" @submit.prevent="add">
         <TextField v-model="address" label="Server address" placeholder="https://mediagit.studio.example" :error="addError" />
+        <Checkbox v-model="addDefault" label="Use as default server" />
       </form>
       <template #footer>
         <Button @click="addOpen = false">Cancel</Button>

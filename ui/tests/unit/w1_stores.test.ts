@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   branchSwitch: vi.fn(),
   branchCreate: vi.fn(),
   remoteList: vi.fn(),
+  remotePing: vi.fn().mockResolvedValue({ reachable: true, status: 200 }),
   remoteAdd: vi.fn(),
   push: vi.fn(),
   fetch: vi.fn(),
@@ -381,6 +382,7 @@ describe('sync store', () => {
     expect(s.busy).toBe(true)
     expect(await s.run('push')).toBe(false)
     expect(api.push).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(api.fetch).toHaveBeenCalled()) // the server check comes first
     release()
     await first
   })

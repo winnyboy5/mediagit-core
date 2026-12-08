@@ -1329,3 +1329,9 @@ gui = "ChangesView"
 
 [arg."ls-files --ignored"]
 gui = "ChangesView/more"
+
+[cmd."remote ping"]
+gui = "ServerView"
+
+[arg."remote ping URL"]
+gui = "ServerView"

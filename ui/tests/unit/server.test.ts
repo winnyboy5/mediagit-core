@@ -38,7 +38,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api', async (orig) => ({ ...(await orig<typeof import('@/api')>()), api }))
 
 import { useToast } from '@/components/useToast'
-import { MAX_LOCAL, NEW, originOf, useServerStore } from '@/stores/server'
+import { LOCAL_SERVER_LIMIT, NEW, originOf, useServerStore } from '@/stores/server'
 
 const URL_ = 'http://127.0.0.1:4100'
 const status = (over: Partial<LocalServer> = {}): LocalServer => ({
@@ -418,7 +418,7 @@ describe('several local servers (T11)', () => {
   })
 
   it('five servers is the limit', async () => {
-    api.serverLocalList.mockResolvedValue(Array.from({ length: MAX_LOCAL }, (_, i) => status({ id: `s${i}`, name: `S${i}`, port: 4100 + i })))
+    api.serverLocalList.mockResolvedValue(Array.from({ length: LOCAL_SERVER_LIMIT }, (_, i) => status({ id: `s${i}`, name: `S${i}`, port: 4100 + i })))
     const s = useServerStore()
     await s.init()
     expect(s.atLimit).toBe(true)

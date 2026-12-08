@@ -16,14 +16,18 @@ import {
 } from '@/api'
 import { useToast } from '@/components/useToast'
 import { load, save } from '@/lib/persist'
+import { portBusy } from '@/lib/errorText'
+import { LOCAL_SERVER_LIMIT, matchServer, originOf, originOfLocal, swapOrigin, type RemovedServer } from '@/lib/servers'
 import { useRecentStore } from './recent'
 import { useRepoStore } from './repo'
+
+export { LOCAL_SERVER_LIMIT, originOf }
 
 /** A local server's target id is `local:<id>`; `NEW` is the always-present "make one" entry. */
 export const NEW = 'local:new'
 export const localTarget = (id: string) => `local:${id}`
-/** The most local servers the app keeps (the backend refuses a sixth with `limit`). */
-export const MAX_LOCAL = 5
+/** A health answer is trusted this long. */
+export const HEALTH_STALE_MS = 30_000
 
 export interface Target {
   id: string
@@ -32,15 +36,17 @@ export interface Target {
   url: string | null
 }
 
-/** http(s)://host[:port] of a remote's address, or null for a path or an unusable address. */
-export function originOf(remoteUrl: string): string | null {
-  try {
-    const u = new URL(remoteUrl)
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null
-  } catch {
-    return null
-  }
+/** What the top bar chip shows for a remote address. */
+export interface ServerState {
+  state: 'none' | 'folder' | 'removed' | 'unlisted' | 'running' | 'stopped' | 'unreachable' | 'checking'
+  label: string
 }
+interface Health {
+  reachable: boolean
+  at: number
+  reason?: string
+}
+export type Preflight = { ok: true } | { ok: false; reason: 'cancelled' | 'unreachable' | 'failed'; error?: ApiError }
 
 /** What the signed-in person may do on the selected server. */
 export type Access = 'unknown' | 'signed_out' | 'no_accounts' | 'member' | 'admin'
@@ -92,10 +98,25 @@ export const useServerStore = defineStore('server', () => {
   const retainedNote = ref<{ name: string; backend: string | null } | null>(null)
 
   const listed = computed(() => servers.value !== null)
-  const atLimit = computed(() => (servers.value?.length ?? 0) >= MAX_LOCAL)
-  /** http://host:port the CLI uses for a local server, known even while it is stopped. */
-  const originOfLocal = (s: LocalServer) => s.url ?? (s.port ? `http://127.0.0.1:${s.port}` : null)
-  const localFor = (origin: string) => servers.value?.find((s) => originOfLocal(s) === origin)
+  const atLimit = computed(() => (servers.value?.length ?? 0) >= LOCAL_SERVER_LIMIT)
+  const localFor = (origin: string) => {
+    const m = matchServer(origin, servers.value, [])
+    return m.kind === 'local' ? m.local : undefined
+  }
+
+  // -- default server, removed servers, start preference ------------------------------
+  /** `local:<id>` or an address: where new repos and clones start. */
+  const defaultServer = ref<string | null>(load<string | null>('mg.defaultServer', null))
+  const removedServers = ref<RemovedServer[]>(load<RemovedServer[]>('mg.removedServers', []))
+  const autoStart = ref<boolean>(load<boolean>('mg.autoStartLocal', false))
+  function setDefault(id: string | null) {
+    defaultServer.value = id
+    save('mg.defaultServer', id)
+  }
+  function setAutoStart(on: boolean) {
+    autoStart.value = on
+    save('mg.autoStartLocal', on)
+  }
 
   const targets = computed<Target[]>(() => {
     const out: Target[] = (servers.value ?? []).map((s) => ({ id: localTarget(s.id), label: s.name, url: originOfLocal(s) }))
@@ -106,6 +127,10 @@ export const useServerStore = defineStore('server', () => {
     }
     return out
   })
+  /** Servers a repo can use: local ones first, then the rest (no "make one" entry). */
+  const pickable = computed(() => targets.value.filter((t) => t.id !== NEW))
+  /** The default server as a target, or null when none is set or it is gone. */
+  const defaultTarget = computed(() => pickable.value.find((t) => t.id === defaultServer.value) ?? null)
   const target = computed(() => targets.value.find((t) => t.id === selected.value) ?? targets.value[0]!)
   const isLocal = computed(() => target.value.id.startsWith('local:'))
   const isNew = computed(() => target.value.id === NEW)
@@ -161,11 +186,12 @@ export const useServerStore = defineStore('server', () => {
     }
   }
 
-  function addServer(address: string): boolean {
+  function addServer(address: string, asDefault = false): boolean {
     const origin = originOf(address.trim())
     if (!origin) return false
     const mine = localFor(origin)
     if (mine) {
+      if (asDefault) setDefault(localTarget(mine.id))
       void select(localTarget(mine.id))
       return true
     }
@@ -173,6 +199,7 @@ export const useServerStore = defineStore('server', () => {
       saved.value = [...saved.value, origin]
       save('mg.servers', saved.value)
     }
+    if (asDefault) setDefault(origin)
     void select(origin)
     return true
   }
@@ -180,6 +207,7 @@ export const useServerStore = defineStore('server', () => {
   function forgetServer(origin: string) {
     saved.value = saved.value.filter((s) => s !== origin)
     save('mg.servers', saved.value)
+    if (defaultServer.value === origin) setDefault(null)
     if (selected.value === origin) void select(fallback())
   }
 
@@ -237,10 +265,11 @@ export const useServerStore = defineStore('server', () => {
   }
 
   /** New local server: make it, start it, and sign its first admin in. Setup failing leaves the form open. */
-  async function setUp(name: string, folder: string | undefined, username: string, email: string, password: string, storage?: StorageOpts) {
+  async function setUp(name: string, folder: string | undefined, username: string, email: string, password: string, storage?: StorageOpts, asDefault = false) {
     const made = await run(() => api.serverLocalSetup(name, folder, username, email, password, storage))
     if (!made) return false
     upsert(made)
+    if (asDefault) setDefault(localTarget(made.id))
     await select(localTarget(made.id))
     // From here the server exists: a start problem shows on the page, not in the closed form.
     const up = await run(async () => {
@@ -256,10 +285,11 @@ export const useServerStore = defineStore('server', () => {
   }
 
   /** List a folder that already holds a server (made by the command line). */
-  async function adopt(folder: string, name: string) {
+  async function adopt(folder: string, name: string, asDefault = false) {
     const made = await run(() => api.serverLocalAdopt(folder, name), () => `Added ${name}`)
     if (!made) return false
     upsert(made)
+    if (asDefault) setDefault(localTarget(made.id))
     await select(localTarget(made.id))
     return true
   }
@@ -311,6 +341,12 @@ export const useServerStore = defineStore('server', () => {
     const r = await run(() => api.serverLocalRemove(s.id, deleteData, confirmName))
     if (!r) return null
     servers.value = (servers.value ?? []).filter((x) => x.id !== s.id)
+    // Repos that still point here can say which server it was; the default is not replaced on a guess.
+    if (address) {
+      removedServers.value = [...removedServers.value.filter((x) => x.origin !== address), { name: s.name, origin: address }]
+      save('mg.removedServers', removedServers.value)
+    }
+    if (defaultServer.value === localTarget(s.id)) setDefault(null)
     // The saved sign-in for a server that is gone is no use: drop it.
     if (address) {
       await api.authRun(null, 'logout', address).catch(() => null)
@@ -355,6 +391,171 @@ export const useServerStore = defineStore('server', () => {
     if (!s) return
     const st = await run(() => api.serverLocalSetNetwork(s.id, enabled), () => (enabled ? 'Other computers can connect once it starts' : 'Only this computer can connect'))
     if (st) upsert(st)
+  }
+
+  // -- health of a server a repo uses -----------------------------------------------
+  const health = ref<Record<string, Health>>({})
+  const inflight = new Map<string, Promise<Health>>()
+  /** Does the server at `origin` answer? Fresh for 30 s; one probe at a time per address. A failed probe is "no". */
+  function checkHealth(origin: string, force = false): Promise<Health> {
+    const cached = health.value[origin]
+    if (!force && cached && Date.now() - cached.at < HEALTH_STALE_MS) return Promise.resolve(cached)
+    const running = inflight.get(origin)
+    if (running) return running
+    const p = (async (): Promise<Health> => {
+      let h: Health
+      try {
+        const r = await api.remotePing(origin)
+        // No answer from the app at all is not proof the server is down.
+        h = { reachable: r?.reachable !== false, at: Date.now(), reason: r?.reason }
+      } catch {
+        h = { reachable: false, at: Date.now(), reason: 'other' }
+      }
+      health.value = { ...health.value, [origin]: h }
+      return h
+    })().finally(() => inflight.delete(origin))
+    inflight.set(origin, p)
+    return p
+  }
+
+  /** What the top bar shows for a remote address. Local servers read the list, external ones the health cache. */
+  function stateOf(address: string | null | undefined): ServerState {
+    const m = matchServer(address, servers.value, removedServers.value)
+    switch (m.kind) {
+      case 'none':
+        return { state: 'none', label: 'No server' }
+      case 'folder':
+        return { state: 'folder', label: 'Folder' }
+      case 'removed':
+        return { state: 'removed', label: m.name }
+      case 'unlisted':
+        return { state: 'unlisted', label: 'Not in your server list' }
+      case 'local':
+        return { state: m.local!.state === 'running' || m.local!.state === 'elsewhere' ? 'running' : 'stopped', label: m.name }
+      default: {
+        const h = health.value[m.origin!]
+        return { state: !h ? 'checking' : h.reachable ? 'running' : 'unreachable', label: m.name }
+      }
+    }
+  }
+
+  /** Refresh what the top bar shows: the list of local servers and the health of an external address. */
+  async function refreshFor(address: string | null | undefined, force = false) {
+    const m = matchServer(address, servers.value, removedServers.value)
+    if (m.kind === 'external') await checkHealth(m.origin!, force)
+    else if (m.kind === 'local' || m.kind === 'removed' || m.kind === 'unlisted' || servers.value === null) await refreshLocal()
+  }
+
+  // -- before Send / Get latest -----------------------------------------------------
+  /** Set while "Studio is stopped. Start it and send?" is on screen. */
+  const startPrompt = ref<{ name: string; verb: 'send' | 'get' | 'fetch' } | null>(null)
+  const starting = ref(false)
+  /** The local server whose start failed last, so a "Change port…" button on a sync error knows which one. */
+  const startFailedId = ref<string | null>(null)
+  /** The prompt is up or a start is running: Send and Get latest stay off. */
+  const gating = computed(() => !!startPrompt.value || starting.value)
+  let asked: ((go: boolean) => void) | null = null
+  function answerStart(go: boolean, remember: boolean) {
+    if (go && remember) setAutoStart(true)
+    starting.value = go
+    startPrompt.value = null
+    asked?.(go)
+    asked = null
+  }
+
+  /** Make sure the server a transfer talks to is up. A stopped local server is started (after asking); an external one that does not answer stops the transfer. */
+  async function preflight(address: string | null | undefined, verb: 'send' | 'get' | 'fetch'): Promise<Preflight> {
+    if (servers.value === null) await refreshLocal()
+    const m = matchServer(address, servers.value, removedServers.value)
+    if (m.kind === 'external') {
+      if ((await checkHealth(m.origin!, true)).reachable) return { ok: true }
+      return { ok: false, reason: 'unreachable', error: { code: 'server_unreachable', message: `Cannot reach ${m.name}. Check the address and your network, then try again.` } }
+    }
+    if (m.kind !== 'local') return { ok: true }
+    await refreshLocal()
+    const cur = servers.value?.find((s) => s.id === m.local!.id) ?? m.local!
+    if (cur.state === 'running' || cur.state === 'elsewhere') return { ok: true }
+    if (!autoStart.value) {
+      startPrompt.value = { name: cur.name, verb }
+      if (!(await new Promise<boolean>((r) => (asked = r)))) return { ok: false, reason: 'cancelled' }
+    }
+    return startLocal(cur)
+  }
+
+  /** Start a stopped local server and wait until it answers. Send and Get latest stay off meanwhile. */
+  async function startLocal(cur: LocalServer): Promise<Preflight> {
+    starting.value = true
+    try {
+      const st = await api.serverLocalStart(cur.id)
+      upsert(st)
+      if (st.state !== 'running' && st.state !== 'elsewhere') return { ok: false, reason: 'failed', error: { code: 'start_failed', message: `${cur.name} did not start.` } }
+      return { ok: true }
+    } catch (e) {
+      startFailedId.value = cur.id
+      const err = toApiError(e)
+      // The engine's words may not name the port; the server in hand does.
+      if (err.code === 'port_in_use' && cur.port && !/\d/.test(err.message)) err.message = portBusy(cur.port)
+      return { ok: false, reason: 'failed', error: err }
+    } finally {
+      starting.value = false
+    }
+  }
+
+  // -- port change --------------------------------------------------------------------
+  /** The server whose "Change port" dialog is open (the dialog lives in the app shell, so any screen can open it). */
+  const portFor = ref<string | null>(null)
+  const askPort = (id: string | null) => (portFor.value = id)
+  /** Give a stopped server another port. On success also lists the known repos that point at the old address. */
+  async function changePort(id: string, port: number): Promise<{ ok: true; repos: string[]; from: string; to: string } | { ok: false }> {
+    const before = servers.value?.find((s) => s.id === id)
+    const from = before ? originOfLocal(before) : null
+    const made = await run(() => api.serverLocalSetPort(id, port), () => `Port changed to ${port}`)
+    if (!made) return { ok: false }
+    upsert(made)
+    const to = originOfLocal(made) ?? `http://127.0.0.1:${port}`
+    return { ok: true, repos: await reposUsing(from), from: from ?? '', to }
+  }
+
+  /** Point every remote on `from` at `to` in these repos (scheme and path stay). Returns how many remotes changed. */
+  async function retarget(paths: string[], from: string, to: string): Promise<number> {
+    let n = 0
+    for (const p of paths) {
+      try {
+        for (const r of (await api.remoteList(p)).remotes) {
+          if (originOf(r.url) === from) {
+            await api.remoteSetUrl(p, r.name, swapOrigin(r.url, to), false)
+            n++
+          }
+          // A separate send address is rewritten on its own.
+          if (r.push_url && originOf(r.push_url) === from) await api.remoteSetUrl(p, r.name, swapOrigin(r.push_url, to), true)
+        }
+      } catch {
+        // A repo that cannot be changed keeps its old address; the chip tells the person.
+      }
+    }
+    return n
+  }
+
+  // -- picker: repositories on any server -----------------------------------------------
+  /** The repositories on a server for the picker, without touching the Server screen's selection. */
+  async function reposOn(origin: string): Promise<{ state: 'signin' } | { state: 'ok'; names: string[] } | { state: 'error'; error: ApiError }> {
+    try {
+      const who = await api.serverWhoami(origin)
+      if (who.auth_enabled && !who.logged_in) return { state: 'signin' }
+      return { state: 'ok', names: (await api.serverRepos(origin)).repos.map((r) => r.name) }
+    } catch (e) {
+      return { state: 'error', error: toApiError(e) }
+    }
+  }
+
+  /** Sign in to a server from the picker; the CLI keeps the credential. Never throws. */
+  async function loginTo(origin: string, username: string, password: string): Promise<ApiError | null> {
+    try {
+      await api.serverLogin(origin, username, password)
+      return null
+    } catch (e) {
+      return toApiError(e)
+    }
   }
 
   // -- who am I -----------------------------------------------------------------
@@ -441,6 +642,8 @@ export const useServerStore = defineStore('server', () => {
 
   return {
     servers, local, localError, listed, atLimit, testStorage, log, selected, targets, target, isLocal, isNew, url, access,
+    pickable, defaultServer, defaultTarget, setDefault, removedServers, autoStart, setAutoStart,
+    health, checkHealth, stateOf, refreshFor, startPrompt, starting, gating, answerStart, preflight, startLocal, portFor, askPort, startFailedId, changePort, retarget, reposOn, loginTo,
     found, finding, findError, discover, adopt, localInfo, reposUsing, remove,
     me, meError, users, keys, repos, userGrants, repoAccess, busy, actionError, newKey, retainedNote,
     init, select, addServer, forgetServer, refreshLocal, refreshLog, setUp, start, stop, setNetwork,

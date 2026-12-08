@@ -12,11 +12,14 @@ import SkeletonRows from '@/components/SkeletonRows.vue'
 import Textarea from '@/components/Textarea.vue'
 import TextField from '@/components/TextField.vue'
 import { primaryBar } from '@/stores/ops'
+import { useServerStore } from '@/stores/server'
 import SettingRow from './settings/SettingRow.vue'
 import { useLookStore, useRepoSettingsStore, type Density, type Theme } from '@/stores/settings'
 
 const look = useLookStore()
 const rs = useRepoSettingsStore()
+const servers = useServerStore()
+const autoStart = computed({ get: () => servers.autoStart, set: (v) => servers.setAutoStart(v === true) })
 onMounted(() => void rs.refresh())
 
 const THEMES = [
@@ -125,6 +128,12 @@ const leaveGo = () => {
         <div class="field"><span class="lbl" id="theme-l">Theme</span><SegmentedControl v-model="theme" label="Theme" :options="THEMES" /></div>
         <div class="field"><span class="lbl" id="dens-l">Row density</span><SegmentedControl v-model="density" label="Row density" :options="DENSITIES" /></div>
         <p class="muted">Kept on this computer only.</p>
+      </section>
+
+      <section class="card" aria-labelledby="srv-h" data-testid="local-servers">
+        <h2 id="srv-h">Local servers</h2>
+        <Checkbox v-model="autoStart" label="Start local servers without asking" />
+        <p class="muted">When Send or Get latest needs a stopped local server, start it instead of asking first. Kept on this computer only.</p>
       </section>
 
       <section class="card" aria-labelledby="id-h" data-testid="identity">

@@ -12,6 +12,7 @@ mediagit remote rename <OLD> <NEW>
 mediagit remote set-url <NAME> <URL>
 mediagit remote show <NAME>
 mediagit remote ls-tree <REMOTE> [PATH] [--ref <REF>]
+mediagit remote ping <URL>
 mediagit remote repos list   [--remote <NAME> | --server <URL>]
 mediagit remote repos create [--remote <NAME> | --server <URL>] <NAME>
 mediagit remote repos delete [--remote <NAME> | --server <URL>] [--force] [--yes] <NAME>
@@ -95,6 +96,28 @@ Options:
 
 Prints one line per entry: `<type>\t<size>\t<path>`, where `type` is `blob` or
 `tree` and `size` is `-` for directories.
+
+### `ping`
+
+Check whether a server answers. It asks `<scheme>://<host>:<port>/healthz` once and
+gives up after 3 seconds. The address must start with `http://` or `https://`; any
+user name or password in it is ignored and never printed.
+
+```bash
+mediagit remote ping <URL>
+```
+
+Any HTTP answer counts as reachable, including 401 and 403 (the server is there, you
+are just not signed in). Not reachable means the connection was refused, timed out, the
+name did not resolve, or the TLS handshake failed. The command exits 0 in both cases.
+
+```
+$ mediagit remote ping http://127.0.0.1:4100
+http://127.0.0.1:4100 answered (200), mediagit-server 0.9.0
+```
+
+With `--machine` the data is `{reachable, status?, version?, reason?}`, where `reason`
+is `refused`, `timeout`, `dns`, `tls` or `other`.
 
 ### `repos`
 

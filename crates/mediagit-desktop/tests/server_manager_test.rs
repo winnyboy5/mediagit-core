@@ -142,18 +142,125 @@ async fn two_servers_run_side_by_side_on_their_own_ports() {
 }
 
 #[tokio::test]
-async fn the_sixth_server_is_refused_and_names_must_differ() {
+async fn the_fourth_server_is_refused_and_names_must_differ() {
     let tmp = tempfile::tempdir().unwrap();
     let m = manager(tmp.path());
-    for i in 0..4 {
+    for i in 0..2 {
         add(&m, &format!("S{i}")).await;
     }
     let dup = m.setup("s1", None, "root", "r@e.com", &pw(), None).await;
     assert_eq!(code(dup), "name_taken");
-    add(&m, "S4").await;
-    let sixth = m.setup("S5", None, "root", "r@e.com", &pw(), None).await;
-    assert_eq!(code(sixth), "limit");
+    add(&m, "S2").await;
+    let fourth = m.setup("S3", None, "root", "r@e.com", &pw(), None).await;
+    assert_eq!(code(fourth), "limit");
+    assert_eq!(m.list().await.len(), 3);
+}
+
+/// A list written when the limit was 5: five servers, each folder with its saved port.
+fn write_five_server_list(tmp: &Path) -> Vec<u16> {
+    let app = tmp.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let ports: Vec<u16> = (0..5).map(|_| free_range_port()).collect();
+    let mut entries = Vec::new();
+    for (i, port) in ports.iter().enumerate() {
+        let dir = tmp.join(format!("old{i}"));
+        cli_made_folder(&dir, *port);
+        std::fs::write(dir.join("desktop.json"), format!(r#"{{"port":{port}}}"#)).unwrap();
+        entries.push(
+            serde_json::json!({"id": format!("old{i}"), "name": format!("Old {i}"), "folder": dir}),
+        );
+    }
+    std::fs::write(
+        app.join("servers.json"),
+        serde_json::to_vec(&entries).unwrap(),
+    )
+    .unwrap();
+    ports
+}
+
+#[tokio::test]
+async fn a_list_of_five_still_loads_and_starts_but_nothing_new_is_set_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_five_server_list(tmp.path());
+    let m = manager(tmp.path());
+    let list = m.list().await;
+    assert_eq!(list.len(), 5, "the longer list was cut");
+    for s in &list {
+        let up = m.start(&s.id).await.unwrap();
+        assert_eq!(up.state, "running", "{}", s.name);
+    }
+    m.stop_all_owned().await;
+    let more = m.setup("New", None, "root", "r@e.com", &pw(), None).await;
+    assert_eq!(code(more), "limit");
     assert_eq!(m.list().await.len(), 5);
+}
+
+#[tokio::test]
+async fn a_port_change_after_remove_is_not_found_and_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = manager(tmp.path());
+    let a = add(&m, "One").await;
+    let saved = Path::new(&a.data_dir).join("desktop.json");
+    let before = std::fs::read_to_string(&saved).unwrap();
+    m.remove(&a.id, false, "").await.unwrap();
+    assert_eq!(
+        code(m.set_port(&a.id, free_range_port()).await),
+        "not_found"
+    );
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), before);
+    assert!(!Path::new(&a.data_dir).join("desktop.json.tmp").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn set_port_and_remove_racing_never_deadlock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = std::sync::Arc::new(manager(tmp.path()));
+    for i in 0..6 {
+        let st = add(&m, &format!("R{i}")).await;
+        let (m1, m2) = (std::sync::Arc::clone(&m), std::sync::Arc::clone(&m));
+        let (id1, id2) = (st.id.clone(), st.id);
+        let port = free_range_port();
+        let both = async move {
+            let a = tokio::spawn(async move { m1.set_port(&id1, port).await });
+            let b = tokio::spawn(async move { m2.remove(&id2, false, "").await });
+            let _ = (a.await, b.await);
+        };
+        tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .unwrap_or_else(|_| panic!("deadlock on round {i}"));
+    }
+}
+
+#[tokio::test]
+async fn the_port_changes_only_while_stopped_and_to_a_free_unlisted_port() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = manager(tmp.path());
+    let a = add(&m, "One").await;
+    let b = add(&m, "Two").await;
+    let want = free_range_port();
+
+    assert_eq!(code(m.set_port("nope", want).await), "not_found");
+    assert_eq!(
+        code(m.set_port(&a.id, b.port.unwrap()).await),
+        "port_taken",
+        "another listed server's port"
+    );
+    let busy = TcpListener::bind(("127.0.0.1", free_range_port())).unwrap();
+    let busy_port = busy.local_addr().unwrap().port();
+    assert_eq!(code(m.set_port(&a.id, busy_port).await), "port_in_use");
+    drop(busy);
+    assert_eq!(code(m.set_port(&a.id, 0).await), "invalid_argument");
+
+    let st = m.set_port(&a.id, want).await.unwrap();
+    assert_eq!((st.port, st.state), (Some(want), "stopped"));
+    let saved = std::fs::read_to_string(Path::new(&a.data_dir).join("desktop.json")).unwrap();
+    assert!(saved.contains(&format!("\"port\":{want}")), "{saved}");
+    assert_eq!(m.status(&a.id).await.unwrap().port, Some(want));
+
+    let up = m.start(&a.id).await.unwrap();
+    assert_eq!(up.port, Some(want), "the server listens on the new port");
+    assert_eq!(code(m.set_port(&a.id, free_range_port()).await), "running");
+    m.stop_all_owned().await;
 }
 
 #[tokio::test]
@@ -168,7 +275,7 @@ async fn names_are_one_to_forty_plain_characters() {
 }
 
 #[tokio::test]
-async fn parallel_setups_stop_at_five() {
+async fn parallel_setups_stop_at_three() {
     let tmp = tempfile::tempdir().unwrap();
     let m = std::sync::Arc::new(manager(tmp.path()));
     let mut set = tokio::task::JoinSet::new();
@@ -187,12 +294,12 @@ async fn parallel_setups_stop_at_five() {
             Err(e) => panic!("{e}"),
         }
     }
-    assert_eq!((ok, limited), (5, 3));
+    assert_eq!((ok, limited), (3, 5));
     let mut ports: Vec<_> = m.list().await.iter().map(|s| s.port).collect();
-    assert_eq!(ports.len(), 5);
+    assert_eq!(ports.len(), 3);
     ports.sort_unstable();
     ports.dedup();
-    assert_eq!(ports.len(), 5, "two servers share a port");
+    assert_eq!(ports.len(), 3, "two servers share a port");
 }
 
 #[tokio::test]

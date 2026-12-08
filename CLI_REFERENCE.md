@@ -201,6 +201,9 @@ miss the GUI silently.
 (`{remote, ref, path, entries:[{name, path, kind: file|dir, size|null, oid}]}`);
 human output is `<type>\t<size>\t<path>` per entry. See `book/src/cli/remote.md`.
 
+`remote ping <url>` checks one server (GET `<origin>/healthz`, 3 s, 4 KiB of body at most; http(s) only). Any HTTP answer, 401 and 403 included, is reachable.
+`--machine` data: `{reachable, status?, version?, reason?}` with `reason` one of `refused|timeout|dns|tls|other`. Exit 0 either way; a folder path or other scheme is `invalid_args`.
+
 Report types are generated for TypeScript into `ui/src/api/generated/` by
 `cargo test -p mediagit-cli`.
 

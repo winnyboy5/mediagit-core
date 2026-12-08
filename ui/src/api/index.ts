@@ -101,6 +101,14 @@ export interface FoundServer {
   version: string | null
 }
 
+/** Answer of `remote_ping`. Any HTTP answer (401 and 403 too) is reachable. */
+export interface RemotePing {
+  reachable: boolean
+  status?: number
+  version?: string
+  reason?: 'refused' | 'timeout' | 'dns' | 'tls' | 'other'
+}
+
 /** Contract version this UI was written against (engine.rs CONTRACT_VERSION). */
 export const CONTRACT_VERSION = 1
 
@@ -419,6 +427,10 @@ export const api = {
   serverLocalLog: (id: string, lines: number) => rawInvoke<string>('server_local_log', { id, lines }),
   serverLocalSetNetwork: (id: string, enabled: boolean) =>
     rawInvoke<LocalServer>('server_local_set_network', { id, enabled }),
+  /** Stopped servers only. Refused: `running`, `port_in_use`, `port_taken` (another listed server), `not_found`. */
+  serverLocalSetPort: (id: string, port: number) => rawInvoke<LocalServer>('server_local_set_port', { id, port }),
+  /** Does the server at this address answer (3 s)? Runs `mediagit remote ping`. */
+  remotePing: (url: string) => rawInvoke<RemotePing>('remote_ping', { url }),
   /** What the remove dialog shows. */
   serverLocalInfo: (id: string) => rawInvoke<LocalServerInfo>('server_local_info', { id }),
   /** Stopped servers only. `deleteData` also deletes the folder and needs the name typed in `confirmName`. */

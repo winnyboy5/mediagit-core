@@ -13,7 +13,7 @@
 use serde_json::Value;
 use tauri::Manager;
 
-use super::admin::{SecretCmd, run, server_flag};
+use super::admin::{SecretCmd, run, server_flag, server_ok};
 use super::{invalid, plain_arg};
 use crate::engine::{Engine, EngineError, Secret};
 use crate::server_manager::{Found, LocalInfo, LocalStatus, Removed, ServerManager, StorageOpts};
@@ -217,6 +217,14 @@ pub(crate) fn key_revoke_argv(
     Ok(argv)
 }
 
+/// `remote ping -- <url>`: http(s) only; a folder path or a flag never reaches the CLI.
+pub(crate) fn ping_argv(url: &str) -> Result<Vec<String>, EngineError> {
+    if !server_ok(url) {
+        return Err(invalid("server address", url));
+    }
+    Ok(["remote", "ping", "--", url].map(str::to_owned).to_vec())
+}
+
 pub(crate) fn repos_list_argv(server: &str) -> Result<Vec<String>, EngineError> {
     base(&["remote", "repos", "list"], server)
 }
@@ -263,6 +271,16 @@ fn confirmed(confirm: bool) -> Result<(), EngineError> {
 
 async fn go_plain(engine: &Engine, argv: Vec<String>) -> Result<Value, EngineError> {
     run(engine, None, &SecretCmd::plain(argv)).await
+}
+
+/// Is the server at `url` answering? `{reachable, status?, version?, reason?}`; any HTTP
+/// answer is reachable. Runs `mediagit remote ping`; the desktop has no HTTP client.
+#[tauri::command]
+pub async fn remote_ping(
+    engine: tauri::State<'_, Engine>,
+    url: String,
+) -> Result<Value, EngineError> {
+    go_plain(&engine, ping_argv(&url)?).await
 }
 
 #[tauri::command]
@@ -506,6 +524,17 @@ pub async fn server_local_set_network(
     mgr.set_lan(&id, enabled).await
 }
 
+/// Move a stopped local server to another port. Errors: `running`, `port_taken` (another
+/// listed server), `port_in_use`, `not_found`.
+#[tauri::command]
+pub async fn server_local_set_port(
+    mgr: tauri::State<'_, ServerManager>,
+    id: String,
+    port: u16,
+) -> Result<LocalStatus, EngineError> {
+    mgr.set_port(&id, port).await
+}
+
 /// What the remove dialog shows: storage kind, repo count, folder size, data kept outside.
 #[tauri::command]
 pub async fn server_local_info(
@@ -577,6 +606,20 @@ mod tests {
             repos_list_argv(S).unwrap(),
             ["remote", "repos", "list", "--server=http://127.0.0.1:4100"]
         );
+        assert_eq!(
+            ping_argv("http://127.0.0.1:4100").unwrap(),
+            ["remote", "ping", "--", "http://127.0.0.1:4100"]
+        );
+        for u in [
+            "",
+            "C:\\repo",
+            "/srv/repo",
+            "--help",
+            "file:///x",
+            "ftp://x",
+        ] {
+            assert!(bad(ping_argv(u)), "{u:?}");
+        }
         assert!(bad(users_list_argv("")));
         assert!(bad(users_list_argv("ftp://x")));
         assert!(bad(users_list_argv("--server=x")));

@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   repoStatus: vi.fn(),
   allowRepo: vi.fn(),
   remoteList: vi.fn(),
+  remotePing: vi.fn().mockResolvedValue({ reachable: true, status: 200 }),
   remoteAdd: vi.fn(),
   remoteRename: vi.fn(),
   remoteSetUrl: vi.fn(),

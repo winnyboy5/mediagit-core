@@ -24,6 +24,8 @@ pub struct RemotesReport {
 pub struct RemoteReport {
     pub name: String,
     pub url: String,
+    /// Set only when the remote has its own push URL (`remote set-url --push`).
+    pub push_url: Option<String>,
 }
 
 /// One hosted repository (`remote repos`).
@@ -124,6 +126,135 @@ pub struct LsTreeEntryReport {
     pub oid: String,
 }
 
+/// `--machine` data for `remote ping`. A report: exit 0 either way.
+#[derive(Debug, Clone, Serialize)]
+pub struct PingReport {
+    pub reachable: bool,
+    /// HTTP status of the answer (any status means reachable).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// From the `/healthz` body when `service == "mediagit-server"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// `refused`, `timeout`, `dns`, `tls` or `other` when not reachable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+const PING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const PING_BODY_CAP: usize = 4096;
+
+fn ping_reason(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        return "timeout";
+    }
+    let mut chain = String::new();
+    let mut src: Option<&dyn std::error::Error> = Some(e);
+    while let Some(s) = src {
+        if let Some(io) = s.downcast_ref::<std::io::Error>()
+            && io.kind() == std::io::ErrorKind::ConnectionRefused
+        {
+            return "refused";
+        }
+        chain.push_str(&s.to_string().to_lowercase());
+        chain.push(' ');
+        src = s.source();
+    }
+    if chain.contains("refused") {
+        "refused"
+    } else if chain.contains("dns")
+        || chain.contains("resolve")
+        || chain.contains("lookup")
+        || chain.contains("no such host")
+        || chain.contains("name or service")
+    {
+        "dns"
+    } else if chain.contains("tls") || chain.contains("certificate") || chain.contains("handshake")
+    {
+        "tls"
+    } else {
+        "other"
+    }
+}
+
+async fn ping(url: &str) -> Result<()> {
+    let bad = || {
+        output::CodedError::new(
+            "invalid_args",
+            "ping needs a server address starting with http:// or https://",
+        )
+    };
+    let parsed = url::Url::parse(url).map_err(|_| bad())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(bad().into());
+    }
+    // Origin only: no userinfo, no path, nothing secret to print or send.
+    let origin = crate::repo::remote_origin(url).ok_or_else(bad)?;
+
+    mediagit_protocol::ensure_crypto_provider();
+    // A redirect is an answer, not something to chase (it could lead anywhere).
+    let mut builder = reqwest::Client::builder()
+        .timeout(PING_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none());
+    // A local server is never behind the user's proxy; remote hosts keep env proxies.
+    let host = url::Url::parse(&origin)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned));
+    if matches!(
+        host.as_deref(),
+        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
+    ) {
+        builder = builder.no_proxy();
+    }
+    let client = builder.build()?;
+    let report = match client.get(format!("{origin}/healthz")).send().await {
+        Err(e) => PingReport {
+            reachable: false,
+            status: None,
+            version: None,
+            reason: Some(ping_reason(&e)),
+        },
+        Ok(mut resp) => {
+            let status = resp.status().as_u16();
+            let mut body = Vec::with_capacity(PING_BODY_CAP);
+            // A body that stalls or breaks after the headers still proves the
+            // server answered, so read errors only end the read.
+            while body.len() < PING_BODY_CAP {
+                match resp.chunk().await {
+                    Ok(Some(c)) => body.extend_from_slice(&c),
+                    _ => break,
+                }
+            }
+            body.truncate(PING_BODY_CAP);
+            let version = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .filter(|v| v["service"] == "mediagit-server")
+                .and_then(|v| v["version"].as_str().map(str::to_owned));
+            PingReport {
+                reachable: true,
+                status: Some(status),
+                version,
+                reason: None,
+            }
+        }
+    };
+    if output::machine_mode() {
+        return output::emit_ok(&report);
+    }
+    match (&report.status, report.reason) {
+        (Some(s), _) => println!(
+            "{origin} answered ({s}){}",
+            report
+                .version
+                .as_ref()
+                .map(|v| format!(", mediagit-server {v}"))
+                .unwrap_or_default()
+        ),
+        (None, r) => println!("{origin} is not reachable ({})", r.unwrap_or("other")),
+    }
+    Ok(())
+}
+
 fn emit_remotes(config: &Config) -> Result<()> {
     let mut remotes: Vec<RemoteReport> = config
         .remotes
@@ -131,6 +262,8 @@ fn emit_remotes(config: &Config) -> Result<()> {
         .map(|(name, r)| RemoteReport {
             name: name.clone(),
             url: r.url.clone(),
+            // `remote add` stores the push URL too: only a different one is "its own".
+            push_url: r.push.clone().filter(|p| *p != r.url),
         })
         .collect();
     remotes.sort_by(|a, b| a.name.cmp(&b.name));
@@ -223,6 +356,14 @@ pub enum RemoteSubcommand {
     Repos {
         #[command(subcommand)]
         action: ReposAction,
+    },
+
+    /// Check whether a server answers (GET /healthz, 3 s). Any HTTP answer
+    /// counts as reachable, 401/403 included.
+    Ping {
+        /// Server address (http:// or https://)
+        #[arg(value_name = "URL")]
+        url: String,
     },
 
     /// Set URL for a remote
@@ -351,6 +492,7 @@ impl RemoteCmd {
             }
             RemoteSubcommand::SetUrl { name, url, push } => self.set_url(name, url, *push).await,
             RemoteSubcommand::Repos { action } => self.repos(action).await,
+            RemoteSubcommand::Ping { url } => ping(url).await,
         }
     }
 

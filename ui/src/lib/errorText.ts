@@ -1,5 +1,6 @@
 // One place that turns an engine error into words a person can act on.
 // The code is for logic only; it is never shown. The raw text goes under "Details".
+import { LOCAL_SERVER_LIMIT } from '@/lib/serverLimit'
 
 export interface ErrorView {
   /** Plain sentence(s): what happened and what to do next. */
@@ -55,7 +56,9 @@ const TABLE: Record<string, Entry> = {
   protocol: { text: 'The app and the MediaGit core did not understand each other. Restart the app and try again.', retry: true },
   start_failed: { text: 'The server could not start. Open Details to see why.', retry: true, own: true },
   setup_failed: { text: 'Setup did not finish. Check what you entered and try again.', retry: true, own: true },
-  limit: { text: 'You already have 5 local servers, the most this app keeps. Remove one to make room.', retry: false },
+  limit: { text: `You already have ${LOCAL_SERVER_LIMIT} local servers, the most this app makes. Remove one to make room.`, retry: false },
+  port_in_use: { text: 'The port is used by another program. Use Change port to pick another one.', retry: false },
+  port_taken: { text: 'Another server in your list uses that port. Choose another port.', retry: false },
   already_listed: { text: 'That server folder is already in the list.', retry: false },
   name_taken: { text: 'Another server already has that name. Pick a different name.', retry: false },
   not_server_folder: { text: 'That folder does not hold a MediaGit server. Pick the folder that has mediagit-server.toml in it.', retry: false },
@@ -83,6 +86,9 @@ function tidy(m: string, period = false): string {
 // Server reasons arrive without a final full stop.
 const REASONS = new Set(['conflict', 'request_rejected', 'not_signed_in'])
 
+/** What a busy port says, with its number. */
+export const portBusy = (port: number | string) => `Port ${port} is used by another program. Use Change port to pick another one.`
+
 export function plainError(code: string, message: string, details?: string | null): ErrorView {
   const raw = (message ?? '').trim()
   // CLI errors often lead with one plain sentence, then a blank line and terminal
@@ -95,6 +101,10 @@ export function plainError(code: string, message: string, details?: string | nul
   if (known) {
     retry = known.retry
     text = known.own && looksPlain(lead) ? tidy(lead, REASONS.has(code)) : known.text
+    if (code === 'port_in_use') {
+      const m = /\bport (\d{2,5})\b/i.exec(`${raw} ${details ?? ''}`)
+      if (m) text = portBusy(m[1]!)
+    }
     if (code === 'not_signed_in' && !/sign in/i.test(text)) text += ' Sign in and try again.'
   } else {
     // An unknown code: a short plain message is shown as it is, never the code.

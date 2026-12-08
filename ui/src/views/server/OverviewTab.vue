@@ -7,6 +7,7 @@ import {
   RefreshCw,
   Server,
   Square,
+  Star,
   Trash2,
   TriangleAlert,
 } from "lucide-vue-next";
@@ -16,7 +17,7 @@ import Checkbox from "@/components/Checkbox.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import SkeletonRows from "@/components/SkeletonRows.vue";
-import { MAX_LOCAL, useServerStore } from "@/stores/server";
+import { LOCAL_SERVER_LIMIT, useServerStore } from "@/stores/server";
 import FolderRow from "./FolderRow.vue";
 import RemoveServerDialog from "./RemoveServerDialog.vue";
 import { levelLabel } from "./roles";
@@ -26,6 +27,8 @@ const emit = defineEmits<{ new: [] }>();
 const server = useServerStore();
 const l = computed(() => server.local);
 const removeOpen = ref(false);
+const isDefault = computed(() => server.defaultServer === server.target.id);
+const toggleDefault = () => server.setDefault(isDefault.value ? null : server.target.id);
 
 // Network ----------------------------------------------------------------------
 const lan = computed({
@@ -78,7 +81,7 @@ const STATE = {
             >New local server…</Button
           >
           <p v-if="server.atLimit" class="muted small" data-testid="limit-note">
-            You have {{ MAX_LOCAL }} local servers, the most this app keeps. Remove one to make room.
+            You have {{ server.servers?.length }} local servers; the app makes up to {{ LOCAL_SERVER_LIMIT }}. Remove one to make room.
           </p>
         </EmptyState>
       </template>
@@ -87,6 +90,10 @@ const STATE = {
       <template v-else>
         <section class="card" aria-labelledby="loc-h" data-testid="local-card">
           <h2 id="loc-h">{{ l.name }}</h2>
+          <Button size="sm" :aria-pressed="isDefault" data-testid="default-star" @click="toggleDefault"
+            ><Star :size="14" aria-hidden="true" :fill="isDefault ? 'currentColor' : 'none'" />
+            Default server</Button
+          >
           <p class="state" :class="l.state" data-testid="local-state">
             <span class="dot" aria-hidden="true" />{{ STATE[l.state] }}
           </p>
@@ -127,6 +134,9 @@ const STATE = {
               :disabled="server.busy"
               @click="stopOpen = true"
               ><Square :size="16" aria-hidden="true" /> Stop server…</Button
+            >
+            <Button v-if="l.state === 'stopped'" :disabled="server.busy" @click="server.askPort(l.id)"
+              >Change port…</Button
             >
             <Button :disabled="server.busy" @click="removeOpen = true"
               ><Trash2 :size="16" aria-hidden="true" /> Remove server…</Button
@@ -188,6 +198,10 @@ const STATE = {
     <template v-else>
       <section class="card" aria-labelledby="rem-h" data-testid="remote-card">
         <h2 id="rem-h">{{ server.target.label }}</h2>
+        <Button size="sm" :aria-pressed="isDefault" data-testid="default-star" @click="toggleDefault"
+          ><Star :size="14" aria-hidden="true" :fill="isDefault ? 'currentColor' : 'none'" />
+          Default server</Button
+        >
         <dl class="kv">
           <dt>Address</dt>
           <dd class="inline">

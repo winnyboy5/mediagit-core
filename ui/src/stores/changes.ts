@@ -4,6 +4,7 @@ import { api, toApiError, type ApiError, type StatusReport } from '@/api'
 import type { FileStatus } from '@/components/StatusBadge.vue'
 import { buildTree, flatRows, flattenTree, type FileEntry, type Row, type TreeNode } from '@/lib/fileTree'
 import { load, save } from '@/lib/persist'
+import { takePendingPublish } from '@/lib/servers'
 import { includeAction, mergeChanges, ProgressJoin, tickOf } from '@/lib/staging'
 import { useOpsStore } from './ops'
 import { useRepoStore } from './repo'
@@ -265,6 +266,7 @@ export const useChangesStore = defineStore('changes', () => {
     busy.value = 'commit'
     error.value = null
     preview.value = null
+    let publishNow = false
     try {
       await ops.track(
         { kind: 'commit', bannered: true, label: `Save version "${text.split('\n')[0]!.slice(0, 40)}"`, retry: () => void commit() },
@@ -283,12 +285,19 @@ export const useChangesStore = defineStore('changes', () => {
         Object.assign(commitForm, NO_COMMIT_OPTS)
         message.value = ''
         clearSelection()
+        publishNow = takePendingPublish(root)
       }
     } catch (e) {
       error.value = toApiError(e)
     } finally {
       busy.value = null
       await repo.refresh()
+    }
+    // A repository made with "Share on a server": the first saved version also goes to that server.
+    if (publishNow && repo.path === root) {
+      const sync = (await import('./sync')).useSyncStore()
+      if (!sync.loaded) await sync.refresh()
+      void sync.publish()
     }
   }
 

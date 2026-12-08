@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { FolderOpen } from 'lucide-vue-next'
 import { toApiError, type StorageOpts } from '@/api'
 import Button from '@/components/Button.vue'
+import Checkbox from '@/components/Checkbox.vue'
 import Dialog from '@/components/Dialog.vue'
 import TextField from '@/components/TextField.vue'
 import { passwordError, storageMissing, usernameError } from '@/lib/errorText'
@@ -20,6 +21,7 @@ const admin = ref('')
 const email = ref('')
 const pass = ref('')
 const again = ref('')
+const asDefault = ref(true)
 const storage = ref<StorageOpts>({ kind: 'filesystem' })
 
 const taken = (n: string) => !!server.servers?.some((s) => s.name.toLowerCase() === n.trim().toLowerCase())
@@ -61,6 +63,7 @@ watch(open, (o) => {
     name.value = suggest()
     folder.value = folderError.value = undefined
     admin.value = email.value = ''
+    asDefault.value = !server.defaultServer
     server.actionError = null
   }
 })
@@ -82,7 +85,7 @@ async function setUp() {
   const st = storage.value.kind === 'filesystem' ? undefined : { ...storage.value }
   pass.value = again.value = ''
   storage.value = { kind: 'filesystem' }
-  if (await server.setUp(name.value.trim(), folder.value, admin.value, email.value, pw, st)) {
+  if (await server.setUp(name.value.trim(), folder.value, admin.value, email.value, pw, st, asDefault.value)) {
     made = true
     open.value = false
   }
@@ -110,6 +113,7 @@ async function setUp() {
       <TextField v-model="pass" label="Password" type="password" hint="At least 8 characters." :error="passwordError(pass)" />
       <TextField v-model="again" label="Repeat password" type="password" :error="mismatch" />
       <StorageFields v-model="storage" />
+      <Checkbox v-model="asDefault" label="Use as default server" />
       <p v-if="server.actionError" class="err" role="alert">{{ server.actionError.message }}</p>
     </form>
     <template #footer>

@@ -17,6 +17,9 @@ export function errorAction(code: string, retry?: () => void): ErrorAction | und
       return { label: 'Set name and email', run: () => (identityRequest.value = { retry }) }
     case 'no_upstream':
       return { label: 'Publish branch', run: () => void import('@/stores/sync').then((m) => m.useSyncStore().publish()) }
+    case 'port_in_use':
+    case 'port_taken':
+      return { label: 'Change port…', run: () => void import('@/stores/server').then((m) => { const st = m.useServerStore(); st.askPort(st.startFailedId) }) }
     case 'remote_missing':
       return { label: 'Add remote', run: () => void import('@/router').then((m) => m.router.push('/branches/sync')) }
   }

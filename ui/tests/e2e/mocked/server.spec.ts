@@ -225,7 +225,7 @@ test.describe('Server: Overview, this computer', () => {
   test('start failure shows the reason', async ({ page }) => {
     await boot(page, { server_local_list: [status('stopped')], server_local_start: { __error: { code: 'port_in_use', message: 'port 4100 is used by another program' } } })
     await page.getByRole('button', { name: 'Start server' }).click()
-    await expect(page.getByRole('alert')).toContainText('port 4100 is used by another program')
+    await expect(page.getByRole('alert')).toContainText('Port 4100 is used by another program')
     await expect(page.getByTestId('local-state')).toHaveText('Stopped')
     await expectNoAxeViolations(page)
   })
@@ -710,7 +710,7 @@ test.describe('Server: several local servers', () => {
     const five = [A('stopped'), B(), srv('c3', 'Cut', 4102), srv('d4', 'Dailies', 4103), srv('e5', 'Edit', 4104)]
     await boot(page, { server_local_list: five })
     await page.getByRole('button', { name: 'Add server…' }).click()
-    const item = page.getByRole('menuitem', { name: /New local server… \(5 of 5 in use\)/ })
+    const item = page.getByRole('menuitem', { name: /New local server… \(5 of 3 in use\)/ })
     await expect(item).toHaveAttribute('data-disabled', '')
     await expectNoAxeViolations(page)
     await page.keyboard.press('Escape')

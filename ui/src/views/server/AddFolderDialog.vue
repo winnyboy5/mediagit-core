@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Button from '@/components/Button.vue'
+import Checkbox from '@/components/Checkbox.vue'
 import Dialog from '@/components/Dialog.vue'
 import TextField from '@/components/TextField.vue'
 import { baseName } from '@/lib/persist'
@@ -11,6 +12,7 @@ const open = defineModel<boolean>('open', { default: false })
 const props = defineProps<{ folder: string }>()
 const server = useServerStore()
 const name = ref('')
+const asDefault = ref(true)
 
 const nameError = computed(() => {
   if (name.value.trim().length > 40) return 'Use 40 characters or fewer'
@@ -24,12 +26,13 @@ watch(open, (o) => {
     return
   }
   name.value = baseName(props.folder).slice(0, 40)
+  asDefault.value = !server.defaultServer
   server.actionError = null
 })
 
 async function add() {
   if (!name.value.trim() || nameError.value || server.busy) return
-  if (await server.adopt(props.folder, name.value.trim())) open.value = false
+  if (await server.adopt(props.folder, name.value.trim(), asDefault.value)) open.value = false
 }
 </script>
 
@@ -38,6 +41,7 @@ async function add() {
     <form id="adopt-form" class="form" autocomplete="off" @submit.prevent="add">
       <p class="path mono" data-testid="adopt-folder">{{ folder }}</p>
       <TextField v-model="name" label="Name" hint="How it shows in the server list." :error="nameError" />
+      <Checkbox v-model="asDefault" label="Use as default server" />
       <p v-if="server.actionError" class="err" role="alert">{{ server.actionError.message }}</p>
     </form>
     <template #footer>

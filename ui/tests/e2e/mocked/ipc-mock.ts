@@ -171,6 +171,9 @@ export function healthy(extra: Record<string, unknown> = {}): Record<string, unk
     // App preloads these on repo open for the section counts.
     tag_list: { tags: [] },
     stash_list: { stashes: [] },
+    // Every server answers and none is local unless a test says so.
+    remote_ping: { reachable: true, status: 200 },
+    server_local_list: [],
     ...extra,
   }
 }

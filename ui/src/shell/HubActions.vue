@@ -4,6 +4,7 @@ import { computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import Button from '@/components/Button.vue'
+import ServerChip from './ServerChip.vue'
 import { useRepoStore } from '@/stores/repo'
 import { useSyncStore } from '@/stores/sync'
 
@@ -36,21 +37,33 @@ function send() {
 </script>
 
 <template>
-  <div class="acts" role="group" aria-label="Share work">
+  <div class="acts">
+    <ServerChip />
+    <div class="btns" role="group" aria-label="Share work">
     <Button :disabled="sync.busy || none" :variant="behind > 0 && ahead === 0 ? 'primary' : 'secondary'" @click="sync.run('pull')">
       <ArrowDown :size="16" aria-hidden="true" /> Get latest<span v-if="behind" class="n"> {{ behind }}</span>
     </Button>
     <Button :disabled="sync.busy || none || sync.pushDeleteNeedsName" :variant="ahead > 0 ? 'primary' : 'secondary'" @click="send">
       <ArrowUp :size="16" aria-hidden="true" /> {{ unpublished ? 'Publish branch' : 'Send' }}<span v-if="ahead" class="n"> {{ ahead }}</span>
     </Button>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.acts {
+.btns {
   display: flex;
   flex: none;
   gap: var(--space-2);
+}
+/* The server chip gives way first when a transfer pill needs the room. */
+.acts {
+  display: flex;
+  /* Shrinks well before the section tabs: the server name truncates first. */
+  flex: 0 20 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .n {
   font-weight: 600;

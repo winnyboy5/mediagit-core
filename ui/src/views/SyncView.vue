@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowUp, Cloud, Download, Ellipsis, Plus, RefreshCw, Upload } from 'lucide-vue-next'
 import AlertDialog from '@/components/AlertDialog.vue'
 import Button from '@/components/Button.vue'
@@ -12,13 +13,14 @@ import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import IconButton from '@/components/IconButton.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
+import ServerPicker from '@/components/ServerPicker.vue'
 import Select from '@/components/Select.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import TextField from '@/components/TextField.vue'
 import TransferStats from '@/components/TransferStats.vue'
 import { errorAction } from '@/lib/errorActions'
 import { refNameError } from '@/lib/inspect'
-import { timeAgo } from '@/lib/persist'
+import { baseName, timeAgo } from '@/lib/persist'
 import { etaOf, primaryBar, rateOf, useOpsStore } from '@/stores/ops'
 import { useRepoStore } from '@/stores/repo'
 import { useSyncStore, type TransferKind } from '@/stores/sync'
@@ -26,7 +28,19 @@ import { useSyncStore, type TransferKind } from '@/stores/sync'
 const sync = useSyncStore()
 const repo = useRepoStore()
 const ops = useOpsStore()
+const route = useRoute()
+const router = useRouter()
 onMounted(() => void sync.refresh())
+// "Publish…" in the top bar lands here with the Add remote form open (also when Sync is already showing).
+watch(
+  () => route.query.add,
+  (v) => {
+    if (!v) return
+    void router.replace({ path: route.path })
+    openAdd()
+  },
+  { immediate: true },
+)
 
 const firstLoad = computed(() => !sync.loaded && !sync.error)
 const up = computed(() => repo.status?.branch.upstream ?? null)
@@ -68,6 +82,7 @@ function openAdd() {
   sync.actionError = null
   addOpen.value = true
 }
+const repoBase = computed(() => baseName(repo.path ?? ''))
 const fetchNow = ref(false)
 const token = ref('')
 const canAdd = computed(() => !!name.value && !!url.value && !nameError.value && !urlError.value && !sync.busy)
@@ -309,7 +324,7 @@ function go(kind: TransferKind) {
     <Dialog v-model:open="addOpen" title="Add remote" description="The address your team shares versions through.">
       <form id="add-remote" class="form" @submit.prevent="add">
         <TextField v-model="name" label="Name" placeholder="origin" :error="nameError" mono />
-        <TextField v-model="url" label="Address" placeholder="https://mediagit.studio.example/hero-film" :error="urlError" mono />
+        <ServerPicker v-model="url" :default-name="repoBase" :typed-error="urlError" />
         <MoreOptions data-testid="remote-more">
           <OptionCheck v-model="fetchNow" label="Fetch right after adding" flag="--fetch" />
           <TextField
@@ -341,7 +356,7 @@ function go(kind: TransferKind) {
 
     <Dialog v-model:open="urlOpen" :title="`Change address of ${target?.name ?? ''}`" description="Where this remote lives.">
       <form id="seturl-remote" class="form" @submit.prevent="setUrl">
-        <TextField v-model="newUrl" label="Address" :error="newUrlError" mono />
+        <ServerPicker v-model="newUrl" :default-name="repoBase" :typed-error="newUrlError" />
         <MoreOptions data-testid="url-more">
           <OptionCheck v-model="pushOnly" label="Only where versions are sent" hint="Fetching keeps using the old address." flag="--push" />
         </MoreOptions>

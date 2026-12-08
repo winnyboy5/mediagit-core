@@ -531,6 +531,8 @@ pub fn run() {
             commands::server_admin::server_local_stop,
             commands::server_admin::server_local_log,
             commands::server_admin::server_local_set_network,
+            commands::server_admin::server_local_set_port,
+            commands::server_admin::remote_ping,
             commands::server_admin::server_local_info,
             commands::server_admin::server_local_remove,
             commands::server_admin::server_local_discover,

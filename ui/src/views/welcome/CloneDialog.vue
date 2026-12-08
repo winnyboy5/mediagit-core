@@ -7,6 +7,7 @@ import ErrorState from '@/components/ErrorState.vue'
 import MoreOptions from '@/components/MoreOptions.vue'
 import { refNameError } from '@/lib/inspect'
 import ProgressBar from '@/components/ProgressBar.vue'
+import ServerPicker from '@/components/ServerPicker.vue'
 import TextField from '@/components/TextField.vue'
 import TransferStats from '@/components/TransferStats.vue'
 import { baseName } from '@/lib/persist'
@@ -67,7 +68,7 @@ async function submit() {
 <template>
   <Dialog v-model:open="open" title="Clone repository" description="Download a repository and all its history to this computer.">
     <form v-if="!running" class="form" @submit.prevent="submit">
-      <TextField v-model="url" label="Repository URL" placeholder="https://mediagit.studio.example/hero-film" :error="urlError" mono />
+      <ServerPicker v-model="url" typed-label="Repository URL" :typed-error="urlError" />
       <div class="dest">
         <TextField v-model="dest" label="Save into" placeholder="D:\Projects\hero-film" mono />
         <Button @click="browse">Browse…</Button>

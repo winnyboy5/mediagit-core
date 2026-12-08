@@ -35,8 +35,9 @@ pub const SERVER_DIR_ENV: &str = "MEDIAGIT_DESKTOP_SERVER_DIR";
 /// Override for the server binary path (tests, dev against another build).
 pub const SERVER_PATH_ENV: &str = "MEDIAGIT_DESKTOP_SERVER";
 
-/// Most servers the list may hold.
-pub const MAX_SERVERS: usize = 5;
+/// Most servers a new setup or adopt may bring the list to. A longer list that was saved
+/// under an older limit is never cut; it just takes no new server.
+pub const MAX_SERVERS: usize = 3;
 /// Longest server name, in characters.
 const NAME_MAX: usize = 40;
 /// How long a started server has to answer `/healthz`.
@@ -433,6 +434,31 @@ impl ServerManager {
     /// Listen on the network (`true`) or this computer only. Only while stopped.
     pub async fn set_lan(&self, id: &str, lan: bool) -> Result<LocalStatus, EngineError> {
         self.get(id).await?.set_lan(lan).await
+    }
+
+    /// Move a stopped server to another port: not one a listed server has, not one in use.
+    pub async fn set_port(&self, id: &str, port: u16) -> Result<LocalStatus, EngineError> {
+        if port == 0 {
+            return Err(EngineError::InvalidArgument("bad port".into()));
+        }
+        let srv = self.get(id).await?;
+        // Lock order everywhere: `starting`, then the list (as `remove` and `start`).
+        let _starting = srv.starting.lock().await;
+        if srv.removed.load(Ordering::SeqCst) {
+            return Err(err("not_found", "no such server"));
+        }
+        // The list stays locked to the write: two calls cannot take the same port.
+        let list = self.servers.lock().await;
+        if matches!(srv.status().await.state, "running" | "elsewhere") {
+            return Err(err("running", "stop the server before changing this"));
+        }
+        if list
+            .iter()
+            .any(|s| s.entry.id != id && s.saved().is_some_and(|v| v.port == port))
+        {
+            return Err(err("port_taken", "another server already uses that port"));
+        }
+        srv.set_port(port).await
     }
 
     /// The last `n` lines a server printed.
@@ -860,6 +886,23 @@ impl LocalServer {
         Ok(self.status().await)
     }
 
+    async fn set_port(&self, port: u16) -> Result<LocalStatus, EngineError> {
+        let mut saved = self
+            .saved()
+            .ok_or_else(|| err("needs_setup", "set up the local server first"))?;
+        let host = if saved.lan { "0.0.0.0" } else { "127.0.0.1" };
+        // Same check `start` makes: something that is not this server holds the port.
+        if TcpListener::bind((host, port)).await.is_err() {
+            return Err(err(
+                "port_in_use",
+                format!("port {port} is used by another program"),
+            ));
+        }
+        saved.port = port;
+        write_saved(&self.entry.folder, &saved)?;
+        Ok(self.status().await)
+    }
+
     fn log_tail(&self, n: usize) -> String {
         let text = std::fs::read_to_string(self.log_path()).unwrap_or_default();
         last_lines(&text, n)
@@ -944,7 +987,9 @@ fn write_list_entries<E: Serialize>(app_data: &Path, entries: &E) -> Result<(), 
 
 fn write_saved(folder: &Path, saved: &Saved) -> Result<(), EngineError> {
     let json = serde_json::to_vec(saved).map_err(|e| err("io", e.to_string()))?;
-    std::fs::write(folder.join("desktop.json"), json).map_err(|e| io(&e))
+    let tmp = folder.join("desktop.json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| io(&e))?;
+    std::fs::rename(&tmp, folder.join("desktop.json")).map_err(|e| io(&e))
 }
 
 /// Short random hex id for which `taken` is false.

@@ -9,6 +9,7 @@ import { router } from '@/router'
 import { useMergeStore } from './merge'
 import { useOpsStore, type OpKind } from './ops'
 import { useRepoStore } from './repo'
+import { useServerStore } from './server'
 
 const KEY = 'mg.lastsync'
 /** The Sync page shows a failed transfer in its own banner, with the same action button. */
@@ -23,6 +24,7 @@ const LABEL: Record<TransferKind, string> = { fetch: 'Fetch', pull: 'Get latest'
 export const useSyncStore = defineStore('sync', () => {
   const repo = useRepoStore()
   const ops = useOpsStore()
+  const server = useServerStore()
   const toast = useToast()
 
   const remotes = shallowRef<RemoteReport[]>([])
@@ -48,7 +50,18 @@ export const useSyncStore = defineStore('sync', () => {
   })
   const active = computed(() => ops.running.find((o) => TRANSFERS.includes(o.kind)))
   const last = computed(() => (repo.path ? (lastSync.value[repo.path] ?? null) : null))
-  const busy = computed(() => editing.value || !!active.value)
+  /** Checking or starting the server before a transfer. */
+  const preflighting = ref(false)
+  const working = computed(() => editing.value || !!active.value || preflighting.value)
+  /** Buttons stay off while a transfer runs, a remote is edited, or the server is being checked or started. */
+  const busy = computed(() => working.value || server.gating)
+  /** The address of the main remote (`remote`): what the top bar chip shows and what Send / Get latest talk to. */
+  const mainUrl = computed(() => remotes.value.find((r) => r.name === remote.value)?.url ?? null)
+  /** Where Send goes: the remote's own send address when it has one, else its address. The chip shows this one. */
+  const sendUrl = computed(() => {
+    const r = remotes.value.find((x) => x.name === remote.value)
+    return r ? (r.push_url ?? r.url) : null
+  })
 
   async function refresh() {
     if (!repo.path) return
@@ -124,13 +137,24 @@ export const useSyncStore = defineStore('sync', () => {
   const pushDeleteNeedsName = computed(() => form.push.delete && !form.push.refspecs.trim())
 
   async function run(kind: TransferKind, confirmed = false, publish?: string) {
-    if (!repo.path || busy.value) return false
+    if (!repo.path || working.value || server.gating) return false
     const root = repo.path
     const target = remote.value
     // Frozen now: the form may change while the transfer runs, and a retry repeats what was asked.
     const opts = publish ? { refspecs: [publish], setUpstream: true } : transferOpts(kind as 'push', form, confirmed)
     actionError.value = null
     stopped.value = null
+    // A stopped local server is started first (after asking); a server that does not answer stops the transfer here.
+    preflighting.value = true
+    try {
+      const gate = await server.preflight(kind === 'push' ? sendUrl.value : mainUrl.value, kind === 'push' ? 'send' : kind === 'pull' ? 'get' : 'fetch')
+      if (!gate.ok) {
+        if (gate.reason !== 'cancelled') actionError.value = gate.error ?? null
+        return false
+      }
+    } finally {
+      preflighting.value = false
+    }
     let id = ''
     const cancel = () => api.cancelOp(id)
     try {
@@ -189,5 +213,5 @@ export const useSyncStore = defineStore('sync', () => {
     },
   )
 
-  return { remotes, remote, chosen, loaded, loading, error, actionError, stopped, active, busy, last, refresh, form, detail, pushNeedsConfirm, confirmPushOpen, pushDeleteNeedsName, addRemote, removeRemote, renameRemote, setRemoteUrl, showRemote, run, publish }
+  return { remotes, remote, mainUrl, sendUrl, chosen, loaded, loading, error, actionError, stopped, active, busy, last, refresh, form, detail, pushNeedsConfirm, confirmPushOpen, pushDeleteNeedsName, addRemote, removeRemote, renameRemote, setRemoteUrl, showRemote, run, publish }
 })

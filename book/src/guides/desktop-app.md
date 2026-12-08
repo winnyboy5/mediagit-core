@@ -109,7 +109,7 @@ The server listens on this computer only. Tick **Let other computers on my netwo
 
 **Several local servers**
 
-You can list up to 5 local servers. Each one has its own name, folder, storage and port. The app stops every server it started when you quit.
+You can list up to 3 local servers (a longer list from an older version is kept, but takes no new server). Each one has its own name, folder, storage and port. The app stops every server it started when you quit.
 
 - **New local server…** makes another one, as above.
 - **Add server folder…** lists a folder that already holds a MediaGit server (it has a `mediagit-server.toml`), for example one you made with the command line. You can then start, stop and manage it here. Your files are not changed.
