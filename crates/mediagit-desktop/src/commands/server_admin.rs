@@ -16,7 +16,7 @@ use tauri::Manager;
 use super::admin::{SecretCmd, run, server_flag};
 use super::{invalid, plain_arg};
 use crate::engine::{Engine, EngineError, Secret};
-use crate::server_manager::{LocalStatus, ServerManager, StorageOpts};
+use crate::server_manager::{Found, LocalInfo, LocalStatus, Removed, ServerManager, StorageOpts};
 
 // ---------------------------------------------------------------------------
 // argv builders (pure, unit-tested)
@@ -429,65 +429,110 @@ pub async fn server_repo_delete(
 
 // -- local server lifecycle --------------------------------------------------
 
+/// Every local server with its state.
 #[tauri::command]
-pub async fn server_local_status(
+pub async fn server_local_list(
     mgr: tauri::State<'_, ServerManager>,
-) -> Result<LocalStatus, EngineError> {
-    Ok(mgr.status().await)
+) -> Result<Vec<LocalStatus>, EngineError> {
+    Ok(mgr.list().await)
 }
 
-/// First run: create the config and the first admin (password on stdin only).
+/// Create a local server: name, folder (default under app data), first admin (password on
+/// stdin only) and storage.
 #[tauri::command]
 pub async fn server_local_setup(
     mgr: tauri::State<'_, ServerManager>,
+    name: String,
+    folder: Option<String>,
     username: String,
     email: String,
     password: String,
     storage: Option<StorageOpts>,
 ) -> Result<LocalStatus, EngineError> {
     let password = Secret::new(password)?;
-    mgr.setup(&username, &email, &password, storage.as_ref())
-        .await
+    mgr.setup(
+        &name,
+        folder.as_deref(),
+        &username,
+        &email,
+        &password,
+        storage.as_ref(),
+    )
+    .await
+}
+
+/// List a folder holding `mediagit-server.toml` (made by the CLI, or removed from the list).
+#[tauri::command]
+pub async fn server_local_adopt(
+    mgr: tauri::State<'_, ServerManager>,
+    folder: String,
+    name: String,
+) -> Result<LocalStatus, EngineError> {
+    mgr.adopt(&folder, &name).await
 }
 
 #[tauri::command]
 pub async fn server_local_start(
     mgr: tauri::State<'_, ServerManager>,
+    id: String,
 ) -> Result<LocalStatus, EngineError> {
-    mgr.start().await
+    mgr.start(&id).await
 }
 
 #[tauri::command]
 pub async fn server_local_stop(
     mgr: tauri::State<'_, ServerManager>,
+    id: String,
 ) -> Result<LocalStatus, EngineError> {
-    mgr.stop().await
+    mgr.stop(&id).await
 }
 
 #[tauri::command]
 pub async fn server_local_log(
     mgr: tauri::State<'_, ServerManager>,
+    id: String,
     lines: usize,
 ) -> Result<String, EngineError> {
-    Ok(mgr.log_tail(lines.clamp(1, 500)))
+    mgr.log_tail(&id, lines.clamp(1, 500)).await
 }
 
-/// Network access for the local server: on needs auth (always on for a server set up here).
+/// Network access for a local server: on needs auth (always on for a server set up here).
 #[tauri::command]
 pub async fn server_local_set_network(
     mgr: tauri::State<'_, ServerManager>,
+    id: String,
     enabled: bool,
 ) -> Result<LocalStatus, EngineError> {
-    mgr.set_lan(enabled).await
+    mgr.set_lan(&id, enabled).await
 }
 
-/// Move the local server to another folder (`path` omitted = the default). Stopped server only.
+/// What the remove dialog shows: storage kind, repo count, folder size, data kept outside.
 #[tauri::command]
-pub async fn server_local_set_folder(
+pub async fn server_local_info(
     mgr: tauri::State<'_, ServerManager>,
-    path: Option<String>,
-) -> Result<LocalStatus, EngineError> {
-    mgr.set_folder(path.as_deref()).await
+    id: String,
+) -> Result<LocalInfo, EngineError> {
+    mgr.info(&id).await
+}
+
+/// Remove a stopped server from the list; `delete_data` also deletes its folder and needs the
+/// server name typed back in `confirm_name`.
+#[tauri::command]
+pub async fn server_local_remove(
+    mgr: tauri::State<'_, ServerManager>,
+    id: String,
+    delete_data: bool,
+    confirm_name: String,
+) -> Result<Removed, EngineError> {
+    mgr.remove(&id, delete_data, &confirm_name).await
+}
+
+/// Servers answering on this computer that are not in the list.
+#[tauri::command]
+pub async fn server_local_discover(
+    mgr: tauri::State<'_, ServerManager>,
+) -> Result<Vec<Found>, EngineError> {
+    Ok(mgr.discover().await)
 }
 
 /// Check storage credentials with a throwaway write, read and delete. Returns `{ok, error?}`.
@@ -499,9 +544,9 @@ pub async fn server_storage_test(
     mgr.storage_test(&storage).await
 }
 
-/// Stop the owned server when the app exits.
+/// Stop every owned server when the app exits.
 pub async fn stop_on_exit(app: &tauri::AppHandle) {
-    app.state::<ServerManager>().stop_owned().await;
+    app.state::<ServerManager>().stop_all_owned().await;
 }
 
 #[cfg(test)]

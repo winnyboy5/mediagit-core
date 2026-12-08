@@ -1,16 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { LocalServerStatus } from '@/api'
+import type { LocalServer } from '@/api'
 
 const api = vi.hoisted(() => ({
   remoteList: vi.fn(),
-  serverLocalStatus: vi.fn(),
+  serverLocalList: vi.fn(),
+  serverLocalAdopt: vi.fn(),
+  serverLocalInfo: vi.fn(),
+  serverLocalRemove: vi.fn(),
+  serverLocalDiscover: vi.fn(),
+  authRun: vi.fn(),
   serverLocalSetup: vi.fn(),
   serverLocalStart: vi.fn(),
   serverLocalStop: vi.fn(),
   serverLocalLog: vi.fn(),
   serverLocalSetNetwork: vi.fn(),
-  serverLocalSetFolder: vi.fn(),
   serverStorageTest: vi.fn(),
   serverWhoami: vi.fn(),
   serverLogin: vi.fn(),
@@ -34,10 +38,12 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api', async (orig) => ({ ...(await orig<typeof import('@/api')>()), api }))
 
 import { useToast } from '@/components/useToast'
-import { LOCAL, originOf, useServerStore } from '@/stores/server'
+import { MAX_LOCAL, NEW, originOf, useServerStore } from '@/stores/server'
 
 const URL_ = 'http://127.0.0.1:4100'
-const status = (over: Partial<LocalServerStatus> = {}): LocalServerStatus => ({
+const status = (over: Partial<LocalServer> = {}): LocalServer => ({
+  id: 'a1',
+  name: 'Studio',
   state: 'running',
   url: URL_,
   port: 4100,
@@ -77,8 +83,8 @@ describe('originOf', () => {
 })
 
 describe('targets', () => {
-  it('lists this computer first, then the open repository remotes and saved servers, once each', async () => {
-    api.serverLocalStatus.mockResolvedValue(status({ state: 'stopped' }))
+  it('lists local servers by name first, then the always-present new entry, then the open repository remotes and saved servers, once each', async () => {
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' })])
     const repo = (await import('@/stores/repo')).useRepoStore()
     repo.path = '/repos/hero'
     api.remoteList.mockResolvedValue({ remotes: [{ name: 'origin', url: 'https://a.example/hero' }, { name: 'b', url: 'https://a.example/other' }] })
@@ -86,13 +92,13 @@ describe('targets', () => {
     await s.init()
     expect(s.addServer('https://b.example/whatever')).toBe(true)
     expect(s.addServer('https://a.example')).toBe(true)
-    expect(s.targets.map((t) => t.id)).toEqual([LOCAL, 'https://a.example', 'https://b.example'])
+    expect(s.targets.map((t) => t.id)).toEqual(['local:a1', NEW, 'https://a.example', 'https://b.example'])
     expect(JSON.parse(localStorage.getItem('mg.servers')!)).toEqual(['https://b.example'])
     expect(s.addServer('not a url')).toBe(false)
   })
 
   it('local has no address to talk to unless a server is up', async () => {
-    api.serverLocalStatus.mockResolvedValue(status({ state: 'stopped' }))
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' })])
     const s = useServerStore()
     await s.init()
     expect(s.url).toBeNull()
@@ -101,35 +107,60 @@ describe('targets', () => {
 })
 
 describe('local server', () => {
-  it('first run: sets up, starts, then signs the admin in; the password is only an argument', async () => {
-    api.serverLocalStatus.mockResolvedValue(status({ state: 'not_set_up', url: null, port: null, pid: null }))
+  it('new server: sets up, starts, selects it, then signs the admin in; the password is only an argument', async () => {
+    api.serverLocalList.mockResolvedValue([])
     const s = useServerStore()
     await s.init()
+    expect(s.selected).toBe(NEW)
     api.serverLocalSetup.mockResolvedValue(status({ state: 'stopped' }))
     api.serverLocalStart.mockResolvedValue(status())
     api.serverLogin.mockResolvedValue(who('admin'))
     api.serverWhoami.mockResolvedValue(who('admin'))
-    api.serverLocalStatus.mockResolvedValue(status())
-    expect(await s.setUp('root', 'r@x.io', 'pw-1')).toBe(true)
-    expect(api.serverLocalSetup).toHaveBeenCalledWith('root', 'r@x.io', 'pw-1', undefined)
+    api.serverLocalList.mockResolvedValue([status()])
+    expect(await s.setUp('Studio', undefined, 'root', 'r@x.io', 'pw-1')).toBe(true)
+    expect(api.serverLocalSetup).toHaveBeenCalledWith('Studio', undefined, 'root', 'r@x.io', 'pw-1', undefined)
+    expect(api.serverLocalStart).toHaveBeenCalledWith('a1')
     expect(api.serverLogin).toHaveBeenCalledWith(URL_, 'root', 'pw-1')
+    expect(s.selected).toBe('local:a1')
     expect(s.access).toBe('admin')
     expect(JSON.stringify(s.$state)).not.toContain('pw-1')
   })
 
   it('cloud storage: options go to setup in one call; no secret stays in the store', async () => {
-    api.serverLocalStatus.mockResolvedValue(status({ state: 'not_set_up', url: null, port: null, pid: null }))
+    api.serverLocalList.mockResolvedValue([])
     const s = useServerStore()
     await s.init()
     api.serverLocalSetup.mockResolvedValue(status({ state: 'stopped' }))
     api.serverLocalStart.mockResolvedValue(status())
     api.serverLogin.mockResolvedValue(who('admin'))
     api.serverWhoami.mockResolvedValue(who('admin'))
-    api.serverLocalStatus.mockResolvedValue(status())
+    api.serverLocalList.mockResolvedValue([status()])
     const storage = { kind: 's3' as const, bucket: 'media', access_key_id: 'AKIA-secret-id', secret_access_key: 'sk-very-secret' }
-    expect(await s.setUp('root', 'r@x.io', 'pw-1', storage)).toBe(true)
-    expect(api.serverLocalSetup).toHaveBeenCalledWith('root', 'r@x.io', 'pw-1', storage)
+    expect(await s.setUp('Studio', '/media/srv', 'root', 'r@x.io', 'pw-1', storage)).toBe(true)
+    expect(api.serverLocalSetup).toHaveBeenCalledWith('Studio', '/media/srv', 'root', 'r@x.io', 'pw-1', storage)
     expect(JSON.stringify(s.$state)).not.toMatch(/sk-very-secret|AKIA-secret-id/)
+  })
+
+  it('a refused setup (name taken, limit) returns false and keeps the reason for the form', async () => {
+    api.serverLocalList.mockResolvedValue([status()])
+    const s = useServerStore()
+    await s.init()
+    api.serverLocalSetup.mockRejectedValue({ code: 'name_taken', message: 'another server has that name' })
+    expect(await s.setUp('Studio', undefined, 'root', 'r@x.io', 'pw-1')).toBe(false)
+    expect(s.actionError?.code).toBe('name_taken')
+    expect(api.serverLocalStart).not.toHaveBeenCalled()
+  })
+
+  it('a start that fails after setup keeps the new server and says why', async () => {
+    api.serverLocalList.mockResolvedValue([])
+    const s = useServerStore()
+    await s.init()
+    api.serverLocalSetup.mockResolvedValue(status({ state: 'stopped' }))
+    api.serverLocalStart.mockRejectedValue({ code: 'port_in_use', message: 'port 4100 is used by another program' })
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' })])
+    expect(await s.setUp('Studio', undefined, 'root', 'r@x.io', 'pw-1')).toBe(true)
+    expect(s.selected).toBe('local:a1')
+    expect(s.actionError?.code).toBe('port_in_use')
   })
 
   it('storage test never throws: a failure comes back as ok:false with the reason', async () => {
@@ -140,24 +171,8 @@ describe('local server', () => {
     expect(await s.testStorage({ kind: 's3', bucket: 'b' })).toEqual({ ok: false, error: 'the storage did not answer in time' })
   })
 
-  it('folder: success updates the status; refusal lands in folderError, not the shared banner', async () => {
-    const s = useServerStore()
-    api.serverLocalSetFolder.mockResolvedValueOnce(status({ state: 'not_set_up', data_dir: '/media/srv' }))
-    expect(await s.setFolder('/media/srv')).toBe(true)
-    expect(api.serverLocalSetFolder).toHaveBeenCalledWith('/media/srv')
-    expect(s.local?.data_dir).toBe('/media/srv')
-    api.serverLocalSetFolder.mockRejectedValueOnce({ code: 'invalid_argument', message: 'that folder is inside a repository' })
-    expect(await s.setFolder('/repo/sub')).toBe(false)
-    expect(s.folderError?.message).toBe('that folder is inside a repository')
-    expect(s.actionError).toBeNull()
-    api.serverLocalSetFolder.mockResolvedValueOnce(status({ state: 'not_set_up' }))
-    await s.setFolder()
-    expect(api.serverLocalSetFolder).toHaveBeenLastCalledWith(undefined)
-    expect(s.folderError).toBeNull()
-  })
-
   it('a failed start keeps the server stopped and shows the reason', async () => {
-    api.serverLocalStatus.mockResolvedValue(status({ state: 'stopped' }))
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' })])
     const s = useServerStore()
     await s.init()
     api.serverLocalStart.mockRejectedValue({ code: 'port_in_use', message: 'port 4100 is used by another program' })
@@ -168,7 +183,7 @@ describe('local server', () => {
   })
 
   it('stop forgets who you were', async () => {
-    api.serverLocalStatus.mockResolvedValue(status())
+    api.serverLocalList.mockResolvedValue([status()])
     api.serverWhoami.mockResolvedValue(who('admin'))
     const s = useServerStore()
     await s.init()
@@ -181,7 +196,7 @@ describe('local server', () => {
   })
 
   it('network access is a plain setting call', async () => {
-    api.serverLocalStatus.mockResolvedValue(status({ state: 'stopped' }))
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' })])
     const s = useServerStore()
     await s.init()
     api.serverLocalSetNetwork.mockResolvedValue(status({ state: 'stopped', lan: true }))
@@ -198,7 +213,7 @@ describe('access', () => {
     ['no accounts', who(null, false), 'no_accounts'],
   ]
   it.each(cases)('%s', async (_n, report, expected) => {
-    api.serverLocalStatus.mockResolvedValue(status())
+    api.serverLocalList.mockResolvedValue([status()])
     api.serverWhoami.mockResolvedValue(report)
     const s = useServerStore()
     await s.init()
@@ -206,7 +221,7 @@ describe('access', () => {
   })
 
   it('a server that cannot be reached is an error, not a permission state', async () => {
-    api.serverLocalStatus.mockResolvedValue(status())
+    api.serverLocalList.mockResolvedValue([status()])
     api.serverWhoami.mockRejectedValue({ code: 'error', message: 'failed to reach server' })
     const s = useServerStore()
     await s.init()
@@ -215,7 +230,7 @@ describe('access', () => {
   })
 
   it('switching server drops the old one’s lists', async () => {
-    api.serverLocalStatus.mockResolvedValue(status())
+    api.serverLocalList.mockResolvedValue([status()])
     api.serverWhoami.mockResolvedValue(who('admin'))
     api.serverUsers.mockResolvedValue({ users: [{ id: '1', username: 'ana', role: 'write' }] })
     const s = useServerStore()
@@ -230,7 +245,7 @@ describe('access', () => {
 
 describe('writes', () => {
   async function admin() {
-    api.serverLocalStatus.mockResolvedValue(status())
+    api.serverLocalList.mockResolvedValue([status()])
     api.serverWhoami.mockResolvedValue(who('admin'))
     const s = useServerStore()
     await s.init()
@@ -322,5 +337,169 @@ describe('writes', () => {
     done()
     await first
     expect(api.serverRepoCreate).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('several local servers (T11)', () => {
+  const second = (over: Partial<LocalServer> = {}) => status({ id: 'b2', name: 'Archive', url: 'http://127.0.0.1:4101', port: 4101, pid: 43, data_dir: '/data/archive', ...over })
+
+  it('two local servers are two targets, each named, ahead of the remote ones', async () => {
+    api.serverLocalList.mockResolvedValue([status(), second()])
+    const s = useServerStore()
+    await s.init()
+    s.addServer('https://a.example')
+    expect(s.targets.map((t) => [t.id, t.label])).toEqual([
+      ['local:a1', 'Studio'],
+      ['local:b2', 'Archive'],
+      [NEW, 'New local server'],
+      ['https://a.example', 'a.example'],
+    ])
+  })
+
+  it('switching between two local servers talks to each one’s own address and id', async () => {
+    api.serverLocalList.mockResolvedValue([status(), second({ state: 'stopped', pid: null })])
+    api.serverWhoami.mockResolvedValue(who('admin'))
+    const s = useServerStore()
+    await s.init()
+    expect(s.url).toBe(URL_)
+    await s.select('local:b2')
+    expect(s.local?.name).toBe('Archive')
+    expect(s.url).toBeNull()
+    api.serverLocalStart.mockResolvedValue(second())
+    await s.start()
+    expect(api.serverLocalStart).toHaveBeenCalledWith('b2')
+    expect(s.url).toBe('http://127.0.0.1:4101')
+    await s.stop()
+    expect(api.serverLocalStop).toHaveBeenCalledWith('b2')
+    await vi.waitFor(() => expect(api.serverLocalLog).toHaveBeenLastCalledWith('b2', 40))
+  })
+
+  it('a stale saved target (the old single "local") lands on the first local server', async () => {
+    localStorage.setItem('mg.server.target', JSON.stringify('local'))
+    api.serverLocalList.mockResolvedValue([second(), status()])
+    const s = useServerStore()
+    await s.init()
+    expect(s.selected).toBe('local:b2')
+    expect(s.target.label).toBe('Archive')
+  })
+
+  it('an empty list lands on the always-present "New local server" entry and talks to nothing', async () => {
+    localStorage.setItem('mg.server.target', JSON.stringify('local'))
+    api.serverLocalList.mockResolvedValue([])
+    const s = useServerStore()
+    await s.init()
+    expect(s.selected).toBe(NEW)
+    expect(s.isNew).toBe(true)
+    expect(s.local).toBeNull()
+    expect(s.url).toBeNull()
+    expect(s.listed).toBe(true)
+    expect(api.serverWhoami).not.toHaveBeenCalled()
+  })
+
+  it('a list that cannot be read is an error, not an empty list', async () => {
+    api.serverLocalList.mockRejectedValue({ code: 'list_unreadable', message: 'cannot read servers.json' })
+    const s = useServerStore()
+    await s.init()
+    expect(s.localError?.code).toBe('list_unreadable')
+    expect(s.listed).toBe(false)
+  })
+
+  it('a remote address that is one of our own servers is that server, not a second entry', async () => {
+    localStorage.setItem('mg.server.target', JSON.stringify('http://127.0.0.1:4101'))
+    localStorage.setItem('mg.servers', JSON.stringify(['http://127.0.0.1:4100']))
+    api.serverLocalList.mockResolvedValue([status(), second({ state: 'stopped', url: null, pid: null })])
+    const s = useServerStore()
+    await s.init()
+    expect(s.selected).toBe('local:b2')
+    expect(s.targets.filter((t) => t.url?.startsWith('http://127.0.0.1')).map((t) => t.id)).toEqual(['local:a1', 'local:b2'])
+    expect(s.addServer('http://127.0.0.1:4100/anything')).toBe(true)
+    expect(s.targets).toHaveLength(3)
+    await vi.waitFor(() => expect(s.selected).toBe('local:a1'))
+  })
+
+  it('five servers is the limit', async () => {
+    api.serverLocalList.mockResolvedValue(Array.from({ length: MAX_LOCAL }, (_, i) => status({ id: `s${i}`, name: `S${i}`, port: 4100 + i })))
+    const s = useServerStore()
+    await s.init()
+    expect(s.atLimit).toBe(true)
+    api.serverLocalList.mockResolvedValue([status()])
+    await s.refreshLocal()
+    expect(s.atLimit).toBe(false)
+  })
+
+  it('adopt lists the folder and selects it; a refusal keeps the code', async () => {
+    api.serverLocalList.mockResolvedValue([])
+    const s = useServerStore()
+    await s.init()
+    api.serverLocalAdopt.mockRejectedValueOnce({ code: 'not_server_folder', message: 'no mediagit-server.toml' })
+    expect(await s.adopt('/x', 'X')).toBe(false)
+    expect(s.actionError?.code).toBe('not_server_folder')
+    api.serverLocalAdopt.mockResolvedValueOnce(second())
+    api.serverWhoami.mockResolvedValue(who('admin'))
+    expect(await s.adopt('/data/archive', 'Archive')).toBe(true)
+    expect(api.serverLocalAdopt).toHaveBeenLastCalledWith('/data/archive', 'Archive')
+    expect(s.selected).toBe('local:b2')
+  })
+
+  it('discover: results, none, and a failure', async () => {
+    const s = useServerStore()
+    api.serverLocalDiscover.mockResolvedValueOnce([{ port: 8080, url: 'http://127.0.0.1:8080', version: '0.9.0' }])
+    await s.discover()
+    expect(s.found).toEqual([{ port: 8080, url: 'http://127.0.0.1:8080', version: '0.9.0' }])
+    expect(s.finding).toBe(false)
+    api.serverLocalDiscover.mockResolvedValueOnce([])
+    await s.discover()
+    expect(s.found).toEqual([])
+    api.serverLocalDiscover.mockRejectedValueOnce({ code: 'error', message: 'no' })
+    await s.discover()
+    expect(s.found).toBeNull()
+    expect(s.findError?.code).toBe('error')
+  })
+
+  it('remove: calls the backend for the selected server, drops it, signs out its address, lands on the next', async () => {
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' }), second({ state: 'stopped', pid: null })])
+    api.authRun.mockResolvedValue({})
+    const s = useServerStore()
+    await s.init()
+    api.serverLocalRemove.mockResolvedValue({ deleted: true, kept: [], outside: [] })
+    expect(await s.remove(true, 'Studio')).toEqual({ deleted: true, kept: [], outside: [] })
+    expect(api.serverLocalRemove).toHaveBeenCalledWith('a1', true, 'Studio')
+    expect(api.authRun).toHaveBeenCalledWith(null, 'logout', URL_)
+    expect(s.servers?.map((x) => x.id)).toEqual(['b2'])
+    expect(s.selected).toBe('local:b2')
+  })
+
+  it('remove also forgets the saved address, so it does not come back as a remote entry', async () => {
+    localStorage.setItem('mg.servers', JSON.stringify([URL_, 'https://a.example']))
+    api.serverLocalList.mockResolvedValue([status({ state: 'stopped' }), second({ state: 'stopped', pid: null })])
+    api.authRun.mockResolvedValue({})
+    const s = useServerStore()
+    await s.init()
+    api.serverLocalRemove.mockResolvedValue({ deleted: false, kept: [], outside: [] })
+    await s.remove(false, '')
+    expect(JSON.parse(localStorage.getItem('mg.servers')!)).toEqual(['https://a.example'])
+    expect(s.targets.map((t) => t.id)).toEqual(['local:b2', NEW, 'https://a.example'])
+  })
+
+  it('remove refused (running) keeps the server listed and the reason', async () => {
+    api.serverLocalList.mockResolvedValue([status()])
+    api.serverWhoami.mockResolvedValue(who('admin'))
+    const s = useServerStore()
+    await s.init()
+    api.serverLocalRemove.mockRejectedValue({ code: 'running', message: 'stop it first' })
+    expect(await s.remove(false, '')).toBeNull()
+    expect(s.actionError?.code).toBe('running')
+    expect(s.servers).toHaveLength(1)
+    expect(api.authRun).not.toHaveBeenCalled()
+  })
+
+  it('reposUsing: only known repositories with a remote on that address', async () => {
+    const repo = (await import('@/stores/repo')).useRepoStore()
+    repo.path = '/repos/hero'
+    localStorage.setItem('mg.recent', JSON.stringify([{ path: '/repos/trailer', name: 'trailer', openedAt: 1 }, { path: '/repos/other', name: 'other', openedAt: 1 }]))
+    api.remoteList.mockImplementation(async (p: string) => ({ remotes: [{ name: 'origin', url: p === '/repos/other' ? 'https://x.example/o' : `${URL_}/${p.split('/').pop()}` }] }))
+    const s = useServerStore()
+    expect((await s.reposUsing(URL_)).sort()).toEqual(['/repos/hero', '/repos/trailer'])
+    expect(await s.reposUsing(null)).toEqual([])
   })
 })

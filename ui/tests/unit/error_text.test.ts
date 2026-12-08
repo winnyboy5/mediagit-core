@@ -11,6 +11,7 @@ const CODES = [
   'request_rejected', 'server_error', 'request_failed', 'permission_denied', 'file_in_use', 'already_exists',
   'disk_full', 'needs_input', 'invalid_args', 'keychain_unavailable', 'empty_commit', 'json_unsupported',
   'internal', 'error', 'cli_not_found', 'spawn_failed', 'protocol', 'contract_mismatch', 'invalid_argument',
+  'limit', 'already_listed', 'name_taken', 'not_server_folder', 'unsafe_folder', 'running', 'not_found', 'list_unreadable',
   'cancelled', 'input_required', 'author_missing', 'setup_failed', 'start_failed', 'wrong_passphrase', 'unknown', 'E_SOMETHING_NEW',
 ]
 const RAW = 'POST /admin/repos failed with status: 400 Bad Request'

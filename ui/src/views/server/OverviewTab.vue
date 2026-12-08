@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import {
   Copy,
   LogIn,
@@ -7,67 +7,25 @@ import {
   RefreshCw,
   Server,
   Square,
+  Trash2,
   TriangleAlert,
 } from "lucide-vue-next";
 import AlertDialog from "@/components/AlertDialog.vue";
 import Button from "@/components/Button.vue";
 import Checkbox from "@/components/Checkbox.vue";
-import Dialog from "@/components/Dialog.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import ErrorState from "@/components/ErrorState.vue";
 import SkeletonRows from "@/components/SkeletonRows.vue";
-import TextField from "@/components/TextField.vue";
-import type { StorageOpts } from "@/api";
-import { useServerStore } from "@/stores/server";
-import { passwordError, storageMissing, usernameError } from "@/lib/errorText";
+import { MAX_LOCAL, useServerStore } from "@/stores/server";
 import FolderRow from "./FolderRow.vue";
-import StorageFields from "./StorageFields.vue";
+import RemoveServerDialog from "./RemoveServerDialog.vue";
 import { levelLabel } from "./roles";
 import SignInDialog from "./SignInDialog.vue";
 
+const emit = defineEmits<{ new: [] }>();
 const server = useServerStore();
 const l = computed(() => server.local);
-
-// First run ------------------------------------------------------------------
-const setupOpen = ref(false);
-const admin = ref("");
-const email = ref("");
-const pass = ref("");
-const again = ref("");
-const storage = ref<StorageOpts>({ kind: "filesystem" });
-const mismatch = computed(() =>
-  again.value && again.value !== pass.value
-    ? "The passwords do not match"
-    : undefined,
-);
-const canSetUp = computed(
-  () =>
-    !!admin.value &&
-    !!email.value &&
-    !!pass.value &&
-    pass.value === again.value &&
-    !usernameError(admin.value) &&
-    !passwordError(pass.value) &&
-    !storageMissing(storage.value) &&
-    !server.busy,
-);
-async function setUp() {
-  if (!canSetUp.value) return;
-  // The password is handed over and the fields emptied before anything else happens.
-  const pw = pass.value;
-  const st =
-    storage.value.kind === "filesystem" ? undefined : { ...storage.value };
-  pass.value = again.value = "";
-  storage.value = { kind: "filesystem" };
-  if (await server.setUp(admin.value, email.value, pw, st))
-    setupOpen.value = false;
-}
-watch(setupOpen, (o) => {
-  if (!o) {
-    pass.value = again.value = "";
-    storage.value = { kind: "filesystem" };
-  }
-});
+const removeOpen = ref(false);
 
 // Network ----------------------------------------------------------------------
 const lan = computed({
@@ -109,23 +67,26 @@ const STATE = {
         :details="server.localError.details"
         @retry="server.refreshLocal()"
       />
-      <SkeletonRows v-else-if="!l" :count="4" />
-      <template v-else-if="l.state === 'not_set_up'">
+      <SkeletonRows v-else-if="!server.listed" :count="4" />
+      <template v-else-if="server.isNew">
         <EmptyState
           title="Run a server on this computer"
           description="Share projects with your team from here. MediaGit sets up a private server and its first admin account. Only this computer can reach it until you say otherwise."
         >
           <template #icon><Server :size="28" aria-hidden="true" /></template>
-          <Button variant="primary" @click="setupOpen = true"
-            >Set up local server…</Button
+          <Button variant="primary" :disabled="server.atLimit" @click="emit('new')"
+            >New local server…</Button
           >
+          <p v-if="server.atLimit" class="muted small" data-testid="limit-note">
+            You have {{ MAX_LOCAL }} local servers, the most this app keeps. Remove one to make room.
+          </p>
         </EmptyState>
-        <section class="card" aria-label="Server folder"><FolderRow /></section>
       </template>
+      <SkeletonRows v-else-if="!l" :count="4" />
 
       <template v-else>
         <section class="card" aria-labelledby="loc-h" data-testid="local-card">
-          <h2 id="loc-h">Local server</h2>
+          <h2 id="loc-h">{{ l.name }}</h2>
           <p class="state" :class="l.state" data-testid="local-state">
             <span class="dot" aria-hidden="true" />{{ STATE[l.state] }}
           </p>
@@ -136,7 +97,7 @@ const STATE = {
           <dl class="kv">
             <dt>Address</dt>
             <dd class="inline">
-              <span class="mono">{{ l.url }}</span>
+              <span class="mono">{{ l.url ?? "Not started yet" }}</span>
               <Button
                 v-if="l.state !== 'stopped'"
                 size="sm"
@@ -166,6 +127,9 @@ const STATE = {
               :disabled="server.busy"
               @click="stopOpen = true"
               ><Square :size="16" aria-hidden="true" /> Stop server…</Button
+            >
+            <Button :disabled="server.busy" @click="removeOpen = true"
+              ><Trash2 :size="16" aria-hidden="true" /> Remove server…</Button
             >
           </div>
           <Checkbox
@@ -263,43 +227,7 @@ const STATE = {
       </section>
     </template>
 
-    <Dialog
-      v-model:open="setupOpen"
-      title="Set up local server"
-      description="Create the first admin account. You will use it to sign in to this server."
-    >
-      <form
-        id="setup-form"
-        class="form"
-        autocomplete="off"
-        @submit.prevent="setUp"
-      >
-        <TextField v-model="admin" label="Admin username" :error="usernameError(admin)" />
-        <TextField v-model="email" label="Admin email" type="email" />
-        <TextField v-model="pass" label="Password" type="password" hint="At least 8 characters." :error="passwordError(pass)" />
-        <TextField
-          v-model="again"
-          label="Repeat password"
-          type="password"
-          :error="mismatch"
-        />
-        <StorageFields v-model="storage" />
-        <p v-if="server.actionError" class="err" role="alert">
-          {{ server.actionError.message }}
-        </p>
-      </form>
-      <template #footer>
-        <Button @click="setupOpen = false">Cancel</Button>
-        <Button
-          type="submit"
-          form="setup-form"
-          variant="primary"
-          :loading="server.busy"
-          :disabled="!canSetUp"
-          >Set up and start</Button
-        >
-      </template>
-    </Dialog>
+    <RemoveServerDialog v-model:open="removeOpen" />
 
     <AlertDialog
       v-model:open="stopOpen"
@@ -372,9 +300,5 @@ const STATE = {
   font-size: var(--fs-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.err {
-  margin: 0;
-  color: var(--danger);
 }
 </style>

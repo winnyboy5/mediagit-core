@@ -13,6 +13,8 @@ const SIZES = [
 ]
 const URL_ = 'http://127.0.0.1:4100'
 const status = (state: string, extra: Record<string, unknown> = {}) => ({
+  id: 'a1',
+  name: 'Studio',
   state,
   url: state === 'not_set_up' ? null : URL_,
   port: state === 'not_set_up' ? null : 4100,
@@ -34,7 +36,7 @@ const me = (role: string | null) => ({
 const op = (extra: Record<string, unknown> = {}) => ({ action: 'x', server: URL_, id: null, name: null, role: null, repo: null, level: null, key: null, permissions: [], keys: [], users: [], note: null, ...extra })
 const LOG = `2026-11-04T09:12:01Z INFO mediagit_server: listening on 127.0.0.1:4100\n2026-11-04T09:12:01Z INFO mediagit_server: authentication enabled\n2026-11-04T09:14:22Z INFO request: GET /healthz 200`
 const RUN = {
-  server_local_status: status('running'),
+  server_local_list: [status('running')],
   server_local_log: LOG,
   auth_run: me('admin'),
   server_users_list: op({ users: [{ id: 'u1', username: 'mira', role: 'admin' }, { id: 'u2', username: 'ana', role: 'write' }, { id: 'u3', username: 'omar', role: 'read' }] }),
@@ -76,15 +78,15 @@ for (const { w, h } of SIZES) {
   test.describe(`${w}`, () => {
     test.use({ viewport: { width: w, height: h } })
     const cases: [string, Record<string, unknown>, string | undefined, Record<string, string> | undefined, ((p: Page) => Promise<void>)?][] = [
-      ['not-set-up', { server_local_status: status('not_set_up') }, undefined, undefined],
-      ['setup-dialog', { server_local_status: status('not_set_up') }, undefined, undefined, async (p) => void (await p.getByRole('button', { name: 'Set up local server…' }).click())],
-      ['stopped', { server_local_status: status('stopped') }, undefined, undefined],
+      ['not-set-up', { server_local_list: [] }, undefined, undefined],
+      ['setup-dialog', { server_local_list: [] }, undefined, undefined, async (p) => void (await p.getByRole('button', { name: 'New local server…' }).click())],
+      ['stopped', { server_local_list: [status('stopped')] }, undefined, undefined],
       ['running', RUN, undefined, undefined],
-      ['elsewhere', { ...RUN, server_local_status: status('elsewhere') }, undefined, undefined],
-      ['remote-overview', { server_local_status: status('stopped'), auth_run: me('admin') }, undefined, REMOTE],
+      ['elsewhere', { ...RUN, server_local_list: [status('elsewhere')] }, undefined, undefined],
+      ['remote-overview', { server_local_list: [status('stopped')], auth_run: me('admin') }, undefined, REMOTE],
       ['people', RUN, 'People', undefined],
-      ['people-member', { server_local_status: status('stopped'), auth_run: me('write') }, 'People', REMOTE],
-      ['people-down', { server_local_status: status('stopped') }, 'People', undefined],
+      ['people-member', { server_local_list: [status('stopped')], auth_run: me('write') }, 'People', REMOTE],
+      ['people-down', { server_local_list: [status('stopped')] }, 'People', undefined],
       ['access', RUN, 'Access', undefined],
       ['people-disabled', DISABLED, 'People', undefined],
       ['people-disable-dialog', DISABLED, 'People', undefined, async (p) => void (await p.getByRole('button', { name: 'Stop ana signing in' }).click())],

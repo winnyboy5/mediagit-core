@@ -47,7 +47,7 @@ const SHOW = `(a) => a.tree ? ${JSON.stringify(fixture('show_tree'))} : ${JSON.s
 const EXTRACT = `() => ({ path: '/tmp/mediagit-preview/p.png', size: 1000 })`
 // A running local server with a signed-in admin, so the Overview has data rather than a skeleton.
 const SERVER = {
-  server_local_status: { state: 'running', url: 'http://127.0.0.1:4100', port: 4100, pid: 4242, data_dir: 'C:\\Users\\mira\\AppData\\Roaming\\dev.mediagit.desktop\\server', log_path: 'C:\\server.log', lan: false },
+  server_local_list: [{ id: 'a1', name: 'Studio', state: 'running', url: 'http://127.0.0.1:4100', port: 4100, pid: 4242, data_dir: 'C:\\Users\\mira\\AppData\\Roaming\\dev.mediagit.desktop\\server', log_path: 'C:\\server.log', lan: false }],
   server_local_log: 'listening on 127.0.0.1:4100',
   auth_run: { action: 'status', server: 'http://127.0.0.1:4100', auth_enabled: true, logged_in: true, credential_tier: 'stored login', identity: { username: 'mira', email: 'mira@studio.example', role: 'admin', grants: [] }, removed: null },
   server_repos_list: { server: 'http://127.0.0.1:4100', repos: [{ name: 'hero-film', size_bytes: 4_800_000_000, object_count: 1200, last_modified: 1793000000 }] },

@@ -1,12 +1,15 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectNoAxeViolations } from './helpers'
 import { healthy, ipcCalls, mockIpc, type Scenario } from './ipc-mock'
 
 const LOCAL_URL = 'http://127.0.0.1:4100'
 const STUDIO = 'https://mediagit.studio.example'
 const PW = 'Zebra-pw-Quiet-91!'
+const RECENT_ONE = JSON.stringify([{ path: '/repos/hero-film', name: 'hero-film', openedAt: Date.now() - 3600_000, branch: 'main' }])
 
 const status = (state: string, extra: Record<string, unknown> = {}) => ({
+  id: 'a1',
+  name: 'Studio',
   state,
   url: state === 'not_set_up' ? null : LOCAL_URL,
   port: state === 'not_set_up' ? null : 4100,
@@ -52,7 +55,7 @@ async function boot(page: Page, commands: Cmds = {}, extra: Partial<Scenario> = 
 
 /** A running local server with a signed-in admin. */
 const admin = (more: Cmds = {}): Cmds => ({
-  server_local_status: status('running'),
+  server_local_list: [status('running')],
   server_local_log: 'listening on 127.0.0.1:4100',
   auth_run: me('admin'),
   server_users_list: USERS,
@@ -68,55 +71,35 @@ const secretsGone = async (page: Page, ...secrets: string[]) => {
 
 test.describe('Server: Overview, this computer', () => {
   test('not set up: invitation to set up; no axe violations', async ({ page }) => {
-    await boot(page, { server_local_status: status('not_set_up') })
+    await boot(page, { server_local_list: [] })
     await expect(page.getByRole('heading', { name: 'Run a server on this computer' })).toBeVisible()
     await expectNoAxeViolations(page)
   })
 
   test('loading: skeleton until the status arrives', async ({ page }) => {
-    await boot(page, {}, { scripts: { server_local_status: [{ hold: true }, { resolve: status('stopped') }] } })
+    await boot(page, {}, { scripts: { server_local_list: [{ hold: true }, { resolve: [status('stopped')] }] } })
     await expect(page.getByRole('status', { name: 'Loading' })).toBeVisible()
     await expectNoAxeViolations(page)
     await page.evaluate(() => (window as unknown as { __ipc: { release(): void } }).__ipc.release())
     await expect(page.getByTestId('local-state')).toHaveText('Stopped')
   })
 
-  test('server folder: pick ok, back to default', async ({ page }) => {
-    await boot(page, { server_local_status: status('not_set_up'), server_local_set_folder: status('not_set_up', { data_dir: 'D:\\media\\srv' }) }, { dialog: 'D:\\media\\srv' })
-    await expect(page.getByTestId('folder-path')).toContainText('dev.mediagit.desktop')
-    await page.getByRole('button', { name: 'Choose folder…' }).click()
-    await expect(page.getByTestId('folder-path')).toHaveText('D:\\media\\srv')
-    const [pick] = await ipcCalls(page, 'server_local_set_folder')
-    expect(pick!.args).toMatchObject({ path: 'D:\\media\\srv' })
-    await expectNoAxeViolations(page)
-    await page.getByRole('button', { name: 'Use default' }).click()
-    await expect.poll(async () => (await ipcCalls(page, 'server_local_set_folder')).length).toBe(2)
-  })
-
-  test('server folder: a refusal shows inline', async ({ page }) => {
-    await boot(page, { server_local_status: status('not_set_up'), server_local_set_folder: { __error: { code: 'invalid_argument', message: 'that folder is inside a repository' } } }, { dialog: 'D:\\repo\\sub' })
-    await page.getByRole('button', { name: 'Choose folder…' }).click()
-    await expect(page.getByTestId('folder-error')).toHaveText('that folder is inside a repository')
-    await expectNoAxeViolations(page)
-  })
-
-  test('server folder: disabled with a reason while running', async ({ page }) => {
+  test('server folder is shown, not editable here', async ({ page }) => {
     await boot(page, admin())
-    await expect(page.getByRole('button', { name: 'Choose folder…' })).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Use default' })).toBeDisabled()
-    await expect(page.getByText('Stop the server to change its folder.')).toBeVisible()
+    await expect(page.getByTestId('folder-path')).toContainText('dev.mediagit.desktop')
+    await expect(page.getByRole('button', { name: 'Choose folder…' })).toHaveCount(0)
   })
 
   test('setup with S3: test connection fails, then passes; secrets reach setup once and vanish', async ({ page }) => {
-    const state = `(a, calls) => calls.some((c) => c.cmd === 'server_local_start') ? ${JSON.stringify(status('running'))} : calls.some((c) => c.cmd === 'server_local_setup') ? ${JSON.stringify(status('stopped'))} : ${JSON.stringify(status('not_set_up'))}`
+    const state = `(a, calls) => calls.some((c) => c.cmd === 'server_local_start') ? [${JSON.stringify(status('running'))}] : calls.some((c) => c.cmd === 'server_local_setup') ? [${JSON.stringify(status('stopped'))}] : []`
     const test = `(a, calls) => calls.filter((c) => c.cmd === 'server_storage_test').length < 2 ? { ok: false, error: 'Access denied for that key' } : { ok: true }`
     await boot(
       page,
       { server_local_setup: status('stopped'), server_local_start: status('running'), auth_login: me('admin'), auth_run: me('admin') },
-      { handlers: { server_local_status: state, server_storage_test: test } },
+      { handlers: { server_local_list: state, server_storage_test: test } },
     )
-    await page.getByRole('button', { name: 'Set up local server…' }).click()
-    const dlg = page.getByRole('dialog', { name: 'Set up local server' })
+    await page.getByRole('button', { name: 'New local server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
     await dlg.getByLabel('Admin username').fill('mira')
     await dlg.getByLabel('Admin email').fill('mira@studio.example')
     await dlg.getByLabel('Password', { exact: true }).fill(PW)
@@ -140,9 +123,9 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('setup with Google Cloud and Azure shows their fields; local disk hides testing', async ({ page }) => {
-    await boot(page, { server_local_status: status('not_set_up') })
-    await page.getByRole('button', { name: 'Set up local server…' }).click()
-    const dlg = page.getByRole('dialog', { name: 'Set up local server' })
+    await boot(page, { server_local_list: [] })
+    await page.getByRole('button', { name: 'New local server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
     await dlg.getByRole('button', { name: 'Google Cloud' }).click()
     await expect(dlg.getByLabel('Project')).toBeVisible()
     await expect(dlg.getByRole('button', { name: 'Choose file…' })).toBeVisible()
@@ -155,14 +138,14 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('first run: set up, start, then sign in with the admin password', async ({ page }) => {
-    const state = `(a, calls) => calls.some((c) => c.cmd === 'server_local_start') ? ${JSON.stringify(status('running'))} : calls.some((c) => c.cmd === 'server_local_setup') ? ${JSON.stringify(status('stopped'))} : ${JSON.stringify(status('not_set_up'))}`
+    const state = `(a, calls) => calls.some((c) => c.cmd === 'server_local_start') ? [${JSON.stringify(status('running'))}] : calls.some((c) => c.cmd === 'server_local_setup') ? [${JSON.stringify(status('stopped'))}] : []`
     await boot(
       page,
       { server_local_setup: status('stopped'), server_local_start: status('running'), auth_login: me('admin'), auth_run: me('admin') },
-      { handlers: { server_local_status: state } },
+      { handlers: { server_local_list: state } },
     )
-    await page.getByRole('button', { name: 'Set up local server…' }).click()
-    const dlg = page.getByRole('dialog', { name: 'Set up local server' })
+    await page.getByRole('button', { name: 'New local server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
     await dlg.getByLabel('Admin username').fill('mira')
     await dlg.getByLabel('Admin email').fill('mira@studio.example')
     await dlg.getByLabel('Password', { exact: true }).fill(PW)
@@ -184,9 +167,9 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('first run failure keeps the dialog open with the reason', async ({ page }) => {
-    await boot(page, { server_local_status: status('not_set_up'), server_local_setup: { __error: { code: 'setup_failed', message: 'password too weak' } } })
-    await page.getByRole('button', { name: 'Set up local server…' }).click()
-    const dlg = page.getByRole('dialog', { name: 'Set up local server' })
+    await boot(page, { server_local_list: [], server_local_setup: { __error: { code: 'setup_failed', message: 'password too weak' } } })
+    await page.getByRole('button', { name: 'New local server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
     await dlg.getByLabel('Admin username').fill('mira')
     await dlg.getByLabel('Admin email').fill('mira@studio.example')
     await dlg.getByLabel('Password', { exact: true }).fill('abcdefgh1')
@@ -197,8 +180,8 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('stopped: start it; running: address, folder, log, copy', async ({ page }) => {
-    const state = `(a, calls) => calls.some((c) => c.cmd === 'server_local_start') ? ${JSON.stringify(status('running'))} : ${JSON.stringify(status('stopped'))}`
-    await boot(page, { server_local_start: status('running'), auth_run: me('admin'), server_local_log: 'listening on 127.0.0.1:4100' }, { handlers: { server_local_status: state } })
+    const state = `(a, calls) => [calls.some((c) => c.cmd === 'server_local_start') ? ${JSON.stringify(status('running'))} : ${JSON.stringify(status('stopped'))}]`
+    await boot(page, { server_local_start: status('running'), auth_run: me('admin'), server_local_log: 'listening on 127.0.0.1:4100' }, { handlers: { server_local_list: state } })
     await expect(page.getByTestId('local-state')).toHaveText('Stopped')
     await expect(page.getByTestId('local-card')).toContainText('This computer only')
     await expectNoAxeViolations(page)
@@ -224,15 +207,15 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('network access can be switched on while stopped', async ({ page }) => {
-    await boot(page, { server_local_status: status('stopped'), server_local_set_network: status('stopped', { lan: true }) })
+    await boot(page, { server_local_list: [status('stopped')], server_local_set_network: status('stopped', { lan: true }) })
     await page.getByRole('checkbox', { name: 'Let other computers on my network connect' }).click()
     const [call] = await ipcCalls(page, 'server_local_set_network')
-    expect(call!.args).toEqual({ enabled: true })
+    expect(call!.args).toEqual({ id: 'a1', enabled: true })
     await expect(page.getByTestId('local-card')).toContainText('Other computers on your network')
   })
 
   test('another server already answers: no start or stop is offered', async ({ page }) => {
-    await boot(page, { server_local_status: status('elsewhere'), auth_run: me('admin') })
+    await boot(page, { server_local_list: [status('elsewhere')], auth_run: me('admin') })
     await expect(page.getByTestId('local-state')).toHaveText('Running, started elsewhere')
     await expect(page.getByTestId('local-card')).toContainText('did not start it')
     await expect(page.getByRole('button', { name: /Start server|Stop server/ })).toHaveCount(0)
@@ -240,7 +223,7 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('start failure shows the reason', async ({ page }) => {
-    await boot(page, { server_local_status: status('stopped'), server_local_start: { __error: { code: 'port_in_use', message: 'port 4100 is used by another program' } } })
+    await boot(page, { server_local_list: [status('stopped')], server_local_start: { __error: { code: 'port_in_use', message: 'port 4100 is used by another program' } } })
     await page.getByRole('button', { name: 'Start server' }).click()
     await expect(page.getByRole('alert')).toContainText('port 4100 is used by another program')
     await expect(page.getByTestId('local-state')).toHaveText('Stopped')
@@ -248,7 +231,7 @@ test.describe('Server: Overview, this computer', () => {
   })
 
   test('status failure is an error state with retry', async ({ page }) => {
-    await boot(page, { server_local_status: { __error: { code: 'spawn_failed', message: 'could not read the server state' } } })
+    await boot(page, { server_local_list: { __error: { code: 'spawn_failed', message: 'could not read the server state' } } })
     await expect(page.getByText('could not start its core')).toBeVisible()
     await expectNoAxeViolations(page)
   })
@@ -270,7 +253,7 @@ test.describe('Server: Overview, this computer', () => {
 
 test.describe('Server: other servers', () => {
   const storage = { 'mg.servers': JSON.stringify([STUDIO]), 'mg.server.target': JSON.stringify(STUDIO) }
-  const remote = (role: string | null, auth = true) => ({ server_local_status: status('stopped'), auth_run: me(role, STUDIO, auth) })
+  const remote = (role: string | null, auth = true) => ({ server_local_list: [status('stopped')], auth_run: me(role, STUDIO, auth) })
 
   test('overview: address, sign-in and your role', async ({ page }) => {
     await boot(page, remote('admin'), { storage })
@@ -279,17 +262,18 @@ test.describe('Server: other servers', () => {
     await expectNoAxeViolations(page)
   })
 
-  test('the server picker switches between this computer and a saved server', async ({ page }) => {
+  test('the server picker switches between a local server and a saved server', async ({ page }) => {
     await boot(page, remote('admin'), { storage })
     await page.getByRole('combobox', { name: 'Managing' }).click()
-    await expect(page.getByRole('option')).toHaveText(['This computer', 'mediagit.studio.example'])
-    await page.getByRole('option', { name: 'This computer' }).click()
+    await expect(page.getByRole('option')).toHaveText(['Studio', 'New local server', 'mediagit.studio.example'])
+    await page.getByRole('option', { name: 'Studio', exact: true }).click()
     await expect(page.getByTestId('local-card')).toBeVisible()
   })
 
   test('add a server by address', async ({ page }) => {
-    await boot(page, { server_local_status: status('stopped'), auth_run: me('admin', 'https://other.example') })
+    await boot(page, { server_local_list: [status('stopped')], auth_run: me('admin', 'https://other.example') })
     await page.getByRole('button', { name: 'Add server…' }).click()
+    await page.getByRole('menuitem', { name: 'Add by address…' }).click()
     const dlg = page.getByRole('dialog', { name: 'Add a server' })
     await dlg.getByLabel('Server address').fill('ftp://nope')
     await dlg.getByRole('button', { name: 'Add server' }).click()
@@ -329,13 +313,13 @@ test.describe('Server: other servers', () => {
   })
 
   test('unreachable: an error with retry, not a permission message', async ({ page }) => {
-    await boot(page, { server_local_status: status('stopped'), auth_run: { __error: { code: 'error', message: 'failed to reach the server' } } }, { storage }, 'People')
+    await boot(page, { server_local_list: [status('stopped')], auth_run: { __error: { code: 'error', message: 'failed to reach the server' } } }, { storage }, 'People')
     await expect(page.getByTestId('gate-error')).toContainText('failed to reach the server')
     await expectNoAxeViolations(page)
   })
 
   test('the local server being down is explained on every admin tab', async ({ page }) => {
-    await boot(page, { server_local_status: status('stopped') }, {}, 'Repositories')
+    await boot(page, { server_local_list: [status('stopped')] }, {}, 'Repositories')
     await expect(page.getByTestId('gate-down')).toContainText('The local server is not running')
     await page.getByRole('button', { name: 'Go to Overview' }).click()
     await expect(page.getByTestId('local-card')).toBeVisible()
@@ -493,7 +477,7 @@ test.describe('Server: API keys', () => {
     await expectNoAxeViolations(page)
     await page.getByRole('button', { name: 'New key…' }).click()
     const dlg = page.getByRole('dialog', { name: 'New API key' })
-    await dlg.getByLabel('Name').fill('ci')
+    await dlg.getByLabel('Name', { exact: true }).fill('ci')
     await expectNoAxeViolations(page)
     await dlg.getByRole('button', { name: 'Make key' }).click()
     const once = page.getByRole('dialog', { name: 'Copy your new key' })
@@ -519,7 +503,7 @@ test.describe('Server: API keys', () => {
     await boot(page, admin({ server_key_create: op({ key: 'mgk_x', name: 'ci' }) }), {}, 'API keys')
     await page.getByRole('button', { name: 'New key…' }).click()
     const dlg = page.getByRole('dialog', { name: 'New API key' })
-    await dlg.getByLabel('Name').fill('ci')
+    await dlg.getByLabel('Name', { exact: true }).fill('ci')
     await dlg.locator('summary').click()
     await expect(dlg).toContainText('With nothing ticked it can do everything you can')
     await expectNoAxeViolations(page)
@@ -571,11 +555,11 @@ test.describe('Server: Repositories', () => {
     await boot(page, admin({ server_repo_create: { action: 'create', server: LOCAL_URL, name: 'new-film', repo: null, deleted: false, storage_retained: false, backend: null } }), {}, 'Repositories')
     await page.getByRole('button', { name: 'New repository…' }).click()
     const dlg = page.getByRole('dialog', { name: 'New repository' })
-    await dlg.getByLabel('Name').fill('bad name!')
+    await dlg.getByLabel('Name', { exact: true }).fill('bad name!')
     await expect(dlg.getByText('Use letters, numbers')).toBeVisible()
     await expect(dlg.getByRole('button', { name: 'Create repository' })).toBeDisabled()
     await expectNoAxeViolations(page)
-    await dlg.getByLabel('Name').fill('new-film')
+    await dlg.getByLabel('Name', { exact: true }).fill('new-film')
     await dlg.getByRole('button', { name: 'Create repository' }).click()
     const [c] = await ipcCalls(page, 'server_repo_create')
     expect(c!.args).toEqual({ server: LOCAL_URL, name: 'new-film' })
@@ -627,8 +611,322 @@ test.describe('Server: Repositories', () => {
 })
 
 test('Welcome offers the Server view without a repository', async ({ page }) => {
-  await mockIpc(page, { commands: healthy({ server_local_status: status('not_set_up') }) })
+  await mockIpc(page, { commands: healthy({ server_local_list: [] }) })
   await page.goto('/#/welcome', { waitUntil: 'domcontentloaded' })
   await page.getByRole('button', { name: 'Host a server…' }).click()
   await expect(page.getByRole('heading', { name: 'Server', level: 2, exact: true })).toBeVisible()
+})
+
+// -- Several local servers (T11) ------------------------------------------------------------------
+test.describe('Server: several local servers', () => {
+  const srv = (id: string, name: string, port: number, state = 'stopped') => ({
+    id,
+    name,
+    state,
+    url: `http://127.0.0.1:${port}`,
+    port,
+    pid: state === 'running' ? 4000 + port : null,
+    data_dir: `D:\\servers\\${name.toLowerCase()}`,
+    log_path: `D:\\servers\\${name.toLowerCase()}\\server.log`,
+    lan: false,
+  })
+  const A = (state = 'running') => srv('a1', 'Studio', 4100, state)
+  const B = (state = 'stopped') => srv('b2', 'Archive', 4101, state)
+  const INFO = (over: Record<string, unknown> = {}) => ({ id: 'a1', name: 'Studio', folder: 'D:\\servers\\studio', storage: 'filesystem', repo_count: 2, size_bytes: 4_800_000_000, outside: [], ...over })
+  const picker = (page: Page) => page.getByRole('combobox', { name: 'Managing' })
+  const menu = async (page: Page, item: string | RegExp) => {
+    await page.getByRole('button', { name: 'Add server…' }).click()
+    await page.getByRole('menuitem', { name: item }).click()
+  }
+  /** The list as a handler: `after` maps a command seen in the call log to the list from then on. */
+  const listAfter = (steps: [string, unknown][], first: unknown) =>
+    `(a, calls) => { ${steps.map(([cmd, list]) => `if (calls.some((c) => c.cmd === '${cmd}')) return ${JSON.stringify(list)};`).reverse().join(' ')} return ${JSON.stringify(first)} }`
+  const fill = async (dlg: Locator) => {
+    await dlg.getByLabel('Admin username').fill('mira')
+    await dlg.getByLabel('Admin email').fill('mira@studio.example')
+    await dlg.getByLabel('Password', { exact: true }).fill(PW)
+    await dlg.getByLabel('Repeat password').fill(PW)
+  }
+
+  test('create a second server: named, started, selected; the first stays listed', async ({ page }) => {
+    await boot(
+      page,
+      { server_local_setup: B('stopped'), server_local_start: B('running'), auth_login: me('admin', 'http://127.0.0.1:4101'), auth_run: me('admin', 'http://127.0.0.1:4101'), server_local_log: 'listening' },
+      { handlers: { server_local_list: listAfter([['server_local_setup', [A('stopped'), B('stopped')]], ['server_local_start', [A('stopped'), B('running')]]], [A('stopped')]) } },
+    )
+    await expect(picker(page)).toContainText('Studio')
+    await menu(page, 'New local server…')
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
+    await expect(dlg.getByLabel('Name', { exact: true })).toHaveValue('Local server')
+    await expect(dlg.getByTestId('new-folder-path')).toContainText('default')
+    await dlg.getByLabel('Name', { exact: true }).fill('Studio')
+    await expect(dlg.getByText('Another server already has that name')).toBeVisible()
+    await expect(dlg.getByRole('button', { name: 'Set up and start' })).toBeDisabled()
+    await dlg.getByLabel('Name', { exact: true }).fill('Archive')
+    await fill(dlg)
+    await expectNoAxeViolations(page)
+    await dlg.getByRole('button', { name: 'Set up and start' }).click()
+    await expect(page.getByTestId('local-card').getByRole('heading', { name: 'Archive' })).toBeVisible()
+    await expect(picker(page)).toContainText('Archive')
+    const [setup] = await ipcCalls(page, 'server_local_setup')
+    expect(setup!.args).toMatchObject({ name: 'Archive', username: 'mira' })
+    expect(setup!.args.folder ?? null).toBeNull()
+    const [start] = await ipcCalls(page, 'server_local_start')
+    expect(start!.args).toEqual({ id: 'b2' })
+    await secretsGone(page, PW)
+    await picker(page).click()
+    await expect(page.getByRole('option')).toHaveText(['Studio', 'Archive', 'New local server'])
+  })
+
+  test('new server: a chosen folder reaches setup; a refusal stays in the form in plain words', async ({ page }) => {
+    await boot(page, { server_local_list: [], server_local_setup: { __error: { code: 'name_taken', message: 'raw: name_taken' } } }, { dialog: 'D:\\media\\srv' })
+    await page.getByRole('button', { name: 'New local server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
+    await dlg.getByRole('button', { name: 'Choose folder…' }).click()
+    await expect(dlg.getByTestId('new-folder-path')).toHaveText('D:\\media\\srv')
+    await fill(dlg)
+    await dlg.getByRole('button', { name: 'Set up and start' }).click()
+    const [setup] = await ipcCalls(page, 'server_local_setup')
+    expect(setup!.args).toMatchObject({ folder: 'D:\\media\\srv' })
+    await expect(dlg.getByRole('alert')).toBeVisible()
+    await expectNoAxeViolations(page)
+  })
+
+  test('switch between two servers: each shows its own state and log', async ({ page }) => {
+    await boot(page, admin({ server_local_list: [A('running'), B('stopped')] }))
+    await expect(page.getByTestId('local-state')).toHaveText('Running')
+    await picker(page).click()
+    await page.getByRole('option', { name: 'Archive' }).click()
+    await expect(page.getByTestId('local-card').getByRole('heading', { name: 'Archive' })).toBeVisible()
+    await expect(page.getByTestId('local-state')).toHaveText('Stopped')
+    await expect.poll(async () => (await ipcCalls(page, 'server_local_log')).map((c) => c.args.id)).toContain('b2')
+    await expectNoAxeViolations(page)
+    await picker(page).click()
+    await page.getByRole('option', { name: 'Studio' }).click()
+    await expect(page.getByTestId('local-state')).toHaveText('Running')
+  })
+
+  test('limit reached: the menu says why, the empty entry says why', async ({ page }) => {
+    const five = [A('stopped'), B(), srv('c3', 'Cut', 4102), srv('d4', 'Dailies', 4103), srv('e5', 'Edit', 4104)]
+    await boot(page, { server_local_list: five })
+    await page.getByRole('button', { name: 'Add server…' }).click()
+    const item = page.getByRole('menuitem', { name: /New local server… \(5 of 5 in use\)/ })
+    await expect(item).toHaveAttribute('data-disabled', '')
+    await expectNoAxeViolations(page)
+    await page.keyboard.press('Escape')
+    await picker(page).click()
+    await page.getByRole('option', { name: 'New local server' }).click()
+    await expect(page.getByTestId('limit-note')).toContainText('Remove one to make room')
+    await expect(page.getByRole('button', { name: 'New local server…' })).toBeDisabled()
+    await expectNoAxeViolations(page)
+  })
+
+  test('add a server folder: pick, name it, listed and selected; a wrong folder is refused in plain words', async ({ page }) => {
+    await boot(
+      page,
+      { server_local_adopt: srv('f6', 'existing', 4200), auth_run: me('admin', 'http://127.0.0.1:4200') },
+      { dialog: 'D:\\media\\existing', handlers: { server_local_list: listAfter([['server_local_adopt', [A('stopped'), srv('f6', 'existing', 4200)]]], [A('stopped')]) } },
+    )
+    await menu(page, 'Add server folder…')
+    const dlg = page.getByRole('dialog', { name: 'Add server folder' })
+    await expect(dlg.getByTestId('adopt-folder')).toHaveText('D:\\media\\existing')
+    await expect(dlg.getByLabel('Name', { exact: true })).toHaveValue('existing')
+    await expectNoAxeViolations(page)
+    await dlg.getByRole('button', { name: 'Add server' }).click()
+    const [call] = await ipcCalls(page, 'server_local_adopt')
+    expect(call!.args).toEqual({ folder: 'D:\\media\\existing', name: 'existing' })
+    await expect(page.getByTestId('local-card').getByRole('heading', { name: 'existing' })).toBeVisible()
+  })
+
+  test('add a server folder: not a server folder', async ({ page }) => {
+    await boot(page, { server_local_list: [A('stopped')], server_local_adopt: { __error: { code: 'not_server_folder', message: 'x' } } }, { dialog: 'D:\\media\\empty' })
+    await menu(page, 'Add server folder…')
+    const dlg = page.getByRole('dialog', { name: 'Add server folder' })
+    await dlg.getByRole('button', { name: 'Add server' }).click()
+    await expect(dlg.getByRole('alert')).toContainText('does not hold a MediaGit server')
+    await expectNoAxeViolations(page)
+  })
+
+  test('find servers on this computer: results with Add', async ({ page }) => {
+    await boot(page, { server_local_list: [A('stopped')], server_local_discover: [{ port: 8080, url: 'http://127.0.0.1:8080', version: '0.9.0' }], auth_run: me('admin', 'http://127.0.0.1:8080') })
+    await menu(page, 'Find servers on this computer')
+    const dlg = page.getByRole('dialog', { name: 'Servers on this computer' })
+    await expect(dlg.getByTestId('found')).toContainText('http://127.0.0.1:8080')
+    await expect(dlg.getByTestId('found')).toContainText('version 0.9.0')
+    await expectNoAxeViolations(page)
+    await dlg.getByRole('button', { name: 'Add http://127.0.0.1:8080' }).click()
+    await expect(dlg.getByTestId('found-none')).toBeVisible()
+    await dlg.getByRole('button', { name: 'Done' }).click()
+    await expect(page.getByTestId('remote-card')).toContainText('http://127.0.0.1:8080')
+  })
+
+  test('find servers on this computer: nothing found, and while searching', async ({ page }) => {
+    await boot(page, { server_local_list: [A('stopped')] }, { scripts: { server_local_discover: [{ hold: true }, { resolve: [] }] } })
+    await menu(page, 'Find servers on this computer')
+    const dlg = page.getByRole('dialog', { name: 'Servers on this computer' })
+    await expect(dlg.getByRole('status', { name: 'Loading' })).toBeVisible()
+    await expectNoAxeViolations(page)
+    await page.evaluate(() => (window as unknown as { __ipc: { release(): void } }).__ipc.release())
+    await expect(dlg.getByTestId('found-none')).toContainText('No other server found')
+    await expectNoAxeViolations(page)
+  })
+
+  test('remove from list: shows what is there, keeps the files, lands on the next server', async ({ page }) => {
+    const seen = { 'mg.recent': RECENT_ONE }
+    await boot(
+      page,
+      { server_local_info: INFO(), server_local_remove: { deleted: false, kept: [], outside: [] }, auth_run: me('admin'), remote_list: { remotes: [{ name: 'origin', url: `${LOCAL_URL}/hero-film` }] } },
+      { storage: seen, handlers: { server_local_list: listAfter([['server_local_remove', [B()]]], [A('stopped'), B()]) } },
+    )
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    const info = dlg.getByTestId('remove-info')
+    await expect(info).toContainText('D:\\servers\\studio')
+    await expect(info).toContainText('Local disk')
+    await expect(info).toContainText('2')
+    await expect(info).toContainText('4.8 GB')
+    await expect(dlg.getByTestId('remove-using')).toContainText('hero-film')
+    await expect(dlg.getByTestId('remove-loss')).toHaveText('Deletes its 2 repositories (4.8 GB), plus the settings, accounts, API keys and log in the server folder. This cannot be undone.')
+    // Focus starts on Cancel, not in the confirm box; the safe choice is explained before the danger section.
+    await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    const hint = await dlg.locator('#rm-list-hint').boundingBox()
+    const danger = await dlg.getByRole('heading', { name: 'Remove and delete its data' }).boundingBox()
+    expect(hint!.y).toBeLessThan(danger!.y)
+    await expectNoAxeViolations(page)
+    await dlg.getByRole('button', { name: 'Remove from list' }).click()
+    const [call] = await ipcCalls(page, 'server_local_remove')
+    expect(call!.args).toEqual({ id: 'a1', deleteData: false, confirmName: '' })
+    await expect(dlg).toHaveCount(0)
+    await expect(page.getByTestId('local-card').getByRole('heading', { name: 'Archive' })).toBeVisible()
+    expect(await ipcCalls(page, 'server_local_remove')).toHaveLength(1)
+    const [out] = await ipcCalls(page, 'auth_run').then((c) => c.filter((x) => x.args.action === 'logout'))
+    expect(out!.args).toMatchObject({ server: LOCAL_URL })
+  })
+
+  test('remove and delete: only enabled once the exact name is typed; cloud storage says the bucket stays', async ({ page }) => {
+    await boot(
+      page,
+      { server_local_list: [A('stopped')], server_local_info: INFO({ storage: 's3' }), server_local_remove: { deleted: true, kept: [], outside: [] } },
+    )
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    const del = dlg.getByRole('button', { name: 'Remove and delete its data' })
+    await expect(dlg.getByTestId('remove-cloud')).toContainText('bucket is not touched')
+    await expect(dlg.getByTestId('remove-loss')).toHaveText('Deletes the settings, accounts, API keys and log in the server folder. This cannot be undone.')
+    await expect(del).toBeDisabled()
+    await dlg.getByLabel('Type Studio to confirm').fill('studio')
+    await expect(del).toBeDisabled()
+    await dlg.getByLabel('Type Studio to confirm').fill('Studio ')
+    await expect(del).toBeDisabled()
+    await dlg.getByLabel('Type Studio to confirm').fill('Studio')
+    await expect(del).toBeEnabled()
+    await expectNoAxeViolations(page)
+    await del.click()
+    const [call] = await ipcCalls(page, 'server_local_remove')
+    expect(call!.args).toEqual({ id: 'a1', deleteData: true, confirmName: 'Studio' })
+    await expect(dlg).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Run a server on this computer' })).toBeVisible()
+  })
+
+  test('remove and delete: files left behind and data outside the folder are named', async ({ page }) => {
+    await boot(page, {
+      server_local_list: [A('stopped')],
+      server_local_info: INFO({ outside: ['E:\\media\\repos'] }),
+      server_local_remove: { deleted: false, kept: ['notes.txt', 'renders'], outside: ['E:\\media\\repos'] },
+    })
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    await expect(dlg.getByTestId('remove-outside')).toContainText('E:\\media\\repos')
+    await dlg.getByLabel('Type Studio to confirm').fill('Studio')
+    await dlg.getByRole('button', { name: 'Remove and delete its data' }).click()
+    const done = page.getByRole('dialog', { name: 'Studio is removed' })
+    await expect(done.getByTestId('remove-done')).toContainText('The server folder was kept')
+    await expect(done.getByRole('list', { name: 'Files left in the folder' })).toContainText('notes.txt')
+    await expect(done.getByRole('list', { name: 'Data kept outside the folder' })).toContainText('E:\\media\\repos')
+    await expectNoAxeViolations(page)
+  })
+
+  test('a running server cannot be removed: Stop first, then it can', async ({ page }) => {
+    await boot(
+      page,
+      admin({ server_local_info: INFO(), server_local_stop: A('stopped'), server_local_remove: { deleted: false, kept: [], outside: [] } }),
+      { handlers: { server_local_list: listAfter([['server_local_stop', [A('stopped')]]], [A('running')]) } },
+    )
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    await expect(dlg.getByTestId('remove-running')).toContainText('running')
+    await expect(dlg.getByRole('button', { name: 'Remove from list' })).toBeDisabled()
+    await dlg.getByLabel('Type Studio to confirm').fill('Studio')
+    await expect(dlg.getByRole('button', { name: 'Remove and delete its data' })).toBeDisabled()
+    await expectNoAxeViolations(page)
+    await dlg.getByRole('button', { name: 'Stop server' }).click()
+    await expect(dlg.getByTestId('remove-running')).toHaveCount(0)
+    await expect(dlg.getByRole('button', { name: 'Remove from list' })).toBeEnabled()
+    await expect(dlg.getByRole('button', { name: 'Remove and delete its data' })).toBeEnabled()
+    expect(await ipcCalls(page, 'server_local_remove')).toHaveLength(0)
+  })
+
+  test('Escape closes the remove dialog with nothing removed and no stale banner', async ({ page }) => {
+    await boot(page, { server_local_list: [A('stopped')], server_local_info: INFO(), server_local_remove: { __error: { code: 'running', message: 'x' } } })
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await dlg.getByRole('button', { name: 'Remove from list' }).click()
+    await expect(dlg.getByRole('alert')).toContainText('Stop it first')
+    await page.keyboard.press('Escape')
+    await expect(dlg).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(await ipcCalls(page, 'server_local_remove')).toHaveLength(1)
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    await page.keyboard.press('Escape')
+    expect(await ipcCalls(page, 'server_local_remove')).toHaveLength(1)
+  })
+
+  test('cancelling a refused new server leaves no banner', async ({ page }) => {
+    await boot(page, { server_local_list: [], server_local_setup: { __error: { code: 'name_taken', message: 'x' } } })
+    await page.getByRole('button', { name: 'New local server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New local server' })
+    await fill(dlg)
+    await dlg.getByRole('button', { name: 'Set up and start' }).click()
+    await expect(dlg.getByRole('alert')).toBeVisible()
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
+
+  test('a server started outside the app cannot be removed here', async ({ page }) => {
+    await boot(page, { server_local_list: [A('elsewhere')], server_local_info: INFO(), auth_run: me('admin') })
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    await expect(dlg.getByTestId('remove-elsewhere')).toContainText('started outside this app')
+    await expect(dlg.getByRole('button', { name: 'Remove from list' })).toBeDisabled()
+    await expectNoAxeViolations(page)
+  })
+
+  test('remove dialog: info fails, then retry works; backend refusal shows in plain words', async ({ page }) => {
+    await boot(page, { server_local_list: [A('stopped')], server_local_remove: { __error: { code: 'running', message: 'x' } } }, {
+      handlers: { server_local_info: `(a, calls) => calls.filter((c) => c.cmd === 'server_local_info').length < 2 ? { __error: { code: 'error', message: 'could not read the server folder' } } : ${JSON.stringify(INFO())}` },
+    })
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog', { name: 'Remove Studio?' })
+    await expect(dlg.getByText('could not read the server folder')).toBeVisible()
+    await dlg.getByRole('button', { name: 'Retry' }).click()
+    await expect(dlg.getByTestId('remove-info')).toBeVisible()
+    await dlg.getByRole('button', { name: 'Remove from list' }).click()
+    await expect(dlg.getByRole('alert')).toContainText('Stop it first')
+    await expectNoAxeViolations(page)
+  })
+
+  for (const theme of ['light', 'dark'] as const) {
+    test(`picker menu, new-server and remove dialogs pass axe in ${theme}`, async ({ page }) => {
+      await boot(page, { server_local_list: [A('stopped'), B()], server_local_info: INFO() })
+      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await expectNoAxeViolations(page)
+      await menu(page, 'New local server…')
+      await expectNoAxeViolations(page)
+      await page.keyboard.press('Escape')
+      await page.getByRole('button', { name: 'Remove server…' }).click()
+      await expect(page.getByTestId('remove-info')).toBeVisible()
+      await expectNoAxeViolations(page)
+    })
+  }
 })

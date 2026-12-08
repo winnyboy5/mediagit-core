@@ -15,13 +15,15 @@ const open = defineModel<boolean>('open', { default: false })
 
 // Land on the first box to type in, not on the Close button that comes first in the page.
 function focusFirstField(e: Event) {
-  const box = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), textarea:not([disabled])')
+  const root = e.currentTarget as HTMLElement | null
+  // A dialog whose first box is a dangerous one names a safer place to land (a CSS selector).
+  const box = (props.initialFocus ? root?.querySelector<HTMLElement>(props.initialFocus) : null) ?? root?.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), textarea:not([disabled])')
   if (box) {
     e.preventDefault()
     box.focus()
   }
 }
-withDefaults(defineProps<{ title: string; description?: string; dismissable?: boolean }>(), { dismissable: true })
+const props = withDefaults(defineProps<{ title: string; description?: string; dismissable?: boolean; initialFocus?: string }>(), { dismissable: true })
 </script>
 
 <template>

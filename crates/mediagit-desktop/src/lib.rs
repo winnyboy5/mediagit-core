@@ -409,8 +409,8 @@ pub fn run() {
         .setup(|app| {
             install_panic_hook();
             log::info!("MediaGit desktop {} started", env!("CARGO_PKG_VERSION"));
-            let root = app.path().app_data_dir()?.join("server");
-            app.manage(server_manager::ServerManager::new(root));
+            let app_data = app.path().app_data_dir()?;
+            app.manage(server_manager::ServerManager::new(app_data));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -524,13 +524,16 @@ pub fn run() {
             commands::server_admin::server_repos_list,
             commands::server_admin::server_repo_create,
             commands::server_admin::server_repo_delete,
-            commands::server_admin::server_local_status,
+            commands::server_admin::server_local_list,
             commands::server_admin::server_local_setup,
+            commands::server_admin::server_local_adopt,
             commands::server_admin::server_local_start,
             commands::server_admin::server_local_stop,
             commands::server_admin::server_local_log,
             commands::server_admin::server_local_set_network,
-            commands::server_admin::server_local_set_folder,
+            commands::server_admin::server_local_info,
+            commands::server_admin::server_local_remove,
+            commands::server_admin::server_local_discover,
             commands::server_admin::server_storage_test
         ])
         .build(tauri::generate_context!())
@@ -542,9 +545,9 @@ pub fn run() {
             api, code: None, ..
         } = event
         {
-            // Only a server this app started is ever stopped (`stop_owned`).
+            // Only servers this app started are ever stopped (`stop_all_owned`).
             let server_up = tauri::async_runtime::block_on(
-                app.state::<server_manager::ServerManager>().is_running(),
+                app.state::<server_manager::ServerManager>().any_running(),
             );
             let ops = app.state::<Ops>();
             if ops.is_idle() && !server_up {

@@ -47,7 +47,13 @@ fn main() {
             eprintln!("no password on stdin");
             std::process::exit(1);
         }
-        std::fs::write(&config, "mode=ok\n").unwrap();
+        let port = flag(&args, "--port").unwrap_or_default();
+        let repos = flag(&args, "--data-dir").unwrap_or_default();
+        std::fs::write(
+            &config,
+            format!("port = {port}\nrepos_dir = '{repos}'\nenable_auth = true\n"),
+        )
+        .unwrap();
         std::fs::write(format!("{config}.initargs"), args.join("\n")).unwrap();
         std::fs::write(format!("{config}.stdin"), &line).unwrap();
         let leaked = std::env::vars().any(|(_, v)| v == line);
@@ -56,6 +62,8 @@ fn main() {
     }
     let mode = std::fs::read_to_string(&config).unwrap_or_default();
     std::fs::write(format!("{config}.serveargs"), args.join("\n")).unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    std::fs::write(format!("{config}.cwd"), cwd.display().to_string()).unwrap();
     if mode.starts_with("mode=exit") {
         eprintln!("boom: cannot start");
         std::process::exit(3);
@@ -83,6 +91,11 @@ fn main() {
         let mut stream = stream;
         let mut buf = [0u8; 512];
         let _ = stream.read(&mut buf);
-        let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        let body = r#"{"service":"mediagit-server","version":"fake"}"#;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(reply.as_bytes());
     }
 }

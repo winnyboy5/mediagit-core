@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus } from 'lucide-vue-next'
+import { ChevronDown, Plus } from 'lucide-vue-next'
+import { toApiError } from '@/api'
 import Button from '@/components/Button.vue'
 import Dialog from '@/components/Dialog.vue'
+import DropdownMenu from '@/components/DropdownMenu.vue'
 import Select from '@/components/Select.vue'
 import SideList from '@/components/SideList.vue'
 import TextField from '@/components/TextField.vue'
-import { useServerStore } from '@/stores/server'
+import { plainError } from '@/lib/errorText'
+import { pickFolder } from '@/shell/useOpenRepo'
+import { MAX_LOCAL, useServerStore } from '@/stores/server'
 import AccessTab from './server/AccessTab.vue'
+import AddFolderDialog from './server/AddFolderDialog.vue'
+import FindServersDialog from './server/FindServersDialog.vue'
 import KeysTab from './server/KeysTab.vue'
+import NewServerDialog from './server/NewServerDialog.vue'
 import OverviewTab from './server/OverviewTab.vue'
 import PeopleTab from './server/PeopleTab.vue'
 import ReposTab from './server/ReposTab.vue'
@@ -39,6 +46,39 @@ const selected = computed({
 })
 
 // Add a server ---------------------------------------------------------------------
+const menu = computed(() => [
+  {
+    id: 'new',
+    label: server.atLimit ? `New local server… (${MAX_LOCAL} of ${MAX_LOCAL} in use)` : 'New local server…',
+    disabled: server.atLimit,
+  },
+  { id: 'folder', label: 'Add server folder…' },
+  { id: 'find', label: 'Find servers on this computer' },
+  { id: 'address', label: 'Add by address…', separated: true },
+])
+const newOpen = ref(false)
+const folderOpen = ref(false)
+const folder = ref('')
+const findOpen = ref(false)
+const pickError = ref<string>()
+async function onMenu(id: string) {
+  if (id === 'new') newOpen.value = true
+  else if (id === 'find') findOpen.value = true
+  else if (id === 'address') addOpen.value = true
+  else {
+    try {
+      const dir = await pickFolder('Choose a server folder')
+      if (dir) {
+        folder.value = dir
+        folderOpen.value = true
+      }
+    } catch (e) {
+      const err = toApiError(e)
+      pickError.value = plainError(err.code, err.message).text
+    }
+  }
+}
+
 const addOpen = ref(false)
 const address = ref('')
 const addError = ref<string>()
@@ -59,7 +99,9 @@ function add() {
       </div>
       <div class="pick">
         <Select v-model="selected" label="Managing" :options="options" />
-        <Button @click="addOpen = true"><Plus :size="14" aria-hidden="true" /> Add server…</Button>
+        <DropdownMenu :items="menu" @select="onMenu">
+          <Button><Plus :size="14" aria-hidden="true" /> Add server… <ChevronDown :size="14" aria-hidden="true" /></Button>
+        </DropdownMenu>
       </div>
     </header>
 
@@ -67,16 +109,24 @@ function add() {
       <span>{{ server.actionError.message }}</span>
       <Button size="sm" variant="ghost" @click="server.actionError = null">Dismiss</Button>
     </div>
+    <div v-if="pickError" class="banner" role="alert">
+      <span>{{ pickError }}</span>
+      <Button size="sm" variant="ghost" @click="pickError = undefined">Dismiss</Button>
+    </div>
 
     <SideList v-model="tab" label="Server pages" :items="TABS">
       <template #default="{ value }">
-        <OverviewTab v-if="value === 'overview'" />
+        <OverviewTab v-if="value === 'overview'" @new="newOpen = true" />
         <PeopleTab v-else-if="value === 'people'" @overview="tab = 'overview'" />
         <AccessTab v-else-if="value === 'access'" @overview="tab = 'overview'" />
         <KeysTab v-else-if="value === 'keys'" @overview="tab = 'overview'" />
         <ReposTab v-else @overview="tab = 'overview'" />
       </template>
     </SideList>
+
+    <NewServerDialog v-model:open="newOpen" />
+    <AddFolderDialog v-model:open="folderOpen" :folder="folder" />
+    <FindServersDialog v-model:open="findOpen" />
 
     <Dialog v-model:open="addOpen" title="Add a server" description="Another MediaGit server you can manage, like your studio's.">
       <form id="add-server" class="form" autocomplete="off" @submit.prevent="add">

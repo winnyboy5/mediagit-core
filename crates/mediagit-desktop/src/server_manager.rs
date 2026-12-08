@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Copyright (C) 2025-2026 Aswin Krishnamoorthy
 
-//! Owns the optional local `mediagit-server`: first-run setup, start, stop, health, log.
+//! Owns the local `mediagit-server`s: setup, start, stop, health, log, add, remove, discovery.
 //!
-//! Only the process lifecycle lives here. Everything the server *does* (users, keys,
+//! Only the process lifecycle lives here. Everything a server *does* (users, keys,
 //! repositories) is administered through the bundled CLI, so the app never speaks HTTP
-//! beyond one `GET /healthz`. The server binds `127.0.0.1` unless the person turns on the
+//! beyond `GET /healthz`. A server binds `127.0.0.1` unless the person turns on the
 //! network setting; authentication is always on for a server this app sets up, and the
 //! admin password travels on stdin only.
 //!
-//! Layout under the app data dir: `server/{mediagit-server.toml, repos/, auth/, desktop.json,
-//! server.log}`.
+//! The list of servers (at most [`MAX_SERVERS`]) lives in `<app data>/servers.json`:
+//! `[{id, name, folder}]`. Each folder holds `mediagit-server.toml`, `desktop.json` (port and
+//! network flag), `server.log`, and, by default, `repos/` and `auth/`.
 
+use std::collections::HashSet;
+use std::fs::File;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -24,17 +29,30 @@ use tokio::sync::Mutex;
 
 use crate::engine::{EngineError, Secret};
 
+/// Override for the app data folder (tests, the real-app e2e): the list and the default
+/// server folders live under it instead of the real app data.
+pub const SERVER_DIR_ENV: &str = "MEDIAGIT_DESKTOP_SERVER_DIR";
 /// Override for the server binary path (tests, dev against another build).
 pub const SERVER_PATH_ENV: &str = "MEDIAGIT_DESKTOP_SERVER";
-/// Override for the server data folder (tests, the real-app e2e).
-pub const SERVER_DIR_ENV: &str = "MEDIAGIT_DESKTOP_SERVER_DIR";
 
+/// Most servers the list may hold.
+pub const MAX_SERVERS: usize = 5;
+/// Longest server name, in characters.
+const NAME_MAX: usize = 40;
 /// How long a started server has to answer `/healthz`.
 const HEALTH_BUDGET: Duration = Duration::from_secs(3);
 /// How long the server gets to exit after its stdin closes, before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// Log file size past which the next start begins a fresh one.
 const LOG_MAX_BYTES: u64 = 1 << 20;
+/// Total time discovery may take.
+const DISCOVER_BUDGET: Duration = Duration::from_secs(1);
+/// Loopback ports discovery probes: the CLI default range and the common alternative.
+const DISCOVER_PORTS: [std::ops::RangeInclusive<u16>; 2] = [3000..=3099, 8080..=8099];
+/// The lock file a server holds on its repos dir and auth dir (`instance_lock.rs`).
+const LOCK_FILE: &str = ".mediagit-server.lock";
+/// The owner note a server writes beside its lock.
+const OWNER_FILE: &str = ".mediagit-server.owner";
 
 fn err(code: &str, message: impl Into<String>) -> EngineError {
     EngineError::Cli {
@@ -44,9 +62,17 @@ fn err(code: &str, message: impl Into<String>) -> EngineError {
     }
 }
 
-/// What the Server view shows for "This computer".
+fn io(e: &std::io::Error) -> EngineError {
+    err("io", e.to_string())
+}
+
+/// What the Server view shows for one local server.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LocalStatus {
+    /// Short id the other commands take.
+    pub id: String,
+    /// Name the person gave it.
+    pub name: String,
     /// `not_set_up`, `stopped`, `running` (started by this app) or `elsewhere`
     /// (something already answers on the port; this app did not start it).
     pub state: &'static str,
@@ -64,6 +90,47 @@ pub struct LocalStatus {
     pub lan: bool,
 }
 
+/// What the remove dialog shows.
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalInfo {
+    /// Server id.
+    pub id: String,
+    /// Server name.
+    pub name: String,
+    /// Server folder.
+    pub folder: String,
+    /// `filesystem`, `s3`, `gcs` or `azure`; `unknown` when the config cannot be read.
+    pub storage: String,
+    /// Repositories under the repos dir.
+    pub repo_count: usize,
+    /// Bytes under the server folder.
+    pub size_bytes: u64,
+    /// Data folders outside the server folder; remove never deletes these.
+    pub outside: Vec<String>,
+}
+
+/// What a remove did.
+#[derive(Debug, Clone, Serialize)]
+pub struct Removed {
+    /// The server folder is gone.
+    pub deleted: bool,
+    /// Names left in the folder (files the app did not make), when it was kept.
+    pub kept: Vec<String>,
+    /// Data folders outside the server folder, not deleted.
+    pub outside: Vec<String>,
+}
+
+/// A server answering on this computer that is not in the list.
+#[derive(Debug, Clone, Serialize)]
+pub struct Found {
+    /// Loopback port.
+    pub port: u16,
+    /// Base URL to add it by.
+    pub url: String,
+    /// Version it reported.
+    pub version: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Saved {
     port: u16,
@@ -71,135 +138,67 @@ struct Saved {
     lan: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Entry {
+    id: String,
+    name: String,
+    folder: PathBuf,
+}
+
 struct Running {
     child: Child,
     pid: u32,
 }
 
-/// The one local server this app may own.
+/// One listed server: the per-folder lifecycle.
+struct LocalServer {
+    entry: Entry,
+    running: Mutex<Option<Running>>,
+    /// Held for a whole `start` and `remove`, so overlapping calls cannot both act.
+    starting: Mutex<()>,
+    /// Set by `remove` under `starting`: a start that waited for it must not spawn.
+    removed: AtomicBool,
+}
+
+/// The local servers this app may own.
 pub struct ServerManager {
-    root: std::sync::RwLock<PathBuf>,
-    /// Where the chosen folder is remembered; `None` = the folder cannot be changed.
-    located: Option<Located>,
+    app_data: PathBuf,
     /// Explicit server binary (tests); else [`ServerManager::locate_bin`].
     bin: Option<PathBuf>,
-    running: Mutex<Option<Running>>,
-    /// Held for a whole `start`, so overlapping starts cannot both spawn.
-    starting: Mutex<()>,
-}
-
-/// The app data dir: home of the saved folder choice, and a folder the server must not swallow.
-struct Located {
-    app_data: PathBuf,
-}
-
-impl Located {
-    fn file(&self) -> PathBuf {
-        self.app_data.join("server-location.json")
-    }
-
-    fn saved_folder(&self) -> Option<PathBuf> {
-        let v: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(self.file()).ok()?).ok()?;
-        v["path"].as_str().map(PathBuf::from)
-    }
+    /// The list. Held across the limit check, name check, folder check and the list write.
+    servers: Mutex<Vec<Arc<LocalServer>>>,
+    /// An unreadable `servers.json` that could not be moved aside: never saved over.
+    list_blocked: Option<PathBuf>,
 }
 
 impl ServerManager {
-    /// `default_root` is `<app data>/server`. [`SERVER_DIR_ENV`] overrides it and pins it;
-    /// otherwise a folder saved by [`ServerManager::set_folder`] wins.
-    pub fn new(default_root: PathBuf) -> Self {
-        let pinned = std::env::var_os(SERVER_DIR_ENV).map(PathBuf::from);
-        let located = default_root
-            .parent()
-            .map(|p| Located {
-                app_data: p.to_path_buf(),
-            })
-            .filter(|_| pinned.is_none());
-        let root = pinned
-            .or_else(|| located.as_ref().and_then(Located::saved_folder))
-            .unwrap_or(default_root);
-        Self {
-            root: root.into(),
-            located,
-            bin: None,
-            running: Mutex::new(None),
-            starting: Mutex::new(()),
-        }
+    /// `app_data` is the app data dir. [`SERVER_DIR_ENV`] replaces it.
+    pub fn new(app_data: PathBuf) -> Self {
+        Self::build(app_data, None)
     }
 
     /// Use `bin` as the server instead of looking for the bundled one.
-    pub fn with_bin(root: PathBuf, bin: PathBuf) -> Self {
+    pub fn with_bin(app_data: PathBuf, bin: PathBuf) -> Self {
+        Self::build(app_data, Some(bin))
+    }
+
+    fn build(app_data: PathBuf, bin: Option<PathBuf>) -> Self {
+        let app_data = std::env::var_os(SERVER_DIR_ENV).map_or(app_data, PathBuf::from);
+        let (entries, list_blocked) = load_list(&app_data);
+        let servers = entries
+            .into_iter()
+            .map(|entry| Arc::new(LocalServer::new(entry)))
+            .collect();
         Self {
-            root: root.into(),
-            located: None,
-            bin: Some(bin),
-            running: Mutex::new(None),
-            starting: Mutex::new(()),
+            app_data,
+            bin,
+            servers: Mutex::new(servers),
+            list_blocked,
         }
-    }
-
-    /// Allow [`ServerManager::set_folder`], remembering the choice under `app_data`.
-    #[must_use]
-    pub fn located(mut self, app_data: PathBuf) -> Self {
-        self.located = Some(Located { app_data });
-        self
-    }
-
-    fn root(&self) -> PathBuf {
-        self.root
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Move the server to another folder (`None` = back to `<app data>/server`).
-    ///
-    /// The folder must be absolute, writable, empty or already a server folder, outside any
-    /// repository, and must not contain the app data dir. Refused while the server runs.
-    pub async fn set_folder(&self, path: Option<&str>) -> Result<LocalStatus, EngineError> {
-        let loc = self
-            .located
-            .as_ref()
-            .ok_or_else(|| err("pinned", "the server folder is fixed for this session"))?;
-        if self.is_running().await {
-            return Err(err("running", "stop the server before changing its folder"));
-        }
-        let new_root = if let Some(p) = path {
-            let dir = PathBuf::from(p);
-            check_server_folder(&dir, &loc.app_data)?;
-            std::fs::create_dir_all(&loc.app_data).map_err(|e| err("io", e.to_string()))?;
-            std::fs::write(loc.file(), serde_json::json!({ "path": dir }).to_string())
-                .map_err(|e| err("io", e.to_string()))?;
-            dir
-        } else {
-            let _ = std::fs::remove_file(loc.file());
-            loc.app_data.join("server")
-        };
-        *self
-            .root
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = new_root;
-        Ok(self.status().await)
     }
 
     fn server_bin(&self) -> Result<PathBuf, EngineError> {
         self.bin.clone().map_or_else(Self::locate_bin, Ok)
-    }
-
-    fn config_path(&self) -> PathBuf {
-        self.root().join("mediagit-server.toml")
-    }
-    fn saved_path(&self) -> PathBuf {
-        self.root().join("desktop.json")
-    }
-    fn log_path(&self) -> PathBuf {
-        self.root().join("server.log")
-    }
-
-    fn saved(&self) -> Option<Saved> {
-        let text = std::fs::read_to_string(self.saved_path()).ok()?;
-        serde_json::from_str(&text).ok()
     }
 
     /// Find the server: [`SERVER_PATH_ENV`], else next to the running exe (see `Engine::locate`).
@@ -227,8 +226,433 @@ impl ServerManager {
             })
     }
 
+    async fn get(&self, id: &str) -> Result<Arc<LocalServer>, EngineError> {
+        self.servers
+            .lock()
+            .await
+            .iter()
+            .find(|s| s.entry.id == id)
+            .cloned()
+            .ok_or_else(|| err("not_found", "no such server"))
+    }
+
+    /// Every listed server with its state.
+    pub async fn list(&self) -> Vec<LocalStatus> {
+        let all: Vec<_> = self.servers.lock().await.clone();
+        let mut out = Vec::with_capacity(all.len());
+        for s in all {
+            out.push(s.status().await);
+        }
+        out
+    }
+
+    /// One server's state.
+    pub async fn status(&self, id: &str) -> Result<LocalStatus, EngineError> {
+        Ok(self.get(id).await?.status().await)
+    }
+
+    /// Reserve a list slot for `name` and `dir` (checks and the list write are one step).
+    /// `port` is written to `desktop.json` here so a parallel setup cannot pick it.
+    async fn reserve(
+        &self,
+        name: &str,
+        dir: impl FnOnce(&str) -> Result<PathBuf, EngineError>,
+        saved: impl FnOnce(&HashSet<u16>) -> Result<Saved, EngineError>,
+    ) -> Result<Arc<LocalServer>, EngineError> {
+        self.list_writable()?;
+        let mut list = self.servers.lock().await;
+        if list.len() >= MAX_SERVERS {
+            return Err(err(
+                "limit",
+                format!("at most {MAX_SERVERS} local servers; remove one first"),
+            ));
+        }
+        let lower = name.to_lowercase();
+        if list.iter().any(|s| s.entry.name.to_lowercase() == lower) {
+            return Err(err("name_taken", "another server already has that name"));
+        }
+        let id = new_id(|id| list.iter().any(|s| s.entry.id == id));
+        let folder = dir(&id)?;
+        if list.iter().any(|s| nested(&s.entry.folder, &folder)) {
+            return Err(err("already_listed", "that folder is already in the list"));
+        }
+        let ports: HashSet<u16> = list
+            .iter()
+            .filter_map(|s| s.saved())
+            .map(|s| s.port)
+            .collect();
+        write_saved(&folder, &saved(&ports)?)?;
+        let server = Arc::new(LocalServer::new(Entry {
+            id,
+            name: name.to_owned(),
+            folder,
+        }));
+        list.push(Arc::clone(&server));
+        if let Err(e) = write_list(&self.app_data, &list) {
+            list.pop();
+            return Err(e);
+        }
+        Ok(server)
+    }
+
+    /// Refuse to save over a list file that could not be read or moved aside.
+    fn list_writable(&self) -> Result<(), EngineError> {
+        self.list_blocked.as_ref().map_or(Ok(()), |p| {
+            Err(err(
+                "list_unreadable",
+                format!(
+                    "The server list file could not be read or moved aside: {}",
+                    p.display()
+                ),
+            ))
+        })
+    }
+
+    async fn drop_entry(&self, id: &str) -> Result<(), EngineError> {
+        self.list_writable()?;
+        let mut list = self.servers.lock().await;
+        let before = list.clone();
+        list.retain(|s| s.entry.id != id);
+        write_list(&self.app_data, &list).inspect_err(|_| *list = before)
+    }
+
+    /// Create a server: write its config and first admin. The password is one line on the
+    /// server's stdin, never argv or env. `folder` defaults to `<app data>/servers/<id>`.
+    pub async fn setup(
+        &self,
+        name: &str,
+        folder: Option<&str>,
+        username: &str,
+        email: &str,
+        password: &Secret,
+        storage: Option<&StorageOpts>,
+    ) -> Result<LocalStatus, EngineError> {
+        let name = clean_name(name)?;
+        for (what, v) in [("username", username), ("email", email)] {
+            if v.is_empty() || v.starts_with('-') || v.chars().any(char::is_control) {
+                return Err(EngineError::InvalidArgument(format!("bad {what}")));
+            }
+        }
+        let (storage_argv, storage_lines) =
+            storage.map_or_else(|| Ok((vec![], vec![])), StorageOpts::to_args)?;
+        let bin = self.server_bin()?;
+        let server = self
+            .reserve(
+                &name,
+                |id| {
+                    let dir = match folder {
+                        Some(f) => {
+                            let d = PathBuf::from(f);
+                            check_server_folder(&d, &self.app_data)?;
+                            d
+                        }
+                        None => self.app_data.join("servers").join(id),
+                    };
+                    std::fs::create_dir_all(&dir).map_err(|e| io(&e))?;
+                    let dir = canon(&dir);
+                    if dir.join("mediagit-server.toml").exists() {
+                        return Err(err(
+                            "already_set_up",
+                            "that folder already holds a server; add it instead",
+                        ));
+                    }
+                    Ok(dir)
+                },
+                |listed| {
+                    Ok(Saved {
+                        port: free_port(listed)?,
+                        lan: false,
+                    })
+                },
+            )
+            .await?;
+        let _starting = server.starting.lock().await;
+        if server.removed.load(Ordering::SeqCst) {
+            return Err(err("not_found", "no such server"));
+        }
+        match server
+            .init(
+                &bin,
+                username,
+                email,
+                password,
+                &storage_argv,
+                &storage_lines,
+            )
+            .await
+        {
+            Ok(()) => Ok(server.status().await),
+            Err(e) => {
+                let _ = self.drop_entry(&server.entry.id).await;
+                let _ = std::fs::remove_file(server.config_path());
+                let _ = std::fs::remove_file(server.saved_path());
+                Err(e)
+            }
+        }
+    }
+
+    /// List a server folder made elsewhere (for example by `mediagit-server init`).
+    pub async fn adopt(&self, folder: &str, name: &str) -> Result<LocalStatus, EngineError> {
+        let name = clean_name(name)?;
+        let dir = PathBuf::from(folder);
+        if !dir.join("mediagit-server.toml").is_file() {
+            return Err(err(
+                "not_server_folder",
+                "that folder has no mediagit-server.toml",
+            ));
+        }
+        check_server_folder(&dir, &self.app_data)?;
+        let dir = canon(&dir);
+        let cfg = read_cfg(&dir)?;
+        let server = self
+            .reserve(
+                &name,
+                |_| Ok(dir.clone()),
+                |_| {
+                    Ok(Saved {
+                        port: cfg.port,
+                        lan: cfg.lan,
+                    })
+                },
+            )
+            .await?;
+        Ok(server.status().await)
+    }
+
+    /// Start a server and wait for it to answer `/healthz`.
+    pub async fn start(&self, id: &str) -> Result<LocalStatus, EngineError> {
+        let bin = self.server_bin();
+        self.get(id).await?.start(bin).await
+    }
+
+    /// Stop the server this app started. Never touches one it did not start.
+    pub async fn stop(&self, id: &str) -> Result<LocalStatus, EngineError> {
+        self.get(id).await?.stop().await
+    }
+
+    /// Listen on the network (`true`) or this computer only. Only while stopped.
+    pub async fn set_lan(&self, id: &str, lan: bool) -> Result<LocalStatus, EngineError> {
+        self.get(id).await?.set_lan(lan).await
+    }
+
+    /// The last `n` lines a server printed.
+    pub async fn log_tail(&self, id: &str, n: usize) -> Result<String, EngineError> {
+        Ok(self.get(id).await?.log_tail(n))
+    }
+
+    /// Whether this app has any server child to stop.
+    pub async fn any_running(&self) -> bool {
+        let all: Vec<_> = self.servers.lock().await.clone();
+        for s in all {
+            if s.running.lock().await.is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// For app exit: stop every server this app started, in parallel.
+    pub async fn stop_all_owned(&self) {
+        let all: Vec<_> = self.servers.lock().await.clone();
+        let mut set = tokio::task::JoinSet::new();
+        for s in all {
+            set.spawn(async move { s.stop_owned().await });
+        }
+        while set.join_next().await.is_some() {}
+    }
+
+    /// What the remove dialog shows. Never fails on an unreadable config.
+    pub async fn info(&self, id: &str) -> Result<LocalInfo, EngineError> {
+        let s = self.get(id).await?;
+        let folder = &s.entry.folder;
+        let cfg = read_cfg(folder).ok();
+        let repo_count = cfg.as_ref().map_or(0, |c| {
+            std::fs::read_dir(&c.repos).map_or(0, |d| {
+                d.flatten()
+                    .filter(|e| {
+                        // ponytail: top level only; nested repo names count once
+                        e.file_type().is_ok_and(|t| t.is_dir())
+                            && !e.file_name().to_string_lossy().starts_with('.')
+                    })
+                    .count()
+            })
+        });
+        Ok(LocalInfo {
+            id: s.entry.id.clone(),
+            name: s.entry.name.clone(),
+            folder: folder.display().to_string(),
+            storage: cfg.as_ref().map_or("unknown".into(), |c| c.storage.clone()),
+            repo_count,
+            size_bytes: dir_size(folder),
+            outside: cfg.map(|c| outside_dirs(folder, &c)).unwrap_or_default(),
+        })
+    }
+
+    /// Take a server out of the list, and with `delete_data` delete its folder too.
+    ///
+    /// Refuses while the server runs: the app's own child, something answering on the port,
+    /// or a held instance lock in its repos or auth dir (a lock that cannot be tested counts
+    /// as held). The locks and the `starting` mutex stay held to the end. Deleting needs
+    /// `confirm_name` to equal the name, a folder passing [`check_delete_folder`], and removes
+    /// only the names this app and the server make; anything else keeps the folder.
+    pub async fn remove(
+        &self,
+        id: &str,
+        delete_data: bool,
+        confirm_name: &str,
+    ) -> Result<Removed, EngineError> {
+        let srv = self.get(id).await?;
+        if delete_data && confirm_name != srv.entry.name {
+            return Err(EngineError::InvalidArgument(
+                "the typed name does not match".into(),
+            ));
+        }
+        let _starting = srv.starting.lock().await;
+        if matches!(srv.status().await.state, "running" | "elsewhere") {
+            return Err(err("running", "stop the server first"));
+        }
+        let folder = srv.entry.folder.clone();
+        let cfg = if delete_data {
+            check_delete_folder(&folder, &self.app_data, home_dir().as_deref())?;
+            Some(read_cfg(&folder)?)
+        } else {
+            read_cfg(&folder).ok()
+        };
+        let locks = match &cfg {
+            Some(c) => Locks::take(&c.lock_dirs())?,
+            None => Locks::default(),
+        };
+        if delete_data {
+            let others: Vec<PathBuf> = self
+                .servers
+                .lock()
+                .await
+                .iter()
+                .filter(|s| s.entry.id != id)
+                .map(|s| s.entry.folder.clone())
+                .collect();
+            let dirs = cfg.iter().flat_map(Cfg::data_dirs).collect::<Vec<_>>();
+            if others
+                .iter()
+                .any(|o| o.starts_with(&folder) || dirs.iter().any(|d| o.starts_with(d)))
+            {
+                return Err(err(
+                    "unsafe_folder",
+                    "another listed server lives inside this one's folders",
+                ));
+            }
+        }
+        self.drop_entry(id).await?;
+        srv.removed.store(true, Ordering::SeqCst);
+        let Some(cfg) = cfg.filter(|_| delete_data) else {
+            locks.release();
+            return Ok(Removed {
+                deleted: false,
+                kept: vec![],
+                outside: vec![],
+            });
+        };
+        let mut outside = outside_dirs(&folder, &cfg);
+        let mut inside: Vec<PathBuf> = cfg
+            .data_dirs()
+            .into_iter()
+            .filter(|d| is_inside(&folder, d))
+            .collect();
+        for d in ["repos", "auth"].map(|n| folder.join(n)) {
+            if !d.is_dir() || inside.contains(&d) {
+                continue;
+            }
+            // A link is never emptied; only a real folder inside this one is.
+            if std::fs::symlink_metadata(&d).is_ok_and(|m| m.file_type().is_symlink())
+                || !is_inside(&folder, &canon(&d))
+            {
+                outside.push(d.display().to_string());
+            } else {
+                inside.push(d);
+            }
+        }
+        for d in &inside {
+            empty_dir(d)?;
+        }
+        for n in [
+            "mediagit-server.toml",
+            "desktop.json",
+            "server.log",
+            "server.log.1",
+        ] {
+            let _ = std::fs::remove_file(folder.join(n));
+        }
+        locks.release_and_unlink();
+        for d in &inside {
+            for n in [LOCK_FILE, OWNER_FILE] {
+                let _ = std::fs::remove_file(d.join(n));
+            }
+            let _ = std::fs::remove_dir(d);
+        }
+        let deleted = std::fs::remove_dir(&folder).is_ok();
+        let kept = if deleted { vec![] } else { names_in(&folder) };
+        Ok(Removed {
+            deleted,
+            kept,
+            outside,
+        })
+    }
+
+    /// Servers answering on this computer (ports 3000-3099, 8080-8099) that are not listed.
+    pub async fn discover(&self) -> Vec<Found> {
+        let listed: HashSet<u16> = self
+            .servers
+            .lock()
+            .await
+            .iter()
+            .filter_map(|s| s.saved())
+            .map(|s| s.port)
+            .collect();
+        let mut set = tokio::task::JoinSet::new();
+        for port in DISCOVER_PORTS.iter().cloned().flatten() {
+            if !listed.contains(&port) {
+                set.spawn(probe_mediagit(port));
+            }
+        }
+        let deadline = tokio::time::Instant::now() + DISCOVER_BUDGET;
+        let mut found = Vec::new();
+        while let Ok(Some(r)) = tokio::time::timeout_at(deadline, set.join_next()).await {
+            if let Ok(Some(f)) = r {
+                found.push(f);
+            }
+        }
+        found.sort_by_key(|f| f.port);
+        found
+    }
+}
+
+impl LocalServer {
+    fn new(entry: Entry) -> Self {
+        Self {
+            entry,
+            running: Mutex::new(None),
+            starting: Mutex::new(()),
+            removed: AtomicBool::new(false),
+        }
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.entry.folder.join("mediagit-server.toml")
+    }
+    fn saved_path(&self) -> PathBuf {
+        self.entry.folder.join("desktop.json")
+    }
+    fn log_path(&self) -> PathBuf {
+        self.entry.folder.join("server.log")
+    }
+
+    fn saved(&self) -> Option<Saved> {
+        let text = std::fs::read_to_string(self.saved_path()).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
     /// Current state. Reaps a server that exited on its own.
-    pub async fn status(&self) -> LocalStatus {
+    async fn status(&self) -> LocalStatus {
         let mut guard = self.running.lock().await;
         if let Some(r) = guard.as_mut()
             && !matches!(r.child.try_wait(), Ok(None))
@@ -248,40 +672,31 @@ impl ServerManager {
             "stopped"
         };
         LocalStatus {
+            id: self.entry.id.clone(),
+            name: self.entry.name.clone(),
             state,
             url: port
                 .filter(|_| state != "not_set_up")
                 .map(|p| format!("http://127.0.0.1:{p}")),
             port,
             pid,
-            data_dir: self.root().display().to_string(),
+            data_dir: self.entry.folder.display().to_string(),
             log_path: self.log_path().display().to_string(),
             lan: saved.is_some_and(|s| s.lan),
         }
     }
 
-    /// First run: write the config and the first admin. The password is one line on the
-    /// server's stdin, never argv or env.
-    pub async fn setup(
+    /// Run `mediagit-server init` in the folder (port is already in `desktop.json`).
+    async fn init(
         &self,
+        bin: &Path,
         username: &str,
         email: &str,
         password: &Secret,
-        storage: Option<&StorageOpts>,
-    ) -> Result<LocalStatus, EngineError> {
-        if self.config_path().exists() {
-            return Err(err("already_set_up", "the local server is already set up"));
-        }
-        for (what, v) in [("username", username), ("email", email)] {
-            if v.is_empty() || v.starts_with('-') || v.chars().any(char::is_control) {
-                return Err(EngineError::InvalidArgument(format!("bad {what}")));
-            }
-        }
-        let (storage_argv, storage_lines) =
-            storage.map_or_else(|| Ok((vec![], vec![])), StorageOpts::to_args)?;
-        let bin = self.server_bin()?;
-        std::fs::create_dir_all(self.root()).map_err(|e| err("io", e.to_string()))?;
-        let port = free_port().await?;
+        storage_argv: &[String],
+        storage_lines: &[String],
+    ) -> Result<(), EngineError> {
+        let port = self.saved().map_or(0, |s| s.port);
         let mut cmd = Command::new(bin);
         cmd.arg("init")
             .args([
@@ -294,7 +709,7 @@ impl ServerManager {
             .args(["--host", "127.0.0.1", "--port"])
             .arg(port.to_string())
             .arg("--data-dir")
-            .arg(self.root().join("repos"))
+            .arg(self.entry.folder.join("repos"))
             .args(["--admin-username", username, "--admin-email", email])
             .args(storage_argv)
             .stdin(Stdio::piped())
@@ -308,7 +723,7 @@ impl ServerManager {
             let _ = stdin.write_all(password.as_bytes()).await;
             let _ = stdin.write_all(b"\n").await;
             // Storage credentials follow the password line, as `name=value` lines.
-            for line in &storage_lines {
+            for line in storage_lines {
                 let _ = stdin.write_all(line.as_bytes()).await;
                 let _ = stdin.write_all(b"\n").await;
             }
@@ -318,22 +733,17 @@ impl ServerManager {
             .await
             .map_err(|e| EngineError::Spawn(e.to_string()))?;
         if !out.status.success() {
-            let _ = std::fs::remove_file(self.config_path());
             let text = String::from_utf8_lossy(&out.stderr);
             return Err(err("setup_failed", last_lines(&text, 5)));
         }
-        let saved = Saved { port, lan: false };
-        std::fs::write(
-            self.saved_path(),
-            serde_json::to_vec(&saved).map_err(|e| err("io", e.to_string()))?,
-        )
-        .map_err(|e| err("io", e.to_string()))?;
-        Ok(self.status().await)
+        Ok(())
     }
 
-    /// Start the server and wait for it to answer `/healthz`.
-    pub async fn start(&self) -> Result<LocalStatus, EngineError> {
+    async fn start(&self, bin: Result<PathBuf, EngineError>) -> Result<LocalStatus, EngineError> {
         let _starting = self.starting.lock().await;
+        if self.removed.load(Ordering::SeqCst) {
+            return Err(err("not_found", "no such server"));
+        }
         let status = self.status().await;
         match status.state {
             "not_set_up" => return Err(err("needs_setup", "set up the local server first")),
@@ -360,9 +770,9 @@ impl ServerManager {
                 format!("port {} is used by another program", saved.port),
             ));
         }
-        let bin = self.server_bin()?;
+        let bin = bin?;
         let log = self.open_log()?;
-        let log_err = log.try_clone().map_err(|e| err("io", e.to_string()))?;
+        let log_err = log.try_clone().map_err(|e| io(&e))?;
         // The log is append-only across runs: only what this start writes counts.
         let log_from = log.metadata().map(|m| m.len()).unwrap_or(0);
         let mut cmd = Command::new(bin);
@@ -372,6 +782,8 @@ impl ServerManager {
             .arg("--exit-on-stdin-eof")
             .args(["--host", host, "--port"])
             .arg(saved.port.to_string())
+            // A relative `repos_dir` in the config resolves against the server folder.
+            .current_dir(&self.entry.folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::from(log))
             .stderr(Stdio::from(log_err))
@@ -418,8 +830,7 @@ impl ServerManager {
         Ok(self.status().await)
     }
 
-    /// Stop the server this app started. Never touches one it did not start.
-    pub async fn stop(&self) -> Result<LocalStatus, EngineError> {
+    async fn stop(&self) -> Result<LocalStatus, EngineError> {
         let taken = self.running.lock().await.take();
         let Some(mut r) = taken else {
             return Err(err(
@@ -431,37 +842,25 @@ impl ServerManager {
         Ok(self.status().await)
     }
 
-    /// For app exit: stop the owned server if any; a no-op otherwise.
-    pub async fn stop_owned(&self) {
+    async fn stop_owned(&self) {
         if let Some(mut r) = self.running.lock().await.take() {
             terminate(&mut r).await;
         }
     }
 
-    /// Whether this app has a server child to stop.
-    pub async fn is_running(&self) -> bool {
-        self.running.lock().await.is_some()
-    }
-
-    /// Listen on the network (`true`) or this computer only. Only while stopped.
-    pub async fn set_lan(&self, lan: bool) -> Result<LocalStatus, EngineError> {
-        if self.is_running().await {
+    async fn set_lan(&self, lan: bool) -> Result<LocalStatus, EngineError> {
+        if self.running.lock().await.is_some() {
             return Err(err("running", "stop the server before changing this"));
         }
         let mut saved = self
             .saved()
             .ok_or_else(|| err("needs_setup", "set up the local server first"))?;
         saved.lan = lan;
-        std::fs::write(
-            self.saved_path(),
-            serde_json::to_vec(&saved).map_err(|e| err("io", e.to_string()))?,
-        )
-        .map_err(|e| err("io", e.to_string()))?;
+        write_saved(&self.entry.folder, &saved)?;
         Ok(self.status().await)
     }
 
-    /// The last `n` lines the server printed.
-    pub fn log_tail(&self, n: usize) -> String {
+    fn log_tail(&self, n: usize) -> String {
         let text = std::fs::read_to_string(self.log_path()).unwrap_or_default();
         last_lines(&text, n)
     }
@@ -473,7 +872,7 @@ impl ServerManager {
         String::from_utf8_lossy(&bytes[from..]).into_owned()
     }
 
-    fn open_log(&self) -> Result<std::fs::File, EngineError> {
+    fn open_log(&self) -> Result<File, EngineError> {
         let path = self.log_path();
         if std::fs::metadata(&path).is_ok_and(|m| m.len() > LOG_MAX_BYTES) {
             let _ = std::fs::rename(&path, path.with_extension("log.1"));
@@ -482,7 +881,333 @@ impl ServerManager {
             .create(true)
             .append(true)
             .open(&path)
-            .map_err(|e| err("io", e.to_string()))
+            .map_err(|e| io(&e))
+    }
+}
+
+// -- the list file ------------------------------------------------------------
+
+/// The list from `servers.json`. First start after the one-server layout: that server
+/// (`server-location.json`'s folder, else `<app data>/server`) becomes the one entry.
+fn load_list(app_data: &Path) -> (Vec<Entry>, Option<PathBuf>) {
+    let file = app_data.join("servers.json");
+    if let Ok(text) = std::fs::read_to_string(&file) {
+        return match serde_json::from_str(&text) {
+            Ok(list) => (list, None),
+            Err(e) => {
+                // Never overwrite what cannot be read: keep it for the person to look at.
+                let ts = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs());
+                let bad = app_data.join(format!("servers.json.bad-{ts}"));
+                log::warn!(
+                    "servers.json is unreadable ({e}); moving it to {}",
+                    bad.display()
+                );
+                let blocked = std::fs::rename(&file, bad).err().map(|_| file);
+                (vec![], blocked)
+            }
+        };
+    }
+    let loc = app_data.join("server-location.json");
+    let folder = std::fs::read_to_string(&loc)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["path"].as_str().map(PathBuf::from))
+        .unwrap_or_else(|| app_data.join("server"));
+    let _ = std::fs::remove_file(loc);
+    if !folder.join("mediagit-server.toml").is_file() {
+        return (vec![], None);
+    }
+    let entries = vec![Entry {
+        id: new_id(|_| false),
+        name: "Local server".into(),
+        folder: canon(&folder),
+    }];
+    let _ = write_list_entries(app_data, &entries);
+    (entries, None)
+}
+
+fn write_list(app_data: &Path, list: &[Arc<LocalServer>]) -> Result<(), EngineError> {
+    let entries: Vec<&Entry> = list.iter().map(|s| &s.entry).collect();
+    write_list_entries(app_data, &entries)
+}
+
+/// Write temp, then rename over the list.
+fn write_list_entries<E: Serialize>(app_data: &Path, entries: &E) -> Result<(), EngineError> {
+    std::fs::create_dir_all(app_data).map_err(|e| io(&e))?;
+    let tmp = app_data.join("servers.json.tmp");
+    let json = serde_json::to_vec_pretty(entries).map_err(|e| err("io", e.to_string()))?;
+    std::fs::write(&tmp, json).map_err(|e| io(&e))?;
+    std::fs::rename(&tmp, app_data.join("servers.json")).map_err(|e| io(&e))
+}
+
+fn write_saved(folder: &Path, saved: &Saved) -> Result<(), EngineError> {
+    let json = serde_json::to_vec(saved).map_err(|e| err("io", e.to_string()))?;
+    std::fs::write(folder.join("desktop.json"), json).map_err(|e| io(&e))
+}
+
+/// Short random hex id for which `taken` is false.
+fn new_id(taken: impl Fn(&str) -> bool) -> String {
+    use std::hash::{BuildHasher, RandomState};
+    loop {
+        let n = RandomState::new().hash_one(std::time::SystemTime::now());
+        let id = format!("{:08x}", n & 0xffff_ffff);
+        if !taken(&id) {
+            return id;
+        }
+    }
+}
+
+/// 1-40 plain characters.
+fn clean_name(name: &str) -> Result<String, EngineError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
+        return Err(EngineError::InvalidArgument(format!(
+            "the name must be 1 to {NAME_MAX} characters"
+        )));
+    }
+    Ok(name.to_owned())
+}
+
+// -- the server's config ------------------------------------------------------
+
+/// What this app reads from `mediagit-server.toml`.
+struct Cfg {
+    port: u16,
+    lan: bool,
+    /// Resolved against the server folder, canonical when it exists.
+    repos: PathBuf,
+    auth: PathBuf,
+    auth_on: bool,
+    storage: String,
+}
+
+impl Cfg {
+    /// The one place `repos_dir` and the auth dir are resolved.
+    fn data_dirs(&self) -> Vec<PathBuf> {
+        let mut v = vec![self.repos.clone()];
+        if self.auth != self.repos {
+            v.push(self.auth.clone());
+        }
+        v
+    }
+
+    /// The dirs a server locks: the auth dir only when auth is on, as `main.rs` does.
+    fn lock_dirs(&self) -> Vec<PathBuf> {
+        let mut v = vec![self.repos.clone()];
+        if self.auth_on && self.auth != self.repos {
+            v.push(self.auth.clone());
+        }
+        v
+    }
+}
+
+fn read_cfg(folder: &Path) -> Result<Cfg, EngineError> {
+    let bad = |m: &str| err("not_server_folder", m);
+    let text = std::fs::read_to_string(folder.join("mediagit-server.toml"))
+        .map_err(|_| bad("that folder has no mediagit-server.toml"))?;
+    let t: toml::Table = text
+        .parse()
+        .map_err(|_| bad("the server config in that folder cannot be read"))?;
+    let port = t
+        .get("port")
+        .and_then(toml::Value::as_integer)
+        .map_or(Ok(3000), u16::try_from)
+        .map_err(|_| bad("the server config has a bad port"))?;
+    let host = t
+        .get("host")
+        .and_then(toml::Value::as_str)
+        .unwrap_or("127.0.0.1");
+    let path = |k: &str| t.get(k).and_then(toml::Value::as_str).map(PathBuf::from);
+    let repos = canon(&folder.join(path("repos_dir").unwrap_or_else(|| "./repos".into())));
+    let auth = path("auth_store_dir").map_or_else(
+        || {
+            repos
+                .parent()
+                .map_or_else(|| folder.join("auth"), |p| p.join("auth"))
+        },
+        |p| folder.join(p),
+    );
+    Ok(Cfg {
+        port,
+        lan: !matches!(host, "127.0.0.1" | "localhost" | "::1"),
+        repos,
+        auth: canon(&auth),
+        auth_on: t
+            .get("enable_auth")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(false),
+        storage: t
+            .get("default_storage")
+            .and_then(|s| s.get("backend"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or("filesystem")
+            .to_owned(),
+    })
+}
+
+/// Canonical when the path exists, else cleaned of `.` and `..` without touching the disk.
+fn canon(p: &Path) -> PathBuf {
+    dunce::canonicalize(p).unwrap_or_else(|_| {
+        let mut out = PathBuf::new();
+        for c in p.components() {
+            match c {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                c => out.push(c),
+            }
+        }
+        out
+    })
+}
+
+/// One folder is, or holds, the other.
+fn nested(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+/// `d` is under `folder`, and not the folder itself.
+fn is_inside(folder: &Path, d: &Path) -> bool {
+    d != folder && d.starts_with(folder)
+}
+
+fn outside_dirs(folder: &Path, cfg: &Cfg) -> Vec<String> {
+    cfg.data_dirs()
+        .into_iter()
+        .filter(|d| d.exists() && !is_inside(folder, d))
+        .map(|d| d.display().to_string())
+        .collect()
+}
+
+// -- remove helpers -----------------------------------------------------------
+
+/// Instance locks taken on a server's data dirs, so no start slips in during a remove.
+#[derive(Default)]
+struct Locks(Vec<(PathBuf, File)>);
+
+impl Locks {
+    /// Lock every existing dir; any held or untestable lock refuses `running`.
+    fn take(dirs: &[PathBuf]) -> Result<Self, EngineError> {
+        let mut held = Self::default();
+        for d in dirs.iter().filter(|d| d.is_dir()) {
+            let path = d.join(LOCK_FILE);
+            let file = File::options()
+                .create(true)
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .open(&path)
+                .ok()
+                .filter(|f| f.try_lock().is_ok());
+            let Some(file) = file else {
+                held.release();
+                return Err(err(
+                    "running",
+                    "a server is using this folder; stop it first",
+                ));
+            };
+            held.0.push((path, file));
+        }
+        Ok(held)
+    }
+
+    /// Release the locks; the lock files stay.
+    fn release(self) {
+        drop(self);
+    }
+
+    /// Release the locks, then delete their files (a delete is emptying the folder anyway).
+    fn release_and_unlink(self) {
+        for (path, file) in self.0 {
+            drop(file);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Why `folder` may not be deleted: not a plain folder, too broad, or not a server folder.
+fn check_delete_folder(
+    folder: &Path,
+    app_data: &Path,
+    home: Option<&Path>,
+) -> Result<(), EngineError> {
+    let unsafe_dir = |m: &str| err("unsafe_folder", m);
+    let meta = std::fs::symlink_metadata(folder)
+        .map_err(|_| err("not_server_folder", "the folder is gone"))?;
+    if meta.file_type().is_symlink() || canon(folder) != *folder {
+        return Err(unsafe_dir(
+            "that folder is a link, so it will not be deleted",
+        ));
+    }
+    let home = home.map(canon);
+    if folder.parent().is_none()
+        || canon(app_data).starts_with(folder)
+        || home.is_some_and(|h| h.starts_with(folder))
+    {
+        return Err(unsafe_dir("that folder is too broad to delete"));
+    }
+    if folder.ancestors().any(|a| a.join(".mediagit").is_dir()) {
+        return Err(unsafe_dir("that folder is inside a repository"));
+    }
+    if !folder.join("mediagit-server.toml").is_file() {
+        return Err(err(
+            "not_server_folder",
+            "that folder has no mediagit-server.toml",
+        ));
+    }
+    Ok(())
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+/// Delete everything in `dir` except the lock files this app holds.
+fn empty_dir(dir: &Path) -> Result<(), EngineError> {
+    for e in std::fs::read_dir(dir).map_err(|e| io(&e))?.flatten() {
+        let name = e.file_name();
+        if name == LOCK_FILE || name == OWNER_FILE {
+            continue;
+        }
+        let p = e.path();
+        let gone = if e.file_type().is_ok_and(|t| t.is_dir()) {
+            std::fs::remove_dir_all(&p)
+        } else {
+            std::fs::remove_file(&p).or_else(|_| std::fs::remove_dir(&p))
+        };
+        gone.map_err(|e| io(&e))?;
+    }
+    Ok(())
+}
+
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Bytes under `p`, not following links.
+fn dir_size(p: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(p) else {
+        return 0;
+    };
+    if meta.is_dir() {
+        std::fs::read_dir(p)
+            .map(|d| d.flatten().map(|e| dir_size(&e.path())).sum())
+            .unwrap_or(0)
+    } else {
+        meta.len()
     }
 }
 
@@ -504,13 +1229,16 @@ fn hide_window(cmd: &mut Command) {
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 }
 
-async fn free_port() -> Result<u16, EngineError> {
-    let l = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .map_err(|e| err("io", e.to_string()))?;
-    l.local_addr()
-        .map(|a| a.port())
-        .map_err(|e| err("io", e.to_string()))
+/// An unused loopback port that no listed server has.
+fn free_port(listed: &HashSet<u16>) -> Result<u16, EngineError> {
+    for _ in 0..50 {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| io(&e))?;
+        let port = l.local_addr().map_err(|e| io(&e))?.port();
+        if !listed.contains(&port) {
+            return Ok(port);
+        }
+    }
+    Err(err("io", "no free port"))
 }
 
 /// `GET /healthz` on loopback answers 200.
@@ -533,6 +1261,38 @@ async fn healthy(port: u16) -> bool {
         .ok()
         .flatten()
         .unwrap_or(false)
+}
+
+/// `GET /healthz` on loopback answers 200 with `{"service":"mediagit-server"}`: at most 4 KiB read.
+async fn probe_mediagit(port: u16) -> Option<Found> {
+    let probe = async {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
+        s.write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            .await
+            .ok()?;
+        let mut buf = Vec::with_capacity(4096);
+        let mut chunk = [0u8; 1024];
+        while buf.len() < 4096 {
+            match s.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+        let at = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+        if !(buf.starts_with(b"HTTP/1.") && buf.get(9..12) == Some(b"200")) {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_slice(&buf[at + 4..]).ok()?;
+        (v["service"] == "mediagit-server").then(|| Found {
+            port,
+            url: format!("http://127.0.0.1:{port}"),
+            version: v["version"].as_str().map(str::to_owned),
+        })
+    };
+    tokio::time::timeout(DISCOVER_BUDGET, probe)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Close the server's stdin (it exits on EOF), then kill it if it has not exited within [`STOP_GRACE`].
@@ -703,5 +1463,55 @@ Error: The server could not start (Amazon S3): The storage server refused the ac
             )
         );
         assert_eq!(start_failure_message("INFO nothing"), None);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod delete_check_tests {
+    use super::check_delete_folder;
+
+    fn server_folder(p: &std::path::Path) {
+        std::fs::create_dir_all(p).unwrap();
+        std::fs::write(
+            p.join("mediagit-server.toml"),
+            "port = 1
+",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_home_folder_and_its_parents_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("me");
+        server_folder(&home);
+        let app = tmp.path().join("app");
+        for f in [home.clone(), tmp.path().to_path_buf()] {
+            let e = check_delete_folder(&dunce::canonicalize(&f).unwrap(), &app, Some(&home));
+            assert_eq!(e.unwrap_err().code(), "unsafe_folder", "{f:?}");
+        }
+        server_folder(&tmp.path().join("other"));
+        let ok = dunce::canonicalize(tmp.path().join("other")).unwrap();
+        assert!(check_delete_folder(&ok, &app, Some(&home)).is_ok());
+    }
+
+    #[test]
+    fn a_drive_root_is_refused_on_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().ancestors().last().unwrap();
+        let e = check_delete_folder(root, &tmp.path().join("app"), None);
+        assert_eq!(e.unwrap_err().code(), "unsafe_folder");
+    }
+
+    #[test]
+    fn a_folder_inside_a_repository_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("repo").join(".mediagit")).unwrap();
+        let srv = tmp.path().join("repo").join("srv");
+        server_folder(&srv);
+        let srv = dunce::canonicalize(srv).unwrap();
+        let e = check_delete_folder(&srv, &tmp.path().join("app"), None);
+        assert_eq!(e.unwrap_err().code(), "unsafe_folder");
     }
 }

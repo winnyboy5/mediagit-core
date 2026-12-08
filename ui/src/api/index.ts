@@ -69,6 +69,38 @@ export type * from './options'
 export type { AddReport, CommitDryRunReport, LsFilesReport, RemoteShowReport }
 export type { LsFilesEntry } from './generated/LsFilesEntry'
 
+/** One local server in the list. */
+export interface LocalServer extends LocalServerStatus {
+  id: string
+  name: string
+}
+
+/** What the remove dialog shows. */
+export interface LocalServerInfo {
+  id: string
+  name: string
+  folder: string
+  storage: string
+  repo_count: number
+  size_bytes: number
+  /** Data folders outside the server folder; never deleted. */
+  outside: string[]
+}
+
+/** What a remove did. `kept` names files left in the folder, which was then not deleted. */
+export interface LocalServerRemoved {
+  deleted: boolean
+  kept: string[]
+  outside: string[]
+}
+
+/** A server answering on this computer that is not in the list. */
+export interface FoundServer {
+  port: number
+  url: string
+  version: string | null
+}
+
 /** Contract version this UI was written against (engine.rs CONTRACT_VERSION). */
 export const CONTRACT_VERSION = 1
 
@@ -369,16 +401,31 @@ export const api = {
   authRun: (repo: string | null, action: 'status' | 'whoami' | 'logout', server: string | null, all = false) =>
     invoke<AuthReport>('auth_run', { repo, action, server, all }),
   // Server panel. `server` is an origin (http(s)://host[:port]); passwords are one call's argument.
-  serverLocalStatus: () => rawInvoke<LocalServerStatus>('server_local_status'),
-  serverLocalSetup: (username: string, email: string, password: string, storage?: StorageOpts) =>
-    rawInvoke<LocalServerStatus>('server_local_setup', { username, email, password, storage }),
-  /** No path = the default folder. */
-  serverLocalSetFolder: (path?: string) => rawInvoke<LocalServerStatus>('server_local_set_folder', { path }),
+  serverLocalList: () => rawInvoke<LocalServer[]>('server_local_list'),
+  /** `folder` omitted = a new folder under the app data. */
+  serverLocalSetup: (
+    name: string,
+    folder: string | undefined,
+    username: string,
+    email: string,
+    password: string,
+    storage?: StorageOpts,
+  ) => rawInvoke<LocalServer>('server_local_setup', { name, folder, username, email, password, storage }),
+  /** List a folder that holds `mediagit-server.toml`. */
+  serverLocalAdopt: (folder: string, name: string) => rawInvoke<LocalServer>('server_local_adopt', { folder, name }),
   serverStorageTest: (storage: StorageOpts) => rawInvoke<StorageTestResult>('server_storage_test', { storage }),
-  serverLocalStart: () => rawInvoke<LocalServerStatus>('server_local_start'),
-  serverLocalStop: () => rawInvoke<LocalServerStatus>('server_local_stop'),
-  serverLocalLog: (lines: number) => rawInvoke<string>('server_local_log', { lines }),
-  serverLocalSetNetwork: (enabled: boolean) => rawInvoke<LocalServerStatus>('server_local_set_network', { enabled }),
+  serverLocalStart: (id: string) => rawInvoke<LocalServer>('server_local_start', { id }),
+  serverLocalStop: (id: string) => rawInvoke<LocalServer>('server_local_stop', { id }),
+  serverLocalLog: (id: string, lines: number) => rawInvoke<string>('server_local_log', { id, lines }),
+  serverLocalSetNetwork: (id: string, enabled: boolean) =>
+    rawInvoke<LocalServer>('server_local_set_network', { id, enabled }),
+  /** What the remove dialog shows. */
+  serverLocalInfo: (id: string) => rawInvoke<LocalServerInfo>('server_local_info', { id }),
+  /** Stopped servers only. `deleteData` also deletes the folder and needs the name typed in `confirmName`. */
+  serverLocalRemove: (id: string, deleteData: boolean, confirmName: string) =>
+    rawInvoke<LocalServerRemoved>('server_local_remove', { id, deleteData, confirmName }),
+  /** Servers answering on this computer that are not in the list. */
+  serverLocalDiscover: () => rawInvoke<FoundServer[]>('server_local_discover'),
   serverWhoami: (server: string) => rawInvoke<AuthReport>('auth_run', { repo: null, action: 'status', server, all: false }),
   serverLogin: (server: string, username: string, password: string) =>
     rawInvoke<AuthReport>('auth_login', { repo: null, server, username, password }),
