@@ -274,7 +274,12 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
         out = `${x.stdout ?? ''}${x.stderr ?? ''}`
       }
       a.push({ ok: code === 0, what: `ambient: fsck --quick ${repo}`, detail: code === 0 ? undefined : out.slice(-400) })
-      const junk = readdirSync(join(repo, '.mediagit')).filter((f) => /\.(tmp|partial)$|\.lock$/.test(f))
+      // chunks.lock and gc.lock are persistent OS file locks that the CLI opens with create(true) and never
+      // removes (crates/mediagit-cli/src/chunks_lock.rs); deleting a lock file would race with its waiters.
+      // They are not leftovers. Any other *.lock still fails; add_releases_its_locks (add.rs) proves no
+      // guard stays held.
+      const PERSISTENT_LOCKS = new Set(['chunks.lock', 'gc.lock'])
+      const junk = readdirSync(join(repo, '.mediagit')).filter((f) => /\.(tmp|partial)$|\.lock$/.test(f) && !PERSISTENT_LOCKS.has(f))
       a.push({ ok: junk.length === 0, what: `ambient: no leftover temp or lock files in ${repo}\\.mediagit`, detail: junk.join(',') })
     }
     for (const c of a) this.line(`${c.ok ? 'AMBIENT ok  ' : 'AMBIENT FAIL'} ${c.what}${c.detail ? ` :: ${c.detail}` : ''}`)

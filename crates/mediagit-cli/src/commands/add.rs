@@ -1846,4 +1846,47 @@ mod tests {
             );
         }
     }
+
+    /// `add` must not leak a `chunks.lock` or `gc.lock` guard: once it returns,
+    /// the sweep (exclusive, no wait) and the converter both get their locks at
+    /// once. The lock *files* stay on disk by design (`chunks_lock.rs`).
+    #[allow(clippy::await_holding_lock, unsafe_code)] // test-only env::set_var needs unsafe
+    #[tokio::test]
+    async fn add_releases_its_locks() {
+        use crate::commands::utils::test_support::{REPO_ENV_LOCK, init_repo_with_commit};
+        use clap::Parser;
+        use std::time::Duration;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        init_repo_with_commit(tmp.path()).await;
+        // One file takes the sequential path, two take the parallel path.
+        for names in [vec!["a.txt"], vec!["b.txt", "c.txt"]] {
+            let mut args = vec!["add".to_string()];
+            for n in &names {
+                std::fs::write(tmp.path().join(n), format!("content of {n}")).unwrap();
+                args.push(tmp.path().join(n).to_string_lossy().into_owned());
+            }
+            let cmd = AddCmd::try_parse_from(args).unwrap();
+            {
+                let _guard = REPO_ENV_LOCK.lock().unwrap();
+                // SAFETY: serialised by REPO_ENV_LOCK, as in the other command tests.
+                unsafe { std::env::set_var("MEDIAGIT_REPO", tmp.path()) };
+                let result = cmd.stage().await;
+                unsafe { std::env::remove_var("MEDIAGIT_REPO") };
+                result.unwrap();
+            }
+            assert!(
+                crate::chunks_lock::exclusive(tmp.path(), Duration::ZERO)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "add left chunks.lock held ({names:?})"
+            );
+            assert!(
+                crate::chunks_lock::convert(tmp.path()).unwrap().is_some(),
+                "add left gc.lock held ({names:?})"
+            );
+        }
+        assert!(tmp.path().join(".mediagit/chunks.lock").exists());
+    }
 }

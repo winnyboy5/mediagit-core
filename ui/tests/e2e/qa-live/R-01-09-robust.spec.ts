@@ -14,7 +14,8 @@ const raw = (s: string) => /os error|panicked|exit code|stderr|\bErr\(|protocol|
 const put = (dir: string, file: string, body: string | { from: string }) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); if (typeof body === 'string') writeFileSync(join(dir, file), body); else cpSync(join(CORPUS, body.from), join(dir, file)) }
 async function open(page: Page, dir: string, route: string) { await toWelcome(page); await openRepo(page, dir); await go(page, route); await page.waitForTimeout(2500) }
 const changes = (page: Page) => store<{ total: number; staged: number; unstaged: number }>(page, 'changes', 's.counts')
-const leftovers = (dir: string) => walk(join(dir, '.mediagit'), () => false).filter((f) => /\.lock$|\.tmp$|index\.lock|\.partial$/i.test(f)).map((f) => f.slice(dir.length + 1))
+// chunks.lock and gc.lock are persistent OS file locks (crates/mediagit-cli/src/chunks_lock.rs), not leftovers.
+const leftovers = (dir: string) => walk(join(dir, '.mediagit'), () => false).filter((f) => /\.lock$|\.tmp$|index\.lock|\.partial$/i.test(f) && !/(^|[\\/])(chunks|gc)\.lock$/i.test(f)).map((f) => f.slice(dir.length + 1))
 /** A repository holding the large video files of work/big as NEW, unsaved files. */
 function bigRepo(rec: Recorder, name: string): { dir: string; files: { rel: string; n: number }[] } {
   const dir = workDir(name)
