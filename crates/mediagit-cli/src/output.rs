@@ -140,6 +140,15 @@ impl std::fmt::Display for CodedError {
 
 impl std::error::Error for CodedError {}
 
+/// A remote name the config does not know. Coded so the app can offer "Add remote".
+pub fn remote_missing(config_error: String) -> anyhow::Error {
+    CodedError::new(
+        "remote_missing",
+        format!("{config_error}.\n\nAdd it with: mediagit remote add <name> <url>"),
+    )
+    .into()
+}
+
 /// An operation (rebase, cherry-pick) stopped on conflicts. Carries the paths
 /// so machine mode can report them; the message is what human mode prints.
 #[derive(Debug)]
@@ -174,6 +183,17 @@ struct OkEnvelope<'a, T: Serialize> {
     v: u32,
     ok: bool,
     data: &'a T,
+    /// Auto-gc is due: the app runs `gc --auto` as its own op next.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    gc_due: bool,
+}
+
+static GC_DUE: AtomicBool = AtomicBool::new(false);
+
+/// Machine mode: auto-gc came due, so the next success envelope says so
+/// instead of the command scanning the whole repository itself.
+pub fn set_gc_due() {
+    GC_DUE.store(true, Ordering::Relaxed);
 }
 
 #[derive(Serialize)]
@@ -198,6 +218,7 @@ pub fn emit_ok<T: Serialize>(data: &T) -> anyhow::Result<()> {
         v: MACHINE_CONTRACT_VERSION,
         ok: true,
         data,
+        gc_due: GC_DUE.load(Ordering::Relaxed),
     })?;
     println!("{line}");
     Ok(())

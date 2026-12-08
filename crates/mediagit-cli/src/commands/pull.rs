@@ -150,7 +150,7 @@ impl PullCmd {
         let config = mediagit_config::Config::load(&repo_root).await?;
         let remote_url = config
             .resolve_remote_url(remote)
-            .map_err(|e| anyhow::anyhow!("{}", e))?;
+            .map_err(crate::output::remote_missing)?;
 
         if self.verbose() {
             println!("  Remote URL: {}", remote_url);

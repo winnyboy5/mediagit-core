@@ -86,6 +86,17 @@ pub async fn maybe_run(repo_root: &Path, mode: TriggerMode) -> Result<()> {
         return Ok(());
     }
 
+    // The app waits for this process to end, so the scan would stall its
+    // save. It runs `gc --auto` as its own queued op when the reply says so.
+    if crate::output::machine_mode() {
+        crate::output::set_gc_due();
+        debug!(?mode, "auto-gc due: left to the caller");
+        return Ok(());
+    }
+    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        eprintln!("Cleaning up unused data...");
+    }
+
     debug!(?mode, "auto-gc starting");
 
     let opts = GcOptions {

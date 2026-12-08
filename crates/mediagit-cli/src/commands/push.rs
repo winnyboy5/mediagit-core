@@ -220,7 +220,7 @@ impl PushCmd {
         // worked.
         let remote_url = config
             .resolve_push_url(remote)
-            .map_err(|e| anyhow::anyhow!("{}", e))?;
+            .map_err(crate::output::remote_missing)?;
 
         if self.verbose() {
             println!("  Remote URL: {}", remote_url);
@@ -668,14 +668,17 @@ impl PushCmd {
 
                     // Block if: new branch + not default + no upstream configured
                     if !is_default_branch && !has_upstream {
-                        anyhow::bail!(
-                            "The current branch '{}' has no upstream branch.\n\
-                            To push the current branch and set the remote as upstream, use:\n\n\
-                            \x20   mediagit push -u {} {}\n",
-                            branch_name,
-                            remote,
-                            branch_name
-                        );
+                        // Coded so the app can offer "Publish branch". The first
+                        // paragraph is the plain sentence the app shows.
+                        return Err(crate::output::CodedError::new(
+                            "no_upstream",
+                            format!(
+                                "Branch '{branch_name}' is not on the server yet.\n\n\
+                                 To publish it and track it, use:\n\n\
+                                 \x20   mediagit push -u {remote} {branch_name}\n"
+                            ),
+                        )
+                        .into());
                     }
                 }
             }

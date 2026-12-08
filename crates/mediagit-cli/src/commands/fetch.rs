@@ -9,7 +9,7 @@
 use super::super::repo::{collect_local_have, create_storage_backend, find_repo_root};
 use crate::output;
 use crate::progress::{OperationStats, ProgressTracker};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use console::style;
 use futures::StreamExt;
@@ -147,7 +147,7 @@ impl FetchCmd {
         let config = mediagit_config::Config::load(&repo_root).await?;
         let remote_url = config
             .resolve_remote_url(remote)
-            .map_err(|e| anyhow::anyhow!("{}", e))?;
+            .map_err(crate::output::remote_missing)?;
 
         if self.verbose() {
             println!("  Remote URL: {}", remote_url);
@@ -269,6 +269,41 @@ impl FetchCmd {
                 .copied()
                 .collect()
         };
+
+        // A plain fetch downloads only the current branch, but records every
+        // server branch it has not seen yet, without its objects, as clone
+        // does. `branch switch` then downloads one on use. Listed in the
+        // "not downloaded" file so fsck reports Info, not a broken ref.
+        if self.branch.is_none() && !self.all {
+            let mut lazy = mediagit_versioning::lazy_refs::load(&repo_root);
+            let mut found = Vec::new();
+            for r in &remote_branches {
+                let name = r.name.strip_prefix("refs/heads/").unwrap_or(&r.name);
+                let tracking = format!("refs/remotes/{remote}/{name}");
+                if refdb.exists(&tracking).await?
+                    || branches_to_fetch.iter().any(|b| b.name == r.name)
+                {
+                    continue;
+                }
+                let Ok(oid) = mediagit_versioning::Oid::from_hex(&r.oid) else {
+                    continue;
+                };
+                refdb.write(&Ref::new_direct(tracking.clone(), oid)).await?;
+                if !odb.exists(&oid).await.unwrap_or(false) {
+                    lazy.insert(tracking, oid);
+                }
+                found.push(name.to_string());
+            }
+            if !found.is_empty() {
+                mediagit_versioning::lazy_refs::save(&repo_root, &lazy)
+                    .context("Could not record the branches that were not downloaded")?;
+                if !self.quiet() {
+                    for name in &found {
+                        println!("  {} New branch on server: {name}", style("+").green());
+                    }
+                }
+            }
+        }
 
         if branches_to_fetch.is_empty() {
             if let Some(branch) = &self.branch {
@@ -528,9 +563,20 @@ impl FetchCmd {
                 download_pb.finish_with_message(format!("Fetched {}", branch_name));
 
                 if !chunked_oids.is_empty() {
+                    // Same bar as `pull`: bytes, speed, time left.
+                    let chunk_pb = progress.download_bar("Downloading large files", 0);
+                    let bar = chunk_pb.clone();
                     let (chunks_downloaded, chunk_bytes) = client
-                        .download_chunked_objects(&odb, &chunked_oids, |_, _, _| {})
+                        .download_chunked_objects(&odb, &chunked_oids, move |done, total, msg| {
+                            if bar.length() != Some(total) {
+                                bar.set_length(total);
+                                bar.reset_eta();
+                            }
+                            bar.set_position(done);
+                            bar.set_message(msg.to_string());
+                        })
                         .await?;
+                    chunk_pb.finish_with_message(format!("Downloaded {chunks_downloaded} chunks"));
                     // RP-2: fetch keeps its own OperationStats, so it must
                     // credit the same figure pull and clone do — otherwise the
                     // one command whose whole job is transferring data is the

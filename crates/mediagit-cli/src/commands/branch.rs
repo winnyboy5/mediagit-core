@@ -626,6 +626,7 @@ impl BranchCmd {
         storage: std::sync::Arc<dyn mediagit_storage::StorageBackend>,
         name: &str,
         force: bool,
+        quiet: bool,
         current: Option<&Oid>,
     ) -> Result<Option<RemoteBranch>> {
         if refdb.exists(&format!("refs/heads/{name}")).await? {
@@ -643,7 +644,13 @@ impl BranchCmd {
             .collect();
         remotes.sort();
         let remote = match remotes.as_slice() {
-            [] => return Ok(None),
+            // No tracking ref: the branch may have been made on the server
+            // after the clone or the last fetch. Ask the current branch's
+            // remote, else origin.
+            [] => match Self::remote_to_ask(repo_root, refdb).await? {
+                Some(r) => r,
+                None => return Ok(None),
+            },
             [only] => only.clone(),
             many if many.iter().any(|r| r == "origin") => "origin".to_string(),
             many => anyhow::bail!(
@@ -654,11 +661,15 @@ impl BranchCmd {
         };
         let tracking = format!("refs/remotes/{remote}/{name}");
         let odb = mediagit_versioning::ObjectDatabase::with_smart_compression(storage, 1000);
-        let mut tip = refdb.resolve(&tracking).await?;
+        const OFFLINE: &str =
+            "This branch is not downloaded yet. Connect to the server and try again.";
+        let known = refdb.resolve(&tracking).await.ok();
+        let have = match &known {
+            Some(t) => odb.exists(t).await.unwrap_or(false),
+            None => false,
+        };
 
-        if !odb.exists(&tip).await.unwrap_or(false) {
-            const OFFLINE: &str =
-                "This branch is not downloaded yet. Connect to the server and try again.";
+        if !have {
             // Refuse a dirty tree before touching the network.
             if !force {
                 crate::worktree_guard::AtRisk::check(repo_root, &odb, current, None)
@@ -670,7 +681,8 @@ impl BranchCmd {
                 branch: Some(name.to_string()),
                 all: false,
                 prune: false,
-                quiet: true,
+                // Same progress as `fetch`: the download can be large.
+                quiet,
                 verbose: false,
                 embedded: true,
             };
@@ -680,6 +692,10 @@ impl BranchCmd {
                 if is_connection_error(&e) {
                     anyhow::bail!(OFFLINE);
                 } else if chain.contains("not found on remote") {
+                    if known.is_none() {
+                        // Asked on spec; the server does not have it either.
+                        return Ok(None);
+                    }
                     anyhow::bail!("This branch is no longer on the server.");
                 } else {
                     anyhow::bail!(
@@ -688,13 +704,33 @@ impl BranchCmd {
                     );
                 }
             }
-            // The server may have moved the branch on; use what fetch wrote.
-            tip = refdb.resolve(&tracking).await?;
-            if !odb.exists(&tip).await.unwrap_or(false) {
-                anyhow::bail!(OFFLINE);
-            }
+        }
+        // The server may have moved the branch on; use what fetch wrote.
+        let tip = refdb.resolve(&tracking).await?;
+        if !odb.exists(&tip).await.unwrap_or(false) {
+            anyhow::bail!(OFFLINE);
         }
         Ok(Some(RemoteBranch { remote, tip }))
+    }
+
+    /// The remote to ask for a branch it has no tracking ref for: the current
+    /// branch's upstream remote, else `origin`. `None` when neither is set up.
+    async fn remote_to_ask(
+        repo_root: &std::path::Path,
+        refdb: &RefDatabase,
+    ) -> Result<Option<String>> {
+        let config = mediagit_config::Config::load(repo_root).await?;
+        let remotes = config.list_remotes();
+        let current = refdb.read("HEAD").await.ok().and_then(|h| h.target);
+        let upstream = current
+            .as_deref()
+            .and_then(|r| r.strip_prefix("refs/heads/"))
+            .and_then(|b| config.get_branch_upstream(b))
+            .map(|(remote, _)| remote.to_string());
+        Ok(upstream
+            .into_iter()
+            .chain(Some("origin".to_string()))
+            .find(|r| remotes.contains(r)))
     }
 
     async fn switch(&self, opts: &SwitchOpts) -> Result<()> {
@@ -796,15 +832,17 @@ impl BranchCmd {
                 storage.clone(),
                 branch_name,
                 opts.force,
+                opts.quiet,
                 current_commit_oid.as_ref(),
             )
             .await?;
-            if pending.is_none() {
-                // Verify branch exists
-                refdb
-                    .read(&branch_ref_name)
-                    .await
-                    .context(format!("Branch '{}' not found", opts.branch))?;
+            if pending.is_none() && !refdb.exists(&branch_ref_name).await? {
+                // Coded so the app can say it plainly.
+                return Err(crate::output::CodedError::new(
+                    "branch_not_found",
+                    format!("Branch '{}' is not here or on the server.", opts.branch),
+                )
+                .into());
             }
         }
 
