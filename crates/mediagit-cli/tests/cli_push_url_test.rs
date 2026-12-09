@@ -176,3 +176,64 @@ fn a_remote_without_a_push_url_still_pushes_to_its_url() {
         "with no push URL set, push must fall back to `url`, got:\n{combined}"
     );
 }
+
+/// G-01e: `remote add` then `set-url` (no `--push`) must move the push too.
+/// `remote add` used to write `push = <url>`, so a later `set-url` left every
+/// push going to the old server while `remote list` showed the new address.
+#[test]
+fn set_url_moves_the_push_of_a_remote_that_never_had_its_own() {
+    let dir = TempDir::new().unwrap();
+    init_repo(dir.path());
+    mediagit()
+        .args(["remote", "add", "origin", FETCH_URL])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    mediagit()
+        .args(["remote", "set-url", "origin", PUSH_URL])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+
+    let out = mediagit()
+        .args(["--machine", "remote", "list"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let env: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let origin = &env["data"]["remotes"][0];
+    assert_eq!(origin["url"], PUSH_URL, "{env}");
+    assert!(
+        origin["push_url"].is_null(),
+        "push must follow the new address: {env}"
+    );
+}
+
+/// The same for a config written by the old `remote add` (push = url).
+#[test]
+fn set_url_moves_a_push_that_equals_the_old_address() {
+    let dir = TempDir::new().unwrap();
+    init_repo(dir.path());
+    mediagit()
+        .args(["remote", "add", "origin", FETCH_URL])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let cfg = dir.path().join(".mediagit/config.toml");
+    let text = fs::read_to_string(&cfg).unwrap();
+    let text = text.replace(
+        &format!("url = \"{FETCH_URL}\"\n"),
+        &format!("url = \"{FETCH_URL}\"\npush = \"{FETCH_URL}\"\n"),
+    );
+    fs::write(&cfg, text).unwrap();
+    mediagit()
+        .args(["remote", "set-url", "origin", PUSH_URL])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let text = fs::read_to_string(&cfg).unwrap();
+    assert!(
+        !text.contains(FETCH_URL),
+        "nothing may still point at the old address:\n{text}"
+    );
+}

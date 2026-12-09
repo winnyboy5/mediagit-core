@@ -615,11 +615,11 @@ impl RemoteCmd {
             anyhow::bail!("Remote '{}' already exists", name);
         }
 
-        // Add remote with both fetch and push URLs
-        let mut remote_config = mediagit_config::RemoteConfig::new(url);
-        remote_config.fetch = Some(url.to_string());
-        remote_config.push = Some(url.to_string());
-        config.remotes.insert(name.to_string(), remote_config);
+        // Only `url`: `fetch` and `push` are written when they differ from it
+        // (`set-url --push`), so a later `set-url` moves both.
+        config
+            .remotes
+            .insert(name.to_string(), mediagit_config::RemoteConfig::new(url));
 
         // The token goes to the OS keychain, keyed by the remote's origin;
         // config.toml keeps no secret. Fails before anything is saved.
@@ -1047,8 +1047,13 @@ impl RemoteCmd {
                 );
             }
         } else {
-            remote.fetch = Some(url.to_string());
-            remote.url = url.to_string(); // Also update main URL
+            // A push address that only repeated the old one moves with it;
+            // one set with `--push` stays.
+            if remote.push.as_deref() == Some(remote.url.as_str()) {
+                remote.push = None;
+            }
+            remote.fetch = None;
+            remote.url = url.to_string();
             if human {
                 println!(
                     "{} Changed fetch URL for '{}' → {}",

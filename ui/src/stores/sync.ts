@@ -102,7 +102,10 @@ export const useSyncStore = defineStore('sync', () => {
   }
 
   const addRemote = (name: string, url: string, opts: { fetch?: boolean; token?: string } = {}) =>
-    edit(`Add remote ${name}`, (root) => api.remoteAdd(root, name, url, opts))
+    edit(`Add remote ${name}`, async (root) => {
+      await server.ensureHosted(url)
+      return api.remoteAdd(root, name, url, opts)
+    })
   const removeRemote = (name: string) => edit(`Remove remote ${name}`, (root) => api.remoteRemove(root, name))
 
   /** Rename / change address: the CLI returns no remote set, so read it again. */
@@ -113,7 +116,10 @@ export const useSyncStore = defineStore('sync', () => {
     })
   const renameRemote = (from: string, to: string) => change(`Rename remote ${from}`, (root) => api.remoteRename(root, from, to))
   const setRemoteUrl = (name: string, url: string, push: boolean) =>
-    change(`Change address of ${name}`, (root) => api.remoteSetUrl(root, name, url, push))
+    change(`Change address of ${name}`, async (root) => {
+      await server.ensureHosted(url)
+      return api.remoteSetUrl(root, name, url, push)
+    })
 
   /** Ask the server about a remote; `detail` is null while it loads and after a failure. */
   async function showRemote(name: string) {

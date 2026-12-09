@@ -119,3 +119,36 @@ async fn pull_of_chunked_branch_reports_download() {
         "bytes_downloaded {got} for an 8 MiB file: {env}"
     );
 }
+
+/// G-01c: the app's "Start working on it" runs `branch switch --create
+/// --track origin/<b>` on a branch that is only a "not downloaded" tracking
+/// ref. It must download the branch, switch, and leave fsck clean.
+#[tokio::test(flavor = "multi_thread")]
+async fn switch_create_track_downloads_a_branch_not_downloaded() {
+    let repos = TempDir::new().unwrap();
+    let d = TempDir::new().unwrap();
+    let (_url, src, c, _server) = server_src_clone(d.path(), repos.path()).await;
+    push_new_branch(&src, "feat-y", "y.txt", b"from the server".to_vec());
+    ok(&c, &["pull", "origin", "main"]);
+
+    ok(
+        &c,
+        &["branch", "switch", "--create", "--track", "origin/feat-y"],
+    );
+    assert_eq!(std::fs::read(c.join("y.txt")).unwrap(), b"from the server");
+    ok(&c, &["fsck"]);
+}
+
+/// Same gap without a switch: `branch create <b> origin/<b>` must not leave a
+/// local branch pointing at a commit that is not on this computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn branch_create_from_a_branch_not_downloaded_downloads_it() {
+    let repos = TempDir::new().unwrap();
+    let d = TempDir::new().unwrap();
+    let (_url, src, c, _server) = server_src_clone(d.path(), repos.path()).await;
+    push_new_branch(&src, "feat-x", "x.txt", b"x".to_vec());
+    ok(&c, &["pull", "origin", "main"]);
+
+    ok(&c, &["branch", "create", "feat-x", "origin/feat-x"]);
+    ok(&c, &["fsck"]);
+}

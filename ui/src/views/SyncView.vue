@@ -31,16 +31,6 @@ const ops = useOpsStore()
 const route = useRoute()
 const router = useRouter()
 onMounted(() => void sync.refresh())
-// "Publish…" in the top bar lands here with the Add remote form open (also when Sync is already showing).
-watch(
-  () => route.query.add,
-  (v) => {
-    if (!v) return
-    void router.replace({ path: route.path })
-    openAdd()
-  },
-  { immediate: true },
-)
 
 const firstLoad = computed(() => !sync.loaded && !sync.error)
 const up = computed(() => repo.status?.branch.upstream ?? null)
@@ -82,6 +72,17 @@ function openAdd() {
   sync.actionError = null
   addOpen.value = true
 }
+// "Publish…" in the top bar lands here with the Add remote form open (also when Sync is already showing).
+// Below openAdd and its refs: the immediate run would otherwise hit them before they exist.
+watch(
+  () => route.query.add,
+  (v) => {
+    if (!v) return
+    void router.replace({ path: route.path })
+    openAdd()
+  },
+  { immediate: true },
+)
 const repoBase = computed(() => baseName(repo.path ?? ''))
 const fetchNow = ref(false)
 const token = ref('')

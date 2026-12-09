@@ -491,7 +491,8 @@ impl BranchCmd {
         let storage_path = repo_root.join(".mediagit");
         let storage = create_storage_backend(&repo_root).await?;
         let refdb = RefDatabase::new(&storage_path);
-        let odb = mediagit_versioning::ObjectDatabase::with_smart_compression(storage, 1000);
+        let odb =
+            mediagit_versioning::ObjectDatabase::with_smart_compression(storage.clone(), 1000);
 
         // Validate branch name
         if opts.name.contains("..") || opts.name.starts_with('/') || opts.name.ends_with('/') {
@@ -541,6 +542,46 @@ impl BranchCmd {
                 .resolve("HEAD")
                 .await
                 .context("HEAD has no commit yet")?
+        };
+
+        // A start point that is a "not downloaded" tracking ref: download it,
+        // so the new branch never points at a commit that is not here.
+        let start_oid = if odb.exists(&start_oid).await.unwrap_or(false) {
+            start_oid
+        } else {
+            let tracked = match opts
+                .start_point
+                .as_deref()
+                .map(|s| s.strip_prefix("refs/remotes/").unwrap_or(s))
+                .and_then(|s| s.split_once('/'))
+            {
+                Some((remote, branch))
+                    if refdb
+                        .resolve(&format!("refs/remotes/{remote}/{branch}"))
+                        .await
+                        .ok()
+                        == Some(start_oid) =>
+                {
+                    Some((remote, branch))
+                }
+                _ => None,
+            };
+            let Some((remote, branch)) = tracked else {
+                anyhow::bail!("Commit {} is not on this computer.", start_oid);
+            };
+            // No working-tree change here, so no dirty check (force).
+            Self::download_branch(
+                &repo_root,
+                &refdb,
+                storage.clone(),
+                remote,
+                branch,
+                true,
+                opts.quiet,
+                None,
+            )
+            .await?
+            .context("This branch is no longer on the server.")?
         };
 
         // Create the branch reference
@@ -659,6 +700,34 @@ impl BranchCmd {
                 many.join(", ")
             ),
         };
+        let Some(tip) = Self::download_branch(
+            repo_root, refdb, storage, &remote, name, force, quiet, current,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(RemoteBranch { remote, tip }))
+    }
+
+    /// Make sure `<remote>/<name>` is on this computer: download it when its
+    /// tracking ref is missing or points at a commit that was never
+    /// downloaded. Returns the tip. `None` only when there was no tracking
+    /// ref and the server does not have the branch either.
+    ///
+    /// A dirty tree is refused before the network unless `force` (callers
+    /// that do not touch the working tree pass `true`).
+    #[allow(clippy::too_many_arguments)]
+    async fn download_branch(
+        repo_root: &std::path::Path,
+        refdb: &RefDatabase,
+        storage: std::sync::Arc<dyn mediagit_storage::StorageBackend>,
+        remote: &str,
+        name: &str,
+        force: bool,
+        quiet: bool,
+        current: Option<&Oid>,
+    ) -> Result<Option<Oid>> {
         let tracking = format!("refs/remotes/{remote}/{name}");
         let odb = mediagit_versioning::ObjectDatabase::with_smart_compression(storage, 1000);
         const OFFLINE: &str =
@@ -677,7 +746,7 @@ impl BranchCmd {
                     .ensure_clean("branch switch")?;
             }
             let fetch = super::fetch::FetchCmd {
-                remote: Some(remote.clone()),
+                remote: Some(remote.to_string()),
                 branch: Some(name.to_string()),
                 all: false,
                 prune: false,
@@ -710,7 +779,7 @@ impl BranchCmd {
         if !odb.exists(&tip).await.unwrap_or(false) {
             anyhow::bail!(OFFLINE);
         }
-        Ok(Some(RemoteBranch { remote, tip }))
+        Ok(Some(tip))
     }
 
     /// The remote to ask for a branch it has no tracking ref for: the current
@@ -784,7 +853,22 @@ impl BranchCmd {
                         "--track: remote-tracking ref '{}' not found",
                         remote_tracking_ref
                     )
-                })?
+                })?;
+                // The tracking ref may name a commit that was never
+                // downloaded ("not downloaded" branch): get it before the
+                // local branch is written, or checkout fails half-way.
+                Self::download_branch(
+                    &repo_root,
+                    &refdb,
+                    storage.clone(),
+                    remote,
+                    remote_branch,
+                    opts.force,
+                    opts.quiet,
+                    current_commit_oid.as_ref(),
+                )
+                .await?
+                .context("This branch is no longer on the server.")?
             } else {
                 // Get current HEAD for start point (resolve symbolic ref)
                 refdb

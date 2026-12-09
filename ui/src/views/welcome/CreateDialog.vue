@@ -13,11 +13,13 @@ import { markPendingPublish } from '@/lib/servers'
 import { useToast } from '@/components/useToast'
 import { pickFolder, useOpenRepo } from '@/shell/useOpenRepo'
 import { useOpsStore } from '@/stores/ops'
+import { useServerStore } from '@/stores/server'
 
 // Pick a folder, ask for the first branch name, run init, open the result.
 // Shared by the Welcome page and the repository switcher in the rail.
 const emit = defineEmits<{ fail: [error: ApiError, retry: (() => void) | null] }>()
 const ops = useOpsStore()
+const server = useServerStore()
 const { openPath } = useOpenRepo()
 const toast = useToast()
 
@@ -70,6 +72,7 @@ ${err.details ?? ''}`)) {
   }
   if (address) {
     try {
+      await server.ensureHosted(address)
       await api.remoteAdd(target, 'origin', address)
       markPendingPublish(target)
     } catch (e) {

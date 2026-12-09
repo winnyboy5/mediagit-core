@@ -75,6 +75,15 @@ test.describe('top bar chip', () => {
     await chip(page).getByRole('button', { name: 'Publish…' }).click()
     await expect(page.getByRole('dialog', { name: 'Add remote' })).toBeVisible()
   })
+
+  test('Publish… from another section opens Sync with Add remote, without a page error', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await boot(page, { remote_list: { remotes: [] } }, {}, '/#/branches/branches')
+    await chip(page).getByRole('button', { name: 'Publish…' }).click()
+    await expect(page.getByRole('dialog', { name: 'Add remote' })).toBeVisible()
+    expect(errors).toEqual([])
+  })
 })
 
 test.describe('before Send', () => {
@@ -166,6 +175,8 @@ test.describe('server picker', () => {
     await page.getByRole('option', { name: 'trailer', exact: true }).click()
     await dlg.getByRole('button', { name: 'Add remote' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'remote_add')).map((c) => c.args.url)).toEqual([`${LOCAL}/trailer`])
+    // An existing repository is joined, not made again.
+    expect(await ipcCalls(page, 'server_repo_create')).toEqual([])
   })
 
   test('a new name: server rules, and an existing name says it joins', async ({ page }) => {
@@ -184,6 +195,8 @@ test.describe('server picker', () => {
     await expectNoAxeViolations(page)
     await dlg.getByRole('button', { name: 'Add remote' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'remote_add')).map((c) => c.args.url)).toEqual([`${LOCAL}/fresh`])
+    // The server never makes a repository on push: the new name is created there first.
+    expect((await ipcCalls(page, 'server_repo_create')).map((c) => c.args)).toEqual([{ server: LOCAL, name: 'fresh' }])
   })
 
   test('signed out: Sign in to list repos opens the form inside the dialog', async ({ page }) => {
@@ -254,6 +267,7 @@ test.describe('Create: Share on a server', () => {
     await expectNoAxeViolations(page)
     await dlg.getByRole('button', { name: 'Create' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'remote_add')).map((c) => c.args.url)).toEqual([`${LOCAL}/new-film`])
+    expect((await ipcCalls(page, 'server_repo_create')).map((c) => c.args)).toEqual([{ server: LOCAL, name: 'new-film' }])
     expect(await page.evaluate(() => localStorage.getItem('mg.pendingPublish'))).toBe(JSON.stringify(['/work/new-film']))
   })
 })
