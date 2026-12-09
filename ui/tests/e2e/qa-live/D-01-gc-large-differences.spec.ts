@@ -1,8 +1,10 @@
-import { mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { test } from '@playwright/test'
+import { WORK } from './env'
 import { Recorder, workDir } from './rec'
+import { startServer } from './server'
 
 // D-01: `gc --repack` stores old versions of a large (chunked) file as differences from the
 // next newer one. CLI only. The words checked here are the ones MaintenanceView shows; the
@@ -18,6 +20,13 @@ const count = (repo: string, sub: string) => {
   const store = readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory())
   try { return store ? readdirSync(join(root, store.name, sub)).length : -1 } catch { return 0 }
 }
+
+/** Files at any depth under `dir` whose path has a `manifests` folder. */
+const manifestsUnder = (dir: string): number =>
+  !existsSync(dir) ? 0 : readdirSync(dir, { withFileTypes: true }).reduce((n, e) => {
+    const p = join(dir, e.name)
+    return n + (e.isDirectory() ? manifestsUnder(p) : /[\\/]manifests[\\/]/.test(p) ? 1 : 0)
+  }, 0)
 
 /** Make every file under `dir` two hours old, so the 1 h grace period has passed. */
 const age = (dir: string) => {
@@ -101,6 +110,37 @@ test('D-01 gc --repack: large files stored as differences, freed after grace, re
   rec.check(quick.large_stored_as_differences === 2 && Number(quick.large_bytes_freed) > 0, 'grace 0: 2 converted and bytes freed from large files', JSON.stringify(quick).slice(0, 300))
   const fsck2 = await sh2(['fsck', '--full'])
   rec.check(fsck2.code === 0, 'fsck is clean after a conversion that freed bytes', out(fsck2).slice(-160))
+
+  // Push that converted history to a local server (the versions stored as differences are
+  // re-chunked through a temp store, 51e449b5) and read every version back from a fresh clone.
+  // Done before the reset below, which moves main.
+  const srvDir = join(WORK, 'D-01-srv')
+  rmSync(srvDir, { recursive: true, force: true })
+  const srv = await startServer(srvDir, ['d01'])
+  try {
+    await sh2(['remote', 'add', 'origin', srv.url('d01')])
+    const push = await sh2(['push', 'origin', 'main'])
+    rec.check(push.code === 0, 'the converted history pushes to a server', out(push).slice(-160))
+    const served = manifestsUnder(join(srvDir, 'storage', 'd01'))
+    rec.check(served >= versions.length, 'the server holds a manifest for every version (converted ones were re-chunked)', `manifests ${served}`)
+    const clone = join(WORK, 'D-01-clone')
+    rmSync(clone, { recursive: true, force: true })
+    const cl = await rec.cli(WORK, ['clone', srv.url('d01'), clone], { quietFrame: true })
+    rec.check(cl.code === 0, 'a fresh clone of the pushed history works', out(cl).slice(-160))
+    const shC = (args: string[]) => rec.cli(clone, args, { quietFrame: true })
+    for (const i of [2, 1, 0]) {
+      if (cl.code !== 0) break
+      if (i < 2) await shC(['reset', '--hard', 'HEAD~1'])
+      const f = join(clone, 'clip.bin')
+      rec.check(existsSync(f) && readFileSync(f).equals(versions[i]!), `clone: version ${i + 1} byte for byte`)
+    }
+    const fc = await shC(['fsck', '--full'])
+    rec.check(fc.code === 0, 'fsck --full is clean on the clone', out(fc).slice(-160))
+    const fs = await rec.cli(join(srv.dir, 'repos', 'd01'), ['fsck', '--full'], { quietFrame: true })
+    rec.check(fs.code === 0, 'fsck --full is clean on the server side', out(fs).slice(-160))
+  } finally {
+    srv.stop()
+  }
   await sh2(['reset', '--hard', 'HEAD~2'])
   rec.check(readFileSync(join(repo2, 'clip.bin')).equals(versions[0]!), 'the oldest version restores byte for byte after its chunks were freed')
   await rec.finish()

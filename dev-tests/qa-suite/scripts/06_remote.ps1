@@ -12,6 +12,12 @@
 #   -Only pullkill : run ONLY the interrupted-pull gates (local server).
 #   -Only lockowner : run ONLY the no-auth lock-owner unlock gates (local server).
 #   -Only remoteaddf : run ONLY the `remote add -f` fetch gate (local server).
+#   -Only rechunk : run ONLY the push-of-converted-versions gates (gc --repack, local server).
+#   -Only missingmanifest : run ONLY the missing-manifest push gate (local server).
+#   -Only pullbranch : run ONLY the pull-marks-new-server-branch gates (local server).
+#   -Only syncerrors : run ONLY the coded sync-error + mistyped-branch gates (local server).
+#   -Only autogc : run ONLY the --machine due-auto-gc gate (no server).
+#   -Only statusfast : run ONLY the 250-image status speed gate (no server).
 param(
   [string]$Only = ""
 )
@@ -46,6 +52,41 @@ function New-QaBinaryFixture([string]$Path, [int]$SizeMB, [int]$Seed) {
   $bytes = New-Object byte[] ($SizeMB * 1MB)
   $rnd.NextBytes($bytes)
   [IO.File]::WriteAllBytes($Path, $bytes)
+}
+
+# A real >= 5 MiB file from test-files (copied, never modified); seeded random bytes if absent.
+function Get-QaBigSource([string]$Name, [int]$Seed) {
+  $p = Join-Path $QA.TestFiles "27-blender\blender\Dragon_2.5_For_Animations.blend"
+  if (Test-Path $p) { return $p }
+  $g = Join-Path $QA.Work "remote-$Name-src.bin"
+  New-QaBinaryFixture $g 8 $Seed
+  return $g
+}
+
+# Copy of $Src with 64 bytes overwritten near the start (offset N*1000): version N of an edited
+# large file. A small edit keeps the difference far smaller than the version, which is what
+# makes gc --repack convert it (a scattered edit leaves the gain gate "kept").
+function New-QaEditedCopy([string]$Src, [string]$Dst, [int]$N) {
+  Copy-Item $Src $Dst -Force
+  $fs = [IO.File]::Open($Dst, "Open", "ReadWrite")
+  try {
+    $b = New-Object byte[] 64
+    (New-Object System.Random(7000 + $N)).NextBytes($b)
+    $fs.Position = [int64]$N * 1000
+    $fs.Write($b, 0, $b.Length)
+  } finally { $fs.Dispose() }
+}
+
+# The --machine envelope (or $null) out of Invoke-MG output that also carries progress lines.
+function Get-QaEnvelope([string]$Out) {
+  $l = ($Out -split "`r?`n" | Where-Object { $_ -match '^\{"v":\d+,"ok":' } | Select-Object -Last 1)
+  if ($l) { try { return ($l | ConvertFrom-Json) } catch { return $null } }
+  return $null
+}
+function Get-QaErrCode([string]$Out) {
+  $e = Get-QaEnvelope $Out
+  if ($e -and $e.error) { return "$($e.error.code)" }
+  return ""
 }
 
 # ---------------------------------------------------------------------------
@@ -623,6 +664,460 @@ if ((-not $Only) -or ($Only -eq "remoteaddf")) {
     Write-QaGate $Phase "remoteaddf-all" $false "unexpected error: $_"
     $script:AllPass = $false
   } finally { Stop-QaServer $asrv }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: push of versions that `gc --repack` converted (51e449b5, hook 2).
+#
+# A large chunked file edited over 4 versions is repacked (all but the newest become
+# differences with no manifest), pushed to a local server and cloned fresh. Push re-chunks
+# each converted version through a temp store, so the server must hold a manifest for every
+# version, every version must check out byte-identical, and fsck --full must be clean on
+# both sides.
+#
+# NON-VACUITY. rechunk-converted requires gc --repack to report >= 2 large_stored_as_differences;
+# on a binary that never converts (bin-a) it is False instead of passing vacuously.
+# BOTH HALVES. Without the re-chunk (mutant: push sends converted versions whole) the server
+# holds no manifest for them and rechunk-server-manifests turns False.
+# Usage: powershell -File 06_remote.ps1 -Only rechunk
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "rechunk")) {
+  $csrv = $null
+  $savedGrace = $env:MEDIAGIT_GC_GRACE_SECS
+  try {
+    try { $csrv = Start-QaServer -Backend "local" -Phase $Phase }
+    catch {
+      if ("$_" -match "^SKIP:") { Write-QaGate $Phase "rechunk-all" "SKIP" "$_" }
+      else { Write-QaGate $Phase "rechunk-all" $false "server unavailable: $_"; $script:AllPass = $false }
+      $csrv = $null
+    }
+    if ($csrv) {
+      $cS = Join-Path $QA.Work "remote-rechunk-src"
+      $cC = Join-Path $QA.Work "remote-rechunk-clone"
+      foreach ($d in @($cS, $cC)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+      Invoke-MG $null @("init", $cS) $Phase | Out-Null
+      $big = Get-QaBigSource "rechunk" 65100
+      $nV = 4
+      $vh = @()
+      for ($v = 0; $v -lt $nV; $v++) {
+        $f = Join-Path $cS "clip.bin"
+        New-QaEditedCopy $big $f $v
+        $vh += (Get-QaHash $f)
+        Invoke-MG $cS @("add", "clip.bin") $Phase -TimeoutSec 1800 | Out-Null
+        Invoke-MG $cS @("commit", "-m", "v$v") $Phase -TimeoutSec 1800 | Out-Null
+      }
+      # grace 0: a version younger than the prune grace window is never converted
+      $env:MEDIAGIT_GC_GRACE_SECS = "0"
+      $gc = Invoke-MG $cS @("--machine", "gc", "--repack", "--yes") $Phase -TimeoutSec 1800
+      if ($null -ne $savedGrace) { $env:MEDIAGIT_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
+      $ge = Get-QaEnvelope $gc.Out
+      $conv = if ($ge -and $ge.data) { [int]$ge.data.large_stored_as_differences } else { -1 }
+      $cvOk = ($gc.Exit -eq 0) -and ($conv -ge 2)
+      Write-QaGate $Phase "rechunk-converted" $cvOk ("gc-exit={0} large_stored_as_differences={1} (must be >=2)" -f $gc.Exit, $conv)
+      if (-not $cvOk) { $script:AllPass = $false }
+      else {
+        Invoke-MG $cS @("remote", "add", "origin", $csrv.Url) $Phase | Out-Null
+        $pu = Invoke-MG $cS @("push", "origin", "main") $Phase -TimeoutSec 3600
+        $srvRepo = Join-Path $csrv.DataDir ("repos\" + $csrv.RepoName)
+        $mans = @(Get-ChildItem (Join-Path $csrv.DataDir "storage") -Recurse -File -Force -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -match '[\\/]manifests[\\/]' }).Count
+        $pOk = ($pu.Exit -eq 0)
+        Write-QaGate $Phase "rechunk-push" $pOk ("push-exit={0} {1}" -f $pu.Exit, (($pu.Out -split "`n" | Select-Object -Last 2) -join " | ").Trim())
+        if (-not $pOk) { $script:AllPass = $false }
+        $mOk = ($mans -ge $nV)
+        Write-QaGate $Phase "rechunk-server-manifests" $mOk ("server manifests={0} (need >={1}, one per version)" -f $mans, $nV)
+        if (-not $mOk) { $script:AllPass = $false }
+        $cl = Invoke-MG $null @("clone", $csrv.Url, $cC) $Phase -TimeoutSec 3600
+        $mism = 0; $checked = 0
+        if ($cl.Exit -eq 0) {
+          for ($v = $nV - 1; $v -ge 0; $v--) {
+            if ($v -lt $nV - 1) { Invoke-MG $cC @("reset", "--hard", "HEAD~1") $Phase -TimeoutSec 1800 | Out-Null }
+            $cf = Join-Path $cC "clip.bin"
+            if ((Test-Path $cf) -and ((Get-QaHash $cf) -eq $vh[$v])) { $checked++ } else { $mism++ }
+          }
+        }
+        $vOk = ($cl.Exit -eq 0) -and ($mism -eq 0) -and ($checked -eq $nV)
+        Write-QaGate $Phase "rechunk-versions" $vOk ("clone-exit={0} versions-identical={1}/{2} mismatches={3}" -f $cl.Exit, $checked, $nV, $mism)
+        if (-not $vOk) { $script:AllPass = $false }
+        $fc = Invoke-MG $cC @("fsck", "--full") $Phase -TimeoutSec 1800
+        $fs = Invoke-MG $srvRepo @("fsck", "--full") $Phase -TimeoutSec 1800
+        $fOk = ($fc.Exit -eq 0) -and ($fs.Exit -eq 0) -and ($fc.Out -notmatch "(?i)corrupt|missing|failed") -and ($fs.Out -notmatch "(?i)corrupt|missing|failed")
+        Write-QaGate $Phase "rechunk-fsck" $fOk ("clone-fsck={0} server-fsck={1}" -f $fc.Exit, $fs.Exit)
+        if (-not $fOk) { $script:AllPass = $false }
+      }
+    }
+  } catch {
+    Write-QaGate $Phase "rechunk-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  } finally {
+    if ($null -ne $savedGrace) { $env:MEDIAGIT_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
+    Stop-QaServer $csrv
+  }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: a push over a locally incomplete version moves no ref (4c4b9b25 and the read guard
+# before it). Before 4c4b9b25 the chunk uploader warned about a missing manifest and went on.
+#
+# A chunked 7 MB file is committed, its local manifest object is moved away, and push must exit
+# non-zero naming the problem, with NO ref on the server. With the manifest put back the same
+# push succeeds, so the refusal is the manifest and not the environment.
+# SCOPE. Through the CLI a missing manifest makes `is_chunked` false, so the blob is read whole
+# and fails ("Failed to read object ... not found") before upload_chunked_objects runs; the
+# exact bail added by 4c4b9b25 is only reachable when the manifest vanishes between the
+# is_chunked check and the fetch (a race), and is covered by
+# crates/mediagit-protocol/tests/push_missing_manifest.rs. So this gate is the user-visible
+# contract (never move a ref over missing data) and is green on the old binary too: it cannot
+# prove 4c4b9b25 itself, only that no other path lets a push through.
+# Usage: powershell -File 06_remote.ps1 -Only missingmanifest
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "missingmanifest")) {
+  $msrv = $null
+  try {
+    try { $msrv = Start-QaServer -Backend "local" -Phase $Phase }
+    catch {
+      if ("$_" -match "^SKIP:") { Write-QaGate $Phase "missingmanifest-all" "SKIP" "$_" }
+      else { Write-QaGate $Phase "missingmanifest-all" $false "server unavailable: $_"; $script:AllPass = $false }
+      $msrv = $null
+    }
+    if ($msrv) {
+      $mS = Join-Path $QA.Work "remote-missingmanifest"
+      if (Test-Path $mS) { Remove-Item -Recurse -Force $mS }
+      Invoke-MG $null @("init", $mS) $Phase | Out-Null
+      New-QaBinaryFixture (Join-Path $mS "big.bin") 7 65200
+      Invoke-MG $mS @("add", "big.bin") $Phase -TimeoutSec 1800 | Out-Null
+      Invoke-MG $mS @("commit", "-m", "big") $Phase -TimeoutSec 1800 | Out-Null
+      Invoke-MG $mS @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
+      $man = @(Get-ChildItem (Join-Path $mS ".mediagit") -Recurse -File -Force |
+        Where-Object { $_.FullName -match '[\\/]manifests[\\/]' })
+      $setupOk = ($man.Count -eq 1)
+      Write-QaGate $Phase "missingmanifest-setup" $setupOk ("local manifests={0} (need exactly 1)" -f $man.Count)
+      if (-not $setupOk) { $script:AllPass = $false }
+      else {
+        $keep = Join-Path $QA.Work "remote-missingmanifest.saved"
+        Move-Item $man[0].FullName $keep -Force
+        $pu = Invoke-MG $mS @("push", "origin", "main") $Phase -TimeoutSec 1800
+        $refused = ($pu.Exit -ne 0) -and ($pu.Out -match "(?i)manifest|not found|failed to read")
+        Write-QaGate $Phase "missingmanifest-refused" $refused ("push-exit={0} out={1}" -f $pu.Exit, (($pu.Out -split "`n" | Where-Object { $_ -match "(?i)manifest|error" } | Select-Object -First 1) -join "").Trim())
+        if (-not $refused) { $script:AllPass = $false }
+        $srvRepo = Join-Path $msrv.DataDir ("repos\" + $msrv.RepoName)   # refs live here, objects in DataDir\storage
+        $refs = @(Get-ChildItem $srvRepo -Recurse -File -Force -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -match '[\\/]refs[\\/]heads[\\/]main$' })
+        $noRef = ($refs.Count -eq 0)
+        Write-QaGate $Phase "missingmanifest-no-ref" $noRef ("server refs/heads/main files={0} (must be 0)" -f $refs.Count)
+        if (-not $noRef) { $script:AllPass = $false }
+        Move-Item $keep $man[0].FullName -Force
+        $p2 = Invoke-MG $mS @("push", "origin", "main") $Phase -TimeoutSec 1800
+        # also proves the ref lookup above can see a ref when one exists
+        $refs2 = @(Get-ChildItem $srvRepo -Recurse -File -Force -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -match '[\\/]refs[\\/]heads[\\/]main$' }).Count
+        $okAgain = ($p2.Exit -eq 0) -and ($refs2 -ge 1)
+        Write-QaGate $Phase "missingmanifest-restored-pushes" $okAgain ("push-exit={0} (manifest put back) server main ref files={1} (must be >=1)" -f $p2.Exit, $refs2)
+        if (-not $okAgain) { $script:AllPass = $false }
+      }
+    }
+  } catch {
+    Write-QaGate $Phase "missingmanifest-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  } finally { Stop-QaServer $msrv }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: `pull` marks the server's other new branches as not downloaded (412dbbbc).
+#
+# pull wrote a tracking ref for every server branch but only downloaded the pulled one, so
+# `pull origin main` left refs/remotes/origin/<new> pointing at a commit that is not local and
+# fsck failed with "points to missing commit". A clones, B pushes a new branch that carries a
+# 6 MB file (so its objects are not already local), A pulls main.
+# NON-VACUITY. pullbranch-before requires A not to know origin/late before the pull.
+# BOTH HALVES. Pre-fix binary: fsck after the pull fails, pullbranch-fsck turns False.
+# Usage: powershell -File 06_remote.ps1 -Only pullbranch
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "pullbranch")) {
+  $bsrv = $null
+  try {
+    try { $bsrv = Start-QaServer -Backend "local" -Phase $Phase }
+    catch {
+      if ("$_" -match "^SKIP:") { Write-QaGate $Phase "pullbranch-all" "SKIP" "$_" }
+      else { Write-QaGate $Phase "pullbranch-all" $false "server unavailable: $_"; $script:AllPass = $false }
+      $bsrv = $null
+    }
+    if ($bsrv) {
+      $bA = Join-Path $QA.Work "remote-pullbranch-a"
+      $bB = Join-Path $QA.Work "remote-pullbranch-b"
+      foreach ($d in @($bA, $bB)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+      Invoke-MG $null @("init", $bB) $Phase | Out-Null
+      Set-Content (Join-Path $bB "a.txt") "one" -NoNewline
+      Invoke-MG $bB @("add", "a.txt") $Phase | Out-Null
+      Invoke-MG $bB @("commit", "-m", "one") $Phase | Out-Null
+      Invoke-MG $bB @("remote", "add", "origin", $bsrv.Url) $Phase | Out-Null
+      $p1 = Invoke-MG $bB @("push", "origin", "main") $Phase
+      $cl = Invoke-MG $null @("clone", $bsrv.Url, $bA) $Phase
+      # B: a second commit on main and a new branch with a large file
+      Set-Content (Join-Path $bB "a.txt") "two" -NoNewline
+      Invoke-MG $bB @("add", "a.txt") $Phase | Out-Null
+      Invoke-MG $bB @("commit", "-m", "two") $Phase | Out-Null
+      $p2 = Invoke-MG $bB @("push", "origin", "main") $Phase
+      Invoke-MG $bB @("branch", "create", "late") $Phase | Out-Null
+      Invoke-MG $bB @("branch", "switch", "late") $Phase | Out-Null
+      New-QaBinaryFixture (Join-Path $bB "late.bin") 6 65300
+      Invoke-MG $bB @("add", "late.bin") $Phase | Out-Null
+      Invoke-MG $bB @("commit", "-m", "late") $Phase | Out-Null
+      $p3 = Invoke-MG $bB @("push", "-u", "origin", "late") $Phase
+      $setupOk = ($p1.Exit -eq 0) -and ($cl.Exit -eq 0) -and ($p2.Exit -eq 0) -and ($p3.Exit -eq 0)
+      if (-not $setupOk) {
+        Write-QaGate $Phase "pullbranch-all" $false "setup failed: push1=$($p1.Exit) clone=$($cl.Exit) push2=$($p2.Exit) push3=$($p3.Exit)"
+        $script:AllPass = $false
+      } else {
+        $r0 = Invoke-MG $bA @("branch", "list", "-r") $Phase
+        $before = ($r0.Exit -eq 0) -and ($r0.Out -notmatch "origin/late")
+        Write-QaGate $Phase "pullbranch-before" $before ("A does not know origin/late before the pull: {0}" -f $before)
+        if (-not $before) { $script:AllPass = $false }
+        $pl = Invoke-MG $bA @("pull", "origin", "main") $Phase -TimeoutSec 1800
+        $r1 = Invoke-MG $bA @("branch", "list", "-r") $Phase
+        $trk = Test-Path (Join-Path $bA ".mediagit\refs\remotes\origin\late")
+        $listed = ($pl.Exit -eq 0) -and ($r1.Out -match "origin/late") -and $trk
+        Write-QaGate $Phase "pullbranch-listed" $listed ("pull-exit={0} origin/late-in-branch-list={1} tracking-ref-file={2}" -f $pl.Exit, ($r1.Out -match "origin/late"), $trk)
+        if (-not $listed) { $script:AllPass = $false }
+        $fk = Invoke-MG $bA @("fsck") $Phase -TimeoutSec 1800
+        $fOk = ($fk.Exit -eq 0) -and ($fk.Out -notmatch "(?i)missing|corrupt|failed")
+        Write-QaGate $Phase "pullbranch-fsck" $fOk ("fsck-exit={0} {1}" -f $fk.Exit, (($fk.Out -split "`n" | Where-Object { $_ -match "(?i)missing|corrupt|failed" } | Select-Object -First 1) -join "").Trim())
+        if (-not $fOk) { $script:AllPass = $false }
+        $sw = Invoke-MG $bA @("branch", "switch", "late") $Phase -TimeoutSec 1800
+        $swOk = ($sw.Exit -eq 0) -and (Test-Path (Join-Path $bA "late.bin")) -and ((Get-QaHash (Join-Path $bA "late.bin")) -eq (Get-QaHash (Join-Path $bB "late.bin")))
+        Write-QaGate $Phase "pullbranch-switch" $swOk ("switch-exit={0} late.bin byte-identical to B's={1}" -f $sw.Exit, $swOk)
+        if (-not $swOk) { $script:AllPass = $false }
+      }
+    }
+  } catch {
+    Write-QaGate $Phase "pullbranch-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  } finally { Stop-QaServer $bsrv }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: coded sync errors and a mistyped branch, end to end (888c61f7, c2fdce01). The desktop
+# app acts on the `--machine` error code, so each case checks the code, not the wording.
+# Mirrors crates/mediagit-cli/tests/cli_sync_errors_test.rs, but with the shipped binaries
+# against a real server process:
+#   no author            commit            -> author_missing
+#   no origin            push/pull/fetch   -> remote_missing
+#   new branch           push              -> no_upstream, then --set-upstream works
+#   server-only branch   branch switch     -> ok, file appears
+#   unsaved work         branch switch     -> would_overwrite, work untouched
+#   mistyped branch      branch switch     -> branch_not_found with unsaved work (online), and
+#                                             branch_not_found "could not be reached" (offline)
+#   server down          push              -> server_unreachable
+# BOTH HALVES. Binary before 888c61f7 (bin-b3) answers the generic code "error" for all of these
+# except no-author and offline push, which were coded earlier (so those two stay True there).
+# Desktop "several local servers" has no CLI surface: server_manager lives in
+# crates/mediagit-desktop and is covered by its server_manager_test.rs and QA-live S-01.
+# Usage: powershell -File 06_remote.ps1 -Only syncerrors
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "syncerrors")) {
+  $ssrv = $null
+  $savedAN = $env:MEDIAGIT_AUTHOR_NAME; $savedAE = $env:MEDIAGIT_AUTHOR_EMAIL
+  try {
+    try { $ssrv = Start-QaServer -Backend "local" -Phase $Phase }
+    catch {
+      if ("$_" -match "^SKIP:") { Write-QaGate $Phase "syncerrors-all" "SKIP" "$_" }
+      else { Write-QaGate $Phase "syncerrors-all" $false "server unavailable: $_"; $script:AllPass = $false }
+      $ssrv = $null
+    }
+    if ($ssrv) {
+      $eN = Join-Path $QA.Work "remote-syncerr-norepo"
+      $eS = Join-Path $QA.Work "remote-syncerr-src"
+      $eC = Join-Path $QA.Work "remote-syncerr-clone"
+      foreach ($d in @($eN, $eS, $eC)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+      $codeGate = { param($Name, $Want, $R)
+        $got = Get-QaErrCode $R.Out
+        $ok = ($got -eq $Want)
+        Write-QaGate $Phase $Name $ok ("exit={0} code='{1}' want='{2}'" -f $R.Exit, $got, $Want)
+        if (-not $ok) { $script:AllPass = $false }
+      }
+      # -- no author, no origin ---------------------------------------------------------
+      Invoke-MG $null @("init", $eN) $Phase | Out-Null
+      Set-Content (Join-Path $eN "a.txt") "a" -NoNewline
+      Invoke-MG $eN @("add", "a.txt") $Phase | Out-Null
+      Remove-Item Env:\MEDIAGIT_AUTHOR_NAME -EA SilentlyContinue
+      Remove-Item Env:\MEDIAGIT_AUTHOR_EMAIL -EA SilentlyContinue
+      $c0 = Invoke-MG $eN @("--machine", "commit", "-m", "x") $Phase
+      $env:MEDIAGIT_AUTHOR_NAME = $savedAN; $env:MEDIAGIT_AUTHOR_EMAIL = $savedAE
+      & $codeGate "syncerrors-no-author" "author_missing" $c0
+      Invoke-MG $eN @("commit", "-m", "one") $Phase | Out-Null
+      foreach ($cmd in @("push", "pull", "fetch")) {
+        & $codeGate "syncerrors-no-origin-$cmd" "remote_missing" (Invoke-MG $eN @("--machine", $cmd) $Phase)
+      }
+      # -- new branch needs an upstream ----------------------------------------------------
+      Invoke-MG $null @("init", $eS) $Phase | Out-Null
+      Set-Content (Join-Path $eS "a.txt") "a" -NoNewline
+      Invoke-MG $eS @("add", "a.txt") $Phase | Out-Null
+      Invoke-MG $eS @("commit", "-m", "one") $Phase | Out-Null
+      Invoke-MG $eS @("remote", "add", "origin", $ssrv.Url) $Phase | Out-Null
+      $pm = Invoke-MG $eS @("push", "origin", "main") $Phase
+      Invoke-MG $eS @("branch", "create", "feat") $Phase | Out-Null
+      Invoke-MG $eS @("branch", "switch", "feat") $Phase | Out-Null
+      $pn = Invoke-MG $eS @("--machine", "push") $Phase
+      & $codeGate "syncerrors-no-upstream" "no_upstream" $pn
+      $pu = Invoke-MG $eS @("--machine", "push", "--set-upstream", "origin", "feat") $Phase
+      $puE = Get-QaEnvelope $pu.Out
+      $puOk = ($pm.Exit -eq 0) -and ($pu.Exit -eq 0) -and $puE -and ($puE.ok -eq $true)
+      Write-QaGate $Phase "syncerrors-set-upstream" $puOk ("main-push={0} set-upstream-exit={1}" -f $pm.Exit, $pu.Exit)
+      if (-not $puOk) { $script:AllPass = $false }
+      # -- server-only branches, seen from a clone ----------------------------------------------
+      $cl = Invoke-MG $null @("clone", $ssrv.Url, $eC) $Phase
+      Invoke-MG $eS @("branch", "switch", "main") $Phase | Out-Null
+      foreach ($b in @("late", "edit")) {
+        Invoke-MG $eS @("branch", "create", $b) $Phase | Out-Null
+        Invoke-MG $eS @("branch", "switch", $b) $Phase | Out-Null
+        if ($b -eq "late") { Set-Content (Join-Path $eS "late.txt") "late" -NoNewline; Invoke-MG $eS @("add", "late.txt") $Phase | Out-Null }
+        else { Set-Content (Join-Path $eS "a.txt") "theirs" -NoNewline; Invoke-MG $eS @("add", "a.txt") $Phase | Out-Null }
+        Invoke-MG $eS @("commit", "-m", $b) $Phase | Out-Null
+        Invoke-MG $eS @("push", "-u", "origin", $b) $Phase | Out-Null
+        Invoke-MG $eS @("branch", "switch", "main") $Phase | Out-Null
+      }
+      $sl = Invoke-MG $eC @("--machine", "branch", "switch", "late") $Phase
+      $slE = Get-QaEnvelope $sl.Out
+      $slOk = ($cl.Exit -eq 0) -and ($sl.Exit -eq 0) -and $slE -and ($slE.ok -eq $true) -and (Test-Path (Join-Path $eC "late.txt"))
+      Write-QaGate $Phase "syncerrors-server-only-branch" $slOk ("clone-exit={0} switch-exit={1} late.txt-present={2}" -f $cl.Exit, $sl.Exit, (Test-Path (Join-Path $eC "late.txt")))
+      if (-not $slOk) { $script:AllPass = $false }
+      # -- unsaved work: a real server-only branch that changes a.txt is refused, work stays ----
+      Invoke-MG $eC @("branch", "switch", "main") $Phase | Out-Null
+      Set-Content (Join-Path $eC "a.txt") "mine" -NoNewline
+      $ow = Invoke-MG $eC @("--machine", "branch", "switch", "edit") $Phase
+      & $codeGate "syncerrors-would-overwrite" "would_overwrite" $ow
+      $kept = ((Get-Content (Join-Path $eC "a.txt") -Raw) -eq "mine")
+      Write-QaGate $Phase "syncerrors-work-untouched" $kept ("a.txt still 'mine': {0}" -f $kept)
+      if (-not $kept) { $script:AllPass = $false }
+      # -- mistyped branch with unsaved work: not found, not "you have changes" -----------------------
+      & $codeGate "syncerrors-typo-online" "branch_not_found" (Invoke-MG $eC @("--machine", "branch", "switch", "featrue") $Phase)
+      # -- server down ---------------------------------------------------------------------------
+      $dead = "http://127.0.0.1:{0}/r" -f (Get-QaFreePort)
+      Invoke-MG $eC @("remote", "set-url", "origin", $dead) $Phase | Out-Null
+      $to = Invoke-MG $eC @("--machine", "branch", "switch", "featrue") $Phase
+      & $codeGate "syncerrors-typo-offline" "branch_not_found" $to
+      $toE = Get-QaEnvelope $to.Out
+      $reach = $toE -and $toE.error -and ("$($toE.error.message)" -match "could not be reached")
+      Write-QaGate $Phase "syncerrors-typo-offline-says-unreachable" $reach ("message mentions 'could not be reached': {0}" -f [bool]$reach)
+      if (-not $reach) { $script:AllPass = $false }
+      & $codeGate "syncerrors-offline-push" "server_unreachable" (Invoke-MG $eC @("--machine", "push", "origin", "main") $Phase)
+    }
+  } catch {
+    Write-QaGate $Phase "syncerrors-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  } finally {
+    $env:MEDIAGIT_AUTHOR_NAME = $savedAN; $env:MEDIAGIT_AUTHOR_EMAIL = $savedAE
+    Stop-QaServer $ssrv
+  }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: under --machine a due auto-gc is not run inside the save (099ca956 desktop side,
+# 888c61f7 CLI side, BUG-040). The reply says gc_due and the app runs `gc --auto` as its own
+# queued op afterwards. The desktop half (queueing) is covered by the engine unit tests; this is
+# the CLI contract it relies on.
+#
+# 110 re-adds of one path leave ~109 unreachable blobs (auto-gc needs >= 100 orphans). With the
+# scan interval forced to 1 and the prune grace to 0:
+#   commit --machine : envelope carries gc_due=true and the orphans are all still on disk
+#   gc --auto        : then deletes them
+# NON-VACUITY. autogc-runs-later requires gc --auto to delete >= 100 objects, so "nothing was
+# deleted by the commit" is a statement about a repo that really had gc work waiting.
+# BOTH HALVES. Binary before 888c61f7 (bin-b3) runs the gc inside the commit: no gc_due field and
+# the loose count falls, so autogc-due and autogc-not-inline turn False.
+# Usage: powershell -File 06_remote.ps1 -Only autogc
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "autogc")) {
+  $saved = @{}
+  foreach ($k in @("MEDIAGIT_NO_AUTO_GC", "MEDIAGIT_AUTO_GC_INTERVAL", "MEDIAGIT_GC_GRACE_SECS")) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+  try {
+    $gR = Join-Path $QA.Work "remote-autogc"
+    if (Test-Path $gR) { Remove-Item -Recurse -Force $gR }
+    $env:MEDIAGIT_NO_AUTO_GC = "1"
+    $env:MEDIAGIT_GC_GRACE_SECS = "0"
+    Invoke-MG $null @("init", $gR) $Phase | Out-Null
+    Set-Content (Join-Path $gR "base.txt") "base" -NoNewline
+    Invoke-MG $gR @("add", "base.txt") $Phase | Out-Null
+    Invoke-MG $gR @("commit", "-m", "base") $Phase | Out-Null
+    for ($i = 1; $i -le 110; $i++) {
+      Set-Content (Join-Path $gR "x.txt") "orphan $i" -NoNewline
+      Invoke-MG $gR @("add", "x.txt") $Phase | Out-Null
+    }
+    $loose = { @(Get-ChildItem (Join-Path $gR ".mediagit\objects") -Recurse -File -Force -ErrorAction SilentlyContinue |
+      Where-Object { $_.FullName -match '[\\/]objects[\\/][0-9a-f]{2}[\\/]' }).Count }
+    $l0 = & $loose
+    Remove-Item Env:\MEDIAGIT_NO_AUTO_GC -EA SilentlyContinue
+    $env:MEDIAGIT_AUTO_GC_INTERVAL = "1"
+    $cm = Invoke-MG $gR @("--machine", "commit", "-m", "m") $Phase -TimeoutSec 1800
+    $l1 = & $loose
+    $cE = Get-QaEnvelope $cm.Out
+    $due = ($cm.Exit -eq 0) -and $cE -and ($cE.ok -eq $true) -and ($cE.gc_due -eq $true)
+    Write-QaGate $Phase "autogc-due" $due ("commit-exit={0} gc_due={1}" -f $cm.Exit, $(if ($cE) { $cE.gc_due } else { "no-envelope" }))
+    if (-not $due) { $script:AllPass = $false }
+    $notInline = ($l0 -ge 100) -and ($l1 -ge $l0)
+    Write-QaGate $Phase "autogc-not-inline" $notInline ("loose objects before commit={0} after={1} (a gc inside the commit would drop them to ~6)" -f $l0, $l1)
+    if (-not $notInline) { $script:AllPass = $false }
+    $ga = Invoke-MG $gR @("--machine", "gc", "--auto") $Phase -TimeoutSec 1800
+    $gE = Get-QaEnvelope $ga.Out
+    $del = if ($gE -and $gE.data) { [int]$gE.data.objects_deleted } else { -1 }
+    $l2 = & $loose
+    $later = ($ga.Exit -eq 0) -and ($del -ge 100) -and ($l2 -lt $l1)
+    Write-QaGate $Phase "autogc-runs-later" $later ("gc-auto-exit={0} objects_deleted={1} (>=100) loose {2}->{3}" -f $ga.Exit, $del, $l1, $l2)
+    if (-not $later) { $script:AllPass = $false }
+  } catch {
+    Write-QaGate $Phase "autogc-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  } finally {
+    foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# GATE: `status` reads image headers, not pixels (90ca0be5). 250 staged 4.4 MP PNGs
+# (copies of one test-files image, each with a unique 10-byte tail so they are 250 distinct
+# blobs) used to cost ~56 ms each in a full decode; the desktop runs plain `status` and stopped
+# refreshing. Measured 2026-12-09: HEAD 0.2 s, pre-fix (bin-b3) 14 s for plain `status`.
+# The bound (MG_QA_STATUS_BOUND_SEC, default 5 s) is ~25x HEAD and well under the pre-fix time,
+# so machine noise cannot trip it and a regression to a pixel decode cannot hide.
+# NON-VACUITY. The plain output must carry the "250 staged" summary and a "media: WxH png"
+# line, so a status that skipped the media summary altogether would not pass by being fast.
+# Usage: powershell -File 06_remote.ps1 -Only statusfast
+# ---------------------------------------------------------------------------
+if ((-not $Only) -or ($Only -eq "statusfast")) {
+  try {
+    $img = Join-Path $QA.TestFiles "blender\blender-3.6-splash\blender-3.6-splash\promo\annecy_banner\maps\sky_splash.png"
+    if (-not (Test-Path $img)) { Write-QaGate $Phase "statusfast-all" "SKIP" "fixture missing: $img" }
+    else {
+      $bound = [double]$(if ($env:MG_QA_STATUS_BOUND_SEC) { $env:MG_QA_STATUS_BOUND_SEC } else { 5 })
+      $tR = Join-Path $QA.Work "remote-statusfast"
+      if (Test-Path $tR) { Remove-Item -Recurse -Force $tR }
+      Invoke-MG $null @("init", $tR) $Phase | Out-Null
+      $dir = Join-Path $tR "imgs"
+      New-Item -ItemType Directory -Path $dir -Force | Out-Null
+      $src = [IO.File]::ReadAllBytes($img)
+      for ($i = 1; $i -le 250; $i++) {
+        $tail = [Text.Encoding]::ASCII.GetBytes(("tail{0:d6}" -f $i))
+        $buf = New-Object byte[] ($src.Length + $tail.Length)
+        [Array]::Copy($src, $buf, $src.Length)
+        [Array]::Copy($tail, 0, $buf, $src.Length, $tail.Length)
+        [IO.File]::WriteAllBytes((Join-Path $dir ("i{0:d3}.png" -f $i)), $buf)
+      }
+      $ad = Invoke-MG $tR @("add", "imgs") $Phase -TimeoutSec 3600
+      $st = Invoke-MG $tR @("status") $Phase -TimeoutSec 600
+      $okP = ($ad.Exit -eq 0) -and ($st.Exit -eq 0) -and ($st.Sec -lt $bound) -and ($st.Out -match "250 staged") -and ($st.Out -match "(?m)media: \d+x\d+ png")
+      Write-QaGate $Phase "statusfast-plain" $okP ("add-exit={0} status-exit={1} sec={2} (bound {3}) summary={4} media-line={5}" -f $ad.Exit, $st.Exit, $st.Sec, $bound, ($st.Out -match "250 staged"), ($st.Out -match "(?m)media: \d+x\d+ png"))
+      if (-not $okP) { $script:AllPass = $false }
+      $sm = Invoke-MG $tR @("--machine", "status") $Phase -TimeoutSec 600
+      $smE = Get-QaEnvelope $sm.Out
+      $nStaged = if ($smE -and $smE.data) { @($smE.data.staged).Count } else { -1 }
+      $okM = ($sm.Exit -eq 0) -and ($sm.Sec -lt $bound) -and ($nStaged -eq 250)
+      Write-QaGate $Phase "statusfast-machine" $okM ("status --machine exit={0} sec={1} (bound {2}) staged={3} (must be 250)" -f $sm.Exit, $sm.Sec, $bound, $nStaged)
+      if (-not $okM) { $script:AllPass = $false }
+    }
+  } catch {
+    Write-QaGate $Phase "statusfast-all" $false "unexpected error: $_"
+    $script:AllPass = $false
+  }
 }
 
 Write-QaLog $Phase "=== 06_remote done: overall=$(if ($script:AllPass) { 'PASS' } else { 'FAIL' }) ==="
