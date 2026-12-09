@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { launchApp, quitApp } from './env'
 import { Recorder, closeTerm, workDir } from './rec'
-import { answerPicker, openRepo, toWelcome, visibleErrors } from './gui'
+import { answerPicker, openRepo, typeAddress, toWelcome, visibleErrors } from './gui'
 import { copyCorpus, intCheck } from './integrity'
 
 const MIX: Record<string, string> = {
@@ -222,7 +222,7 @@ test('L-04 Sidebar repository switcher: create, open, clone', async () => {
     await cloneDlg.waitFor()
     await rec.shot('clone dialog from the rail')
     rec.check(await cloneDlg.getByRole('button', { name: 'Clone', exact: true }).isDisabled(), 'Clone is disabled while the form is empty')
-    await cloneDlg.getByLabel('Repository URL').fill('ftp://nope')
+    await typeAddress(page, cloneDlg); await cloneDlg.getByLabel('Repository URL').fill('ftp://nope')
     await page.waitForTimeout(300)
     rec.note(`bad URL hint: ${(await cloneDlg.innerText()).replace(/\n+/g, ' / ').slice(0, 300)}`)
     rec.check(/http\(s\)|address/i.test(await cloneDlg.innerText()), 'a bad URL is explained in the form')

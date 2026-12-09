@@ -3,7 +3,7 @@ import { join, relative } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { CORPUS } from './env'
 import { Recorder, closeTerm, workDir } from './rec'
-import { openRepo, toWelcome, visibleErrors } from './gui'
+import { openRepo, typeAddress, toWelcome, visibleErrors } from './gui'
 import { copyCorpus, intCheck, restoreCheck, sha256, walk } from './integrity'
 import { startServer } from './server'
 
@@ -177,7 +177,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
     const g1 = join(root, 'g1')
     await rec.step('App: Welcome > Clone, fill URL and folder', async () => {
       await openClone()
-      await dlg.getByLabel('Repository URL').fill(srv.url('show'))
+      await typeAddress(page, dlg); await dlg.getByLabel('Repository URL').fill(srv.url('show'))
       await dlg.getByLabel('Save into').fill(g1)
     })
     await rec.step('Click Clone', async () => {
@@ -191,7 +191,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
     const g2 = join(root, 'g2')
     await rec.step('App: Clone with More options > Branch to check out = look-dev', async () => {
       await openClone()
-      await dlg.getByLabel('Repository URL').fill(srv.url('show'))
+      await typeAddress(page, dlg); await dlg.getByLabel('Repository URL').fill(srv.url('show'))
       await dlg.getByLabel('Save into').fill(g2)
       await dlg.getByText('More options').click()
       await dlg.getByLabel('Branch to check out').fill('look-dev')
@@ -206,7 +206,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
     const g3 = join(root, 'g3')
     await rec.step('App: Clone a repository name that does not exist', async () => {
       await openClone()
-      await dlg.getByLabel('Repository URL').fill(srv.url('no-such-repo'))
+      await typeAddress(page, dlg); await dlg.getByLabel('Repository URL').fill(srv.url('no-such-repo'))
       await dlg.getByLabel('Save into').fill(g3)
       await dlg.getByRole('button', { name: 'Clone', exact: true }).click()
       await page.waitForTimeout(6000)
@@ -218,7 +218,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
     rec.check(!halfRepo(g3), 'the failed app clone leaves no half repository', existsSync(g3) ? readdirSync(g3).join(',') : 'absent')
 
     await rec.step('App: Clone into a folder that already has files', async () => {
-      await dlg.getByLabel('Repository URL').fill(srv.url('show'))
+      await typeAddress(page, dlg); await dlg.getByLabel('Repository URL').fill(srv.url('show'))
       await dlg.getByLabel('Save into').fill(full)
       await dlg.getByRole('button', { name: 'Clone', exact: true }).click()
       await page.waitForTimeout(5000)
@@ -240,7 +240,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
     const t0 = Date.now()
     await rec.step('App: Clone while the server is down', async () => {
       if (!(await dlg.isVisible())) await openClone()
-      await dlg.getByLabel('Repository URL').fill(srv.url('show'))
+      await typeAddress(page, dlg); await dlg.getByLabel('Repository URL').fill(srv.url('show'))
       await dlg.getByLabel('Save into').fill(g4)
       await dlg.getByRole('button', { name: 'Clone', exact: true }).click()
       await dlg.getByRole('button', { name: 'Clone', exact: true }).waitFor({ timeout: 90_000 }).catch(() => {})

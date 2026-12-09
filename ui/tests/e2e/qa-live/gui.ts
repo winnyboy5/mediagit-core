@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { join, resolve } from 'node:path'
 import { WORK } from './env'
 
@@ -194,4 +194,22 @@ export async function clearLocalServers(page: Page): Promise<number> {
   const left = await names()
   if (!Array.isArray(left) || left.length) throw new Error(`clearLocalServers: still listed after 8 tries: ${Array.isArray(left) ? left.join(', ') : String(left)}`)
   return removed
+}
+
+/**
+ * In a dialog with a server picker (Clone, Share), pick "Type an address…" when local servers are listed, so the
+ * address field shows. With no server listed the picker already shows the field; then this does nothing.
+ */
+export async function typeAddress(page: Page, scope: Locator) {
+  const field = scope.locator('.field').filter({ has: page.locator('label', { hasText: /^Server$/ }) })
+  if (!(await field.count())) return
+  await field.locator('.trigger').last().click()
+  await page.getByRole('option', { name: 'Type an address…' }).click()
+  await page.waitForTimeout(300)
+}
+
+/** The typed-address field of a server picker in `scope`, after switching the picker to "Type an address…". */
+export async function addressField(page: Page, scope: Locator, label = 'Address') {
+  await typeAddress(page, scope)
+  return scope.getByLabel(label)
 }

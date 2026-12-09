@@ -123,6 +123,8 @@ test('S-01 Local server from the app: folder, set up, start, stop', async () => 
   const SD = await serverDir(page, SRV)
   rec.note(`server process: ${mine.join(',')} | server folder ${SD} holds: ${existsSync(SD) ? readdirSync(SD).join(', ') : '(unreadable)'} | app data root holds: ${readdirSync(SRV).join(', ')}`)
   rec.check(mine.length === 1, 'exactly one new mediagit-server process', String(mine.length))
+  // The card reads "Checking…" while the sign-in probe runs; read it once that ends.
+  await page.getByTestId('me-card').filter({ hasNotText: 'Checking' }).waitFor({ timeout: 30_000 }).catch(() => {})
   const me = flat(await page.getByTestId('me-card').innerText().catch(() => ''))
   rec.note(`account card: ${me}`)
   rec.check(me.includes(ADMIN.user), 'the app is signed in as the new admin right away', me.slice(0, 200))

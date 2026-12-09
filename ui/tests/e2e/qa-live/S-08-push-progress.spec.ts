@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { test } from '@playwright/test'
 import { ensureBig } from './big'
 import { Recorder, closeTerm } from './rec'
-import { go, openRepo, sampleProgress, visibleErrors, type ProgressSample } from './gui'
+import { go, openRepo, sampleProgress, visibleErrors, type ProgressSample, addressField } from './gui'
 import { corpusHash, intCheck } from './integrity'
 import { startServer } from './server'
 import { OUT, WORK, freeGb } from './env'
@@ -47,11 +47,11 @@ test('S-08 push with progress, then clone and compare', async () => {
       await page.getByRole('button', { name: 'Add remote' }).first().click()
       await dlg.waitFor()
       await dlg.getByLabel('Name', { exact: true }).fill('origin')
-      await dlg.getByLabel('Address').fill('not a url')
+      await (await addressField(page, dlg)).fill('not a url')
     })
     rec.check(await dlg.getByRole('button', { name: 'Add remote' }).isDisabled(), 'Add remote is disabled for "not a url"')
     await rec.step('Add remote: the real address', async () => {
-      await dlg.getByLabel('Address').fill(srv.url('big'))
+      await (await addressField(page, dlg)).fill(srv.url('big'))
       await dlg.getByRole('button', { name: 'Add remote' }).click()
       await dlg.waitFor({ state: 'hidden' })
       await page.getByTestId('sync-state').waitFor()
