@@ -262,6 +262,16 @@ test.describe('server picker', () => {
     await expect.poll(async () => (await ipcCalls(page, 'remote_remove')).map((c) => c.args.name)).toEqual(['origin'])
   })
 
+  test('the server stops answering before the create: the remote is taken back', async ({ page }) => {
+    const list = JSON.stringify({ server: LOCAL, repos: [] })
+    await boot(page, studio, saved, '/#/sync', {
+      server_repos_list: `(a, calls) => { if (calls.filter((c) => c.cmd === 'server_repos_list').length > 1) throw { code: 'server_unreachable', message: 'down' }; return ${list} }`,
+    })
+    await newRepo(page, 'fresh')
+    await expect.poll(async () => (await ipcCalls(page, 'remote_remove')).map((c) => c.args.name)).toEqual(['origin'])
+    expect(await ipcCalls(page, 'server_repo_create')).toEqual([])
+  })
+
   test('an existing name outside plain ASCII is joined, not made again', async ({ page }) => {
     await boot(page, { ...studio, server_repos_list: { server: LOCAL, repos: [{ name: 'café' }] } }, saved)
     const dlg = await open(page)

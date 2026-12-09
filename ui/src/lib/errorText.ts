@@ -59,7 +59,7 @@ const TABLE: Record<string, Entry> = {
   limit: { text: `You already have ${LOCAL_SERVER_LIMIT} local servers, the most this app makes. Remove one to make room.`, retry: false },
   port_in_use: { text: 'The port is used by another program. Use Change port to pick another one.', retry: false },
   port_taken: { text: 'Another server in your list uses that port. Choose another port.', retry: false },
-  already_listed: { text: 'That server folder is already in the list.', retry: false },
+  already_listed: { text: 'That folder, or a data folder in its config, is already used by a server in the list.', retry: false },
   name_taken: { text: 'Another server already has that name. Pick a different name.', retry: false },
   not_server_folder: { text: 'That folder does not hold a MediaGit server. Pick the folder that has mediagit-server.toml in it.', retry: false },
   unsafe_folder: { text: 'MediaGit will not use that folder. Pick one that is not inside a repository, not your app data and not a shortcut.', retry: false },

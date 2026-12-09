@@ -38,7 +38,7 @@ const publish = () => void router.push({ path: '/branches/sync', query: { add: '
       <span class="chip plain"><span class="none">No server</span></span>
       <Button size="sm" title="This repository has no server yet. Publish it to one." @click="publish">Publish…</Button>
     </template>
-    <button v-else type="button" class="chip" :class="{ bad }" :title="`${text}. Open Sync to pick another server.`" @click="open">
+    <button v-else type="button" class="chip" :class="{ bad, wordonly: narrow && word }" :title="`${text}. Open Sync to pick another server.`" @click="open">
       <span class="dot" :class="st.state" aria-hidden="true" />
       <span class="txt" :class="{ sr: narrow && word }">{{ st.label }}</span>{{ ' ' }}<span v-if="word" class="state">{{ stateText }}</span>
     </button>
@@ -51,7 +51,8 @@ const publish = () => void router.push({ path: '/branches/sync', query: { add: '
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  flex: 0 1 auto;
+  /* A header item: gives way first when a transfer pill needs room, well before the section tabs. */
+  flex: 0 20 auto;
 }
 .chip {
   min-width: 0;
@@ -95,8 +96,8 @@ button.chip:hover {
   clip-path: inset(50%);
 }
 @media (max-width: 1100px) {
-  /* Only the state word shows: keep the chip's own padding around it. */
-  button.chip {
+  /* Only the state word shows: keep the chip's own padding around it. A name still shrinks. */
+  button.chip.wordonly {
     min-width: max-content;
   }
   .none {

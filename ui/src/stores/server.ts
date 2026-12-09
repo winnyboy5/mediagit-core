@@ -549,16 +549,19 @@ export const useServerStore = defineStore('server', () => {
   }
 
   /**
-   * Before a repository is pointed at `address`: a repository name the server does not list is created there.
-   * The server never makes one on push. Nothing happens for a folder path, a bare server address, or a server
-   * that cannot list (signed out, down): the push then says what is wrong. A failed create throws.
+   * A repository name the server does not list is created there (the server never makes one on push).
+   * Nothing happens for a folder path or a bare server address. A server that cannot list (signed out, down)
+   * or a failed create throws.
    */
   async function ensureHosted(address: string): Promise<void> {
     const origin = originOf(address)
     const name = origin ? repoNameOf(address) : null
     if (!origin || !name || repoNameError(name)) return
     const r = await reposOn(origin)
-    if (r.state === 'ok' && !r.names.includes(name)) await api.serverRepoCreate(origin, name)
+    // Asked to make it but the server cannot list now: throw, so withNewRepo undoes the local step.
+    if (r.state === 'signin') throw { code: 'not_signed_in', message: 'Sign in to this server to make the repository.' }
+    if (r.state === 'error') throw r.error
+    if (!r.names.includes(name)) await api.serverRepoCreate(origin, name)
   }
 
   /**

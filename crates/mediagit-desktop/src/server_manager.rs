@@ -278,7 +278,10 @@ impl ServerManager {
             &owned_paths(&folder),
             list.iter().map(|s| s.entry.folder.as_path()),
         ) {
-            return Err(err("already_listed", "that folder is already in the list"));
+            return Err(err(
+                "already_listed",
+                "that folder, or a data folder in its config, is already used by a listed server",
+            ));
         }
         let ports: HashSet<u16> = list
             .iter()

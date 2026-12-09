@@ -37,7 +37,7 @@ it('S-10: after Get latest conflicts, their commit comes from the repo operation
   const keep = w.findAll('button').filter((b) => b.text().startsWith('Keep') && b.text().includes('their'))
   expect(keep.length).toBe(1)
   expect(keep[0]!.attributes('disabled')).toBeUndefined()
-})
+}, 20_000) // cold import of MergeView: slow while the full suite runs in parallel
 
 // QA B-04: merge --no-commit leaves a waiting merge with no conflicts; Finish must be offered.
 it('B-04: a not_committed merge is active with nothing to decide and Finish runs continue', async () => {

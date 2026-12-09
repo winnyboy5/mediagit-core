@@ -57,6 +57,8 @@ describe('plain text for the new codes', () => {
     expect(plainError('remote_missing', "Remote 'origin' not found in configuration.\n\nAdd it with: mediagit remote add").text).toBe('This repository has no server to send to yet. Add a remote first.')
     expect(plainError('no_upstream', "Branch 'x' is not on the server yet.\n\nRun: mediagit push -u origin x").text).toBe("Branch 'x' is not on the server yet.")
     expect(plainError('branch_not_found', "Branch 'x' is not here or on the server.\n\nTry fetch").text).toBe("Branch 'x' is not here or on the server.")
+    // Offline: the engine's honest sentence, not "not on the server".
+    expect(plainError('branch_not_found', "Branch 'x' is not here, and the server could not be reached to look for it.").text).toBe("Branch 'x' is not here, and the server could not be reached to look for it.")
   })
 })
 

@@ -187,6 +187,37 @@ async fn mistyped_branch_is_not_found_with_changes_or_offline() {
     );
 }
 
+/// A real server-only branch (no tracking ref yet) that changes a file with
+/// unsaved work: it is downloaded, then the switch is refused and the work
+/// stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn server_only_branch_with_unsaved_work_is_refused_untouched() {
+    let repos = TempDir::new().unwrap();
+    let (base, _server) = start_server(repos.path().to_path_buf()).await;
+    std::fs::create_dir_all(repos.path().join("r")).unwrap();
+    let d = TempDir::new().unwrap();
+    let src = d.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    repo_with_commit(&src);
+    let url = format!("{base}/r");
+    ok(&src, &["remote", "add", "origin", &url]);
+    ok(&src, &["push", "origin", "main"]);
+    ok(d.path(), &["clone", &url, "c"]);
+    let c = d.path().join("c");
+    ok(&src, &["branch", "create", "edit"]);
+    ok(&src, &["branch", "switch", "edit"]);
+    std::fs::write(src.join("a.txt"), "theirs").unwrap();
+    ok(&src, &["add", "a.txt"]);
+    ok(&src, &["commit", "-m", "edit"]);
+    ok(&src, &["push", "-u", "origin", "edit"]);
+
+    std::fs::write(c.join("a.txt"), "mine").unwrap();
+    let (env, _) = machine(&c, &["branch", "switch", "edit"]);
+    assert_eq!(code(&env), "would_overwrite", "{env}");
+    assert_eq!(std::fs::read_to_string(c.join("a.txt")).unwrap(), "mine");
+    assert!(!c.join(".mediagit/refs/heads/edit").exists());
+}
+
 /// BUG-040: under `--machine` a due auto-gc is not run inside the save (the
 /// app would wait for the whole scan); the reply says `gc_due` instead.
 #[test]

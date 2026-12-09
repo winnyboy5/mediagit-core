@@ -56,14 +56,10 @@ function send() {
   flex: none;
   gap: var(--space-2);
 }
-/* The server chip gives way first when a transfer pill needs the room. */
+/* No box of its own: the chip and the buttons are the header's own items, so only the chip gives way
+   (see .chipwrap) and the buttons never shrink out of the window. */
 .acts {
-  display: flex;
-  /* Shrinks well before the section tabs: the server name truncates first. */
-  flex: 0 20 auto;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
+  display: contents;
 }
 .n {
   font-weight: 600;

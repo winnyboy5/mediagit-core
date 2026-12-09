@@ -94,5 +94,5 @@ describe('BUG-047 T-08b: through the real unlock prompt', () => {
     await flushPromises()
     await vi.waitFor(() => expect(document.querySelector('[data-testid="recovery-code"]')?.textContent).toContain('RC-SECRET'))
     w.unmount()
-  })
+  }, 20_000) // cold import of the real dialogs: slow while the full suite runs in parallel
 })
