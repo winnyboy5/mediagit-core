@@ -535,49 +535,29 @@ impl ObjectDatabase {
                         return Ok(false);
                     }
 
-                    // Write .meta FIRST — it is the durability anchor for all existence
-                    // probes (odb.rs:exists, check_chunk_deltas_exist). Writing meta before
-                    // the binary means a crash between the two writes leaves an unreachable
-                    // binary (collected by `gc`) rather than a binary with no routing sidecar
-                    // (which would cause clone 404 when the probe correctly returns the id
-                    // but the download handler sees no meta and returns NOT_FOUND).
+                    // Payload FIRST, `.meta` LAST. Every existence probe (add dedup,
+                    // `chunk_exists`, the server's `check_chunk_deltas_exist`) reads
+                    // only `.meta`, so `.meta` must never land before its payload: a
+                    // kill between the two writes would leave a chunk that reports
+                    // present but cannot be read, and the next add would dedup
+                    // against it. In this order a kill leaves only a payload with no
+                    // `.meta`: nothing routes to it, and a later delta of the chunk
+                    // overwrites it. `gc` collects it once the chunk id is not live;
+                    // if the chunk is later stored in full, the payload stays as a
+                    // small leak.
+                    if let Err(e) = self.storage.put(&delta_key, &compressed_delta).await {
+                        // Drop the registration too, or the guard would refuse a
+                        // legitimate delta for this chunk later in the same run.
+                        rollback_delta_pair(&self.delta_written_pairs, chunk.id, base_id).await;
+                        return Err(anyhow::anyhow!("Failed to store chunk delta binary: {}", e));
+                    }
                     let meta_key = format!("chunk-deltas/{}.meta", chunk.id.to_hex());
                     let meta_data = format!("base:{}", base_id.to_hex());
                     if let Err(e) = self.storage.put(&meta_key, meta_data.as_bytes()).await
                         && !self.storage.exists(&meta_key).await.unwrap_or(false)
                     {
-                        // Drop the registration too, or the guard would refuse a
-                        // legitimate delta for this chunk later in the same run.
                         rollback_delta_pair(&self.delta_written_pairs, chunk.id, base_id).await;
                         return Err(e.context("Failed to store chunk delta meta"));
-                    }
-
-                    if let Err(e) = self.storage.put(&delta_key, &compressed_delta).await {
-                        // Remove the .meta we already committed so the chunk is not
-                        // permanently misrouted. If the delete also fails, gc collects the
-                        // orphaned sidecar on a later run.
-                        // Roll back ONLY if the sidecar is really gone. The in-memory
-                        // graph must stay a superset of the on-disk edges: the depth
-                        // guard reads it, so an edge still on disk but missing from
-                        // memory makes the guard undercount and admit a chain past
-                        // MAX_DELTA_DEPTH. Keeping an edge whose binary never landed is
-                        // the safe direction to be wrong in - it only makes the guard
-                        // refuse a delta it could have taken.
-                        match self.storage.delete(&meta_key).await {
-                            Ok(()) => {
-                                rollback_delta_pair(&self.delta_written_pairs, chunk.id, base_id)
-                                    .await;
-                            }
-                            Err(del_err) => warn!(
-                                chunk_id = %chunk.id,
-                                base_id = %base_id,
-                                error = %del_err,
-                                "failed to remove delta routing sidecar after a failed delta \
-                                 write; keeping the in-memory edge so the depth guard stays \
-                                 conservative"
-                            ),
-                        }
-                        return Err(anyhow::anyhow!("Failed to store chunk delta binary: {}", e));
                     }
                     debug!(
                         chunk_id = %chunk.id,
@@ -1177,8 +1157,22 @@ impl ObjectDatabase {
                                         // two puts are timed separately.
                                         let _dwrite_timer = std::time::Instant::now();
                                         if should_write {
-                                            // Write .meta FIRST (durability anchor — see the
+                                            // Payload FIRST, `.meta` LAST (see the
                                             // sequential path above).
+                                            // No "already exists" tolerance here: a payload
+                                            // with no `.meta` is what a killed add leaves, and
+                                            // it may be encoded against another base.
+                                            if let Err(e) =
+                                                storage.put(&delta_key, &compressed_delta).await
+                                            {
+                                                rollback_delta_pair(
+                                                    &delta_pairs,
+                                                    chunk.id,
+                                                    base_id,
+                                                )
+                                                .await;
+                                                return Err(anyhow::anyhow!("Store delta: {}", e));
+                                            }
                                             let meta_key =
                                                 format!("chunk-deltas/{}.meta", chunk.id.to_hex());
                                             let meta_data = format!("base:{}", base_id.to_hex());
@@ -1196,45 +1190,6 @@ impl ObjectDatabase {
                                                     "Store delta meta: {}",
                                                     e
                                                 ));
-                                            }
-
-                                            // Tolerate concurrent writes: if put fails but chunk exists, treat as dedup
-                                            if let Err(e) =
-                                                storage.put(&delta_key, &compressed_delta).await
-                                                && !storage
-                                                    .exists(&delta_key)
-                                                    .await
-                                                    .unwrap_or(false)
-                                            {
-                                                // Remove the routing sidecar so the chunk is
-                                                // not permanently misrouted to a missing binary.
-                                                // Roll back ONLY if the sidecar is really gone. The in-memory
-                                                // graph must stay a superset of the on-disk edges: the depth
-                                                // guard reads it, so an edge still on disk but missing from
-                                                // memory makes the guard undercount and admit a chain past
-                                                // MAX_DELTA_DEPTH. Keeping an edge whose binary never landed is
-                                                // the safe direction to be wrong in - it only makes the guard
-                                                // refuse a delta it could have taken.
-                                                match storage.delete(&meta_key).await {
-                                                    Ok(()) => {
-                                                        rollback_delta_pair(
-                                                            &delta_pairs,
-                                                            chunk.id,
-                                                            base_id,
-                                                        )
-                                                        .await;
-                                                    }
-                                                    Err(del_err) => warn!(
-                                                        chunk_id = %chunk.id,
-                                                        base_id = %base_id,
-                                                        error = %del_err,
-                                                        "failed to remove delta routing sidecar \
-                                                         after a failed delta write; keeping the \
-                                                         in-memory edge so the depth guard stays \
-                                                         conservative"
-                                                    ),
-                                                }
-                                                return Err(anyhow::anyhow!("Store delta: {}", e));
                                             }
 
                                             debug!(
@@ -1790,7 +1745,22 @@ impl ObjectDatabase {
                                         // rather than in any named phase.
                                         let _dwrite_timer = std::time::Instant::now();
                                         if should_write {
-                                            // Write .meta FIRST (durability anchor).
+                                            // Payload FIRST, `.meta` LAST (see the
+                                            // sequential path).
+                                            // No "already exists" tolerance here: a payload
+                                            // with no `.meta` is what a killed add leaves, and
+                                            // it may be encoded against another base.
+                                            if let Err(e) =
+                                                storage.put(&delta_key, &compressed_delta).await
+                                            {
+                                                rollback_delta_pair(
+                                                    &delta_pairs,
+                                                    chunk.id,
+                                                    base_id,
+                                                )
+                                                .await;
+                                                return Err(anyhow::anyhow!("Store delta: {}", e));
+                                            }
                                             let meta_key =
                                                 format!("chunk-deltas/{}.meta", chunk.id.to_hex());
                                             let meta_data = format!("base:{}", base_id.to_hex());
@@ -1808,45 +1778,6 @@ impl ObjectDatabase {
                                                     "Store delta meta: {}",
                                                     e
                                                 ));
-                                            }
-
-                                            // Tolerate concurrent writes: if put fails but chunk exists, treat as dedup
-                                            if let Err(e) =
-                                                storage.put(&delta_key, &compressed_delta).await
-                                                && !storage
-                                                    .exists(&delta_key)
-                                                    .await
-                                                    .unwrap_or(false)
-                                            {
-                                                // Remove the routing sidecar so the chunk is
-                                                // not permanently misrouted to a missing binary.
-                                                // Roll back ONLY if the sidecar is really gone. The in-memory
-                                                // graph must stay a superset of the on-disk edges: the depth
-                                                // guard reads it, so an edge still on disk but missing from
-                                                // memory makes the guard undercount and admit a chain past
-                                                // MAX_DELTA_DEPTH. Keeping an edge whose binary never landed is
-                                                // the safe direction to be wrong in - it only makes the guard
-                                                // refuse a delta it could have taken.
-                                                match storage.delete(&meta_key).await {
-                                                    Ok(()) => {
-                                                        rollback_delta_pair(
-                                                            &delta_pairs,
-                                                            chunk.id,
-                                                            base_id,
-                                                        )
-                                                        .await;
-                                                    }
-                                                    Err(del_err) => warn!(
-                                                        chunk_id = %chunk.id,
-                                                        base_id = %base_id,
-                                                        error = %del_err,
-                                                        "failed to remove delta routing sidecar \
-                                                         after a failed delta write; keeping the \
-                                                         in-memory edge so the depth guard stays \
-                                                         conservative"
-                                                    ),
-                                                }
-                                                return Err(anyhow::anyhow!("Store delta: {}", e));
                                             }
 
                                             debug!(
@@ -4032,48 +3963,25 @@ impl ObjectDatabase {
             );
         }
 
-        // Write .meta FIRST — it is the durability anchor for all existence
-        // probes (see the add-side writers). A crash between the two writes
-        // then leaves an unreachable binary (collected by `gc`) rather than a
-        // binary with no routing sidecar, which would make clone 404 when the
-        // probe reports the id but the download handler finds no meta.
+        // Payload FIRST, `.meta` LAST: every existence probe reads only
+        // `.meta`, so it must never land before its payload (see the
+        // add-side writers).
+        let delta_key = format!("chunk-deltas/{}", chunk_id.to_hex());
+        // No "already exists" tolerance: a payload with no `.meta` is what a
+        // killed write leaves, and it may be encoded against another base.
+        if let Err(e) = self.storage.put(&delta_key, compressed_delta_bytes).await {
+            // Drop the registration, or the guard refuses a legitimate delta
+            // for this chunk later in the same process.
+            rollback_delta_pair(&self.delta_written_pairs, *chunk_id, *base_id).await;
+            return Err(e.context("Failed to store chunk delta"));
+        }
         let meta_key = format!("chunk-deltas/{}.meta", chunk_id.to_hex());
         let meta_data = format!("base:{}", base_id.to_hex());
         if let Err(e) = self.storage.put(&meta_key, meta_data.as_bytes()).await
             && !self.storage.exists(&meta_key).await.unwrap_or(false)
         {
-            // Drop the registration, or the guard refuses a legitimate delta
-            // for this chunk later in the same process.
             rollback_delta_pair(&self.delta_written_pairs, *chunk_id, *base_id).await;
             return Err(anyhow::anyhow!("Failed to store chunk delta meta: {}", e));
-        }
-
-        let delta_key = format!("chunk-deltas/{}", chunk_id.to_hex());
-        if let Err(e) = self.storage.put(&delta_key, compressed_delta_bytes).await
-            && !self.storage.exists(&delta_key).await.unwrap_or(false)
-        {
-            // Remove the routing sidecar so the chunk is not permanently
-            // misrouted to a missing binary.
-            // Roll back ONLY if the sidecar is really gone. The in-memory
-            // graph must stay a superset of the on-disk edges: the depth
-            // guard reads it, so an edge still on disk but missing from
-            // memory makes the guard undercount and admit a chain past
-            // MAX_DELTA_DEPTH. Keeping an edge whose binary never landed is
-            // the safe direction to be wrong in - it only makes the guard
-            // refuse a delta it could have taken.
-            match self.storage.delete(&meta_key).await {
-                Ok(()) => {
-                    rollback_delta_pair(&self.delta_written_pairs, *chunk_id, *base_id).await;
-                }
-                Err(del_err) => warn!(
-                    chunk_id = %chunk_id,
-                    base_id = %base_id,
-                    error = %del_err,
-                    "failed to remove delta routing sidecar after a failed delta write; \
-                     keeping the in-memory edge so the depth guard stays conservative"
-                ),
-            }
-            return Err(e.context("Failed to store chunk delta"));
         }
 
         Ok(())

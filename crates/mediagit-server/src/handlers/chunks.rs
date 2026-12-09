@@ -1105,7 +1105,7 @@ pub async fn upload_chunk_delta(
     // SEC-5: rebuild the chunk from the delta and check its id BEFORE anything
     // is stored, through the same `write_chunk_delta` every other writer uses
     // (it also registers the edge in the depth/cycle graph and writes `.meta`
-    // first). A bad delta that went live failed fsck and every later clone.
+    // last). A bad delta that went live failed fsck and every later clone.
     let (Ok(chunk_oid), Ok(base_oid)) = (Oid::from_hex(&chunk_id), Oid::from_hex(&base_hex)) else {
         return Err(StatusCode::BAD_REQUEST);
     };

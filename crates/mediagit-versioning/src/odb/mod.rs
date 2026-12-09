@@ -704,8 +704,8 @@ impl DeltaGraph {
 /// protocol (which is exactly how four hand-rolled guards each remembered
 /// cycles and forgot depth).
 ///
-/// Returns `true` when the caller must now write the `.meta` and then the
-/// delta binary, and `false` when the chunk must be stored in full. On any
+/// Returns `true` when the caller must now write the delta binary and then
+/// the `.meta`, and `false` when the chunk must be stored in full. On any
 /// write failure the caller **must** call [`rollback_delta_pair`].
 ///
 /// No `.await` on storage happens while the lock is held: the re-check reads
