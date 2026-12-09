@@ -84,6 +84,9 @@ export class Recorder {
     if (!ctx) throw new Error('WebView2 exposed no browser context over CDP')
     this.page = ctx.pages()[0] ?? (await ctx.waitForEvent('page'))
     await this.page.waitForLoadState('domcontentloaded')
+    // Right after a launch the first page can still be the blank one WebView2 opens before the app loads:
+    // wait until the Tauri bridge exists and the app has mounted, or the first page.evaluate (toWelcome) fails.
+    await this.page.waitForFunction(() => !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ && !!document.querySelector('#app > *'), null, { timeout: 60_000 })
     // No fixture, so no config timeouts: without this a locator read on a missing element
     // waits until the 30-minute test timeout (it hung S-08 once).
     this.page.setDefaultTimeout(30_000)

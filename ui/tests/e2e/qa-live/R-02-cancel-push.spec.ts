@@ -22,7 +22,7 @@ test('R-02 Cancel mid-push, then retry', async () => {
   await cli('remote', 'add', 'r02', s.url('big'))
   const srvBytes = () => walk(join(s.dir, 'storage'), () => false).concat(walk(join(s.dir, 'repos'), () => false)).reduce((n, f) => { try { return n + statSync(f).size } catch { return n } }, 0)
   await rec.step('Open the big repository, Branches > Sync', async () => { await toWelcome(page); await openRepo(page, big); await go(page, 'branches/sync'); await page.waitForTimeout(2500) })
-  const send = page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: /^Send/ })
+  const send = page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: /^(Send|Publish branch)/ })
   const prog = page.getByTestId('transfer-progress')
   const samples: string[] = []
   const t0 = Date.now()

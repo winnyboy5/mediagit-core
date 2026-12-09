@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test'
+import { join, resolve } from 'node:path'
+import { WORK } from './env'
 
 // Shared GUI helpers for the live QA cases.
 
@@ -118,4 +120,78 @@ export function parseBytes(s: string): number {
   if (!m) return NaN
   const mult: Record<string, number> = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1024 ** 2, gib: 1024 ** 3 }
   return Number(m[1]!.replace(',', '')) * mult[m[2]!.toLowerCase()]!
+}
+
+/** Name of the local server the QA cases make from the app (several local servers can be listed, so a case reads its own). */
+export const QA_SERVER = 'QA local server'
+
+export interface LocalState { state: string; url: string | null; port: number | null; lan: boolean; data_dir: string }
+
+/** The local server called `name` from the server store's list ({state,url,port,lan,data_dir}), or null while it does not exist. */
+export const localServer = (page: Page, name = QA_SERVER) =>
+  store<LocalState | null>(page, 'server', `(s.servers || []).filter((x) => x.name === ${JSON.stringify(name)}).map((x) => ({ state: x.state, url: x.url, port: x.port, lan: x.lan, data_dir: x.data_dir }))[0] || null`)
+
+/** The folder of that server (the `\\?\` prefix of a canonical path removed), or `fallback` while it does not exist. */
+export async function serverDir(page: Page, fallback: string, name = QA_SERVER) {
+  const l = await localServer(page, name)
+  return l?.data_dir ? l.data_dir.replace(/^\\\\\?\\/, '') : fallback
+}
+
+/** Open the "New local server" dialog: the page button when no server is listed, else Add server… > New local server…. */
+export async function openNewServerDialog(page: Page) {
+  const empty = page.getByRole('button', { name: 'New local server…' }).first()
+  if (await empty.isVisible().catch(() => false)) await empty.click()
+  else { await page.getByRole('button', { name: /^Add server/ }).click(); await page.getByRole('menuitem', { name: /^New local server/ }).click() }
+  await page.getByRole('dialog').getByRole('button', { name: 'Set up and start' }).waitFor()
+  await page.waitForTimeout(300)
+}
+
+/** Fill the account fields of the open "New local server" dialog (the folder stays on its default). */
+export async function fillNewServer(page: Page, who: { user: string; email: string; pass: string }, name = QA_SERVER) {
+  const dlg = page.getByRole('dialog')
+  await dlg.getByLabel('Name', { exact: true }).fill(name)
+  await dlg.getByLabel('Admin username').fill(who.user); await dlg.getByLabel('Admin email').fill(who.email)
+  await dlg.getByLabel('Password', { exact: true }).fill(who.pass); await dlg.getByLabel('Repeat password').fill(who.pass)
+}
+
+/**
+ * Remove every listed local server together with its data, through the Server page (Overview), so a case starts from "no server".
+ * Files are not wiped behind the app's back: the app keeps its list in memory. Returns how many were removed.
+ */
+export async function clearLocalServers(page: Page): Promise<number> {
+  const names = () => store<string[]>(page, 'server', '(s.servers || []).map((x) => x.name)')
+  let removed = 0
+  for (let i = 0; i < 8; i++) {
+    const all = await names()
+    if (!Array.isArray(all) || !all.length) break
+    let cur = await store<{ name: string; state: string } | null>(page, 'server', 's.local')
+    if (!cur) {
+      const esc = all[0]!.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&')
+      await choose(page, 'Managing', new RegExp(`^${esc}$`), 800)
+      cur = await store<{ name: string; state: string } | null>(page, 'server', 's.local')
+    }
+    if (!cur) throw new Error('clearLocalServers: no local server could be selected')
+    // Only ever delete what the harness owns: the app runs with MEDIAGIT_DESKTOP_SERVER_DIR=work/app-server.
+    const dir = await serverDir(page, '', cur.name)
+    const root = resolve(join(WORK, 'app-server')).toLowerCase() + '\\'
+    if (!dir || !resolve(dir).toLowerCase().startsWith(root)) throw new Error(`clearLocalServers: "${cur.name}" lives in "${dir}", outside ${root}; not removing it`)
+    if (cur.state === 'elsewhere') throw new Error(`clearLocalServers: "${cur.name}" was started outside the app and cannot be removed here`)
+    if (cur.state === 'running') {
+      await page.getByRole('button', { name: 'Stop server…' }).click(); await page.waitForTimeout(500)
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Stop server', exact: true }).click()
+      await page.getByRole('button', { name: 'Start server' }).waitFor({ timeout: 30_000 })
+    }
+    await page.getByRole('button', { name: 'Remove server…' }).click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByLabel(`Type ${cur.name} to confirm`).fill(cur.name)
+    await dlg.getByRole('button', { name: 'Remove and delete its data' }).click()
+    for (let t = 0; t < 60 && (await names()).length >= all.length; t++) await page.waitForTimeout(500)
+    if ((await names()).length >= all.length) throw new Error(`clearLocalServers: "${cur.name}" was not removed: ${await dialogText(page)}`)
+    await page.getByRole('button', { name: 'Done', exact: true }).click({ timeout: 1500 }).catch(() => {})
+    removed++
+    await page.waitForTimeout(500)
+  }
+  const left = await names()
+  if (!Array.isArray(left) || left.length) throw new Error(`clearLocalServers: still listed after 8 tries: ${Array.isArray(left) ? left.join(', ') : String(left)}`)
+  return removed
 }

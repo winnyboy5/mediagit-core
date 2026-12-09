@@ -40,7 +40,8 @@ const raw = (s: string) => /os error|panicked|exit code|stderr|\bErr\(|protocol|
 async function open(page: Page, repo: string, route: string) { await toWelcome(page); await openRepo(page, repo); await go(page, route); await page.waitForTimeout(2000) }
 const idle = (page: Page, ms = 120_000) => page.waitForFunction(() => !document.querySelector('[data-testid="transfer-progress"]') && !document.querySelector('[data-activity-pill] [role="progressbar"]'), null, { timeout: ms }).catch(() => {})
 // Scoped to the header group: the Activity pill's name also starts with "Send origin…" / "Get latest origin…".
-const header = (page: Page, name: 'Get latest' | 'Send') => page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: new RegExp(`^${name}`) }).first()
+// The Send button reads "Publish branch" while the branch has no upstream yet (also with no remote), so 'Send' matches both.
+const header = (page: Page, name: 'Get latest' | 'Send') => page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: new RegExp(`^${name === 'Send' ? '(Send|Publish branch)' : name}`) }).first()
 async function act(page: Page, name: 'Get latest' | 'Send', confirm?: string) {
   const drawer = page.getByRole('button', { name: 'Close', exact: true })
   if (await page.getByRole('heading', { name: 'Activity' }).isVisible().catch(() => false)) await drawer.first().click().catch(() => {})
@@ -76,10 +77,10 @@ test('S-07 Remotes: add with a token, rename, change address, remove', async () 
   rec.note(`header buttons with no remote: Get latest disabled=${await header(page, 'Get latest').isDisabled().catch(() => 'absent')}, Send disabled=${await header(page, 'Send').isDisabled().catch(() => 'absent')}`)
   await rec.step('Add remote: bad name and bad address', async () => {
     await page.getByRole('button', { name: 'Add remote' }).first().click(); await page.waitForTimeout(500)
-    for (const [n, u] of [['has space', s.url('show')], ['origin', 'not a url'], ['origin', 'ftp://x/y'], ['origin', 'http://'], ['-x', s.url('show')]] as const) { await dlg.getByLabel('Name').fill(n); await dlg.getByLabel('Address').fill(u); await page.waitForTimeout(350); rec.note(`name "${n}" address "${u.slice(0, 30)}": ${flat(await dlg.innerText()).replace(/More options.*/, '').slice(60, 300)} | add disabled=${await dlg.getByRole('button', { name: 'Add remote' }).isDisabled()}`) }
+    for (const [n, u] of [['has space', s.url('show')], ['origin', 'not a url'], ['origin', 'ftp://x/y'], ['origin', 'http://'], ['-x', s.url('show')]] as const) { await dlg.getByLabel('Name', { exact: true }).fill(n); await dlg.getByLabel('Address').fill(u); await page.waitForTimeout(350); rec.note(`name "${n}" address "${u.slice(0, 30)}": ${flat(await dlg.innerText()).replace(/More options.*/, '').slice(60, 300)} | add disabled=${await dlg.getByRole('button', { name: 'Add remote' }).isDisabled()}`) }
   })
   await rec.step('Add origin with an access token', async () => {
-    await dlg.getByLabel('Name').fill('origin'); await dlg.getByLabel('Address').fill(s.url('show'))
+    await dlg.getByLabel('Name', { exact: true }).fill('origin'); await dlg.getByLabel('Address').fill(s.url('show'))
     const more = page.getByTestId('remote-more')
     if (!(await more.getByLabel('Access token').isVisible().catch(() => false))) await more.locator('summary, button').first().click()
     await page.waitForTimeout(300)
@@ -103,7 +104,7 @@ test('S-07 Remotes: add with a token, rename, change address, remove', async () 
   rec.check(!(await page.locator('#app').innerText()).includes(TOKEN), 'the token is not shown anywhere on the page')
   await rec.step('Fetch with the stored (fake) token against a no-sign-in server', async () => { await page.getByRole('button', { name: 'Fetch' }).first().click(); await page.waitForTimeout(1500); await idle(page); await page.waitForTimeout(1000) })
   rec.note(`fetch result: ${await alerts(page)}`)
-  await rec.step('Add origin again (duplicate name)', async () => { await page.getByRole('button', { name: 'Add remote' }).first().click(); await page.waitForTimeout(500); await dlg.getByLabel('Name').fill('origin'); await dlg.getByLabel('Address').fill(s.url('other')); await page.waitForTimeout(400) })
+  await rec.step('Add origin again (duplicate name)', async () => { await page.getByRole('button', { name: 'Add remote' }).first().click(); await page.waitForTimeout(500); await dlg.getByLabel('Name', { exact: true }).fill('origin'); await dlg.getByLabel('Address').fill(s.url('other')); await page.waitForTimeout(400) })
   const dup = flat(await dlg.innerText())
   rec.check(/exists|taken|already/i.test(dup) && (await dlg.getByRole('button', { name: 'Add remote' }).isDisabled()), 'a duplicate remote name is refused in the form', dup.slice(0, 250))
   await dlg.getByRole('button', { name: 'Cancel' }).click(); await page.waitForTimeout(400)

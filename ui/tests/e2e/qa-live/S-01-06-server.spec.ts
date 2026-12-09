@@ -3,13 +3,14 @@ import { join } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { CORPUS, WORK, pidsOf } from './env'
 import { Recorder, closeTerm, workDir } from './rec'
-import { answerPicker, choose, dialogText, flat, go, openRepo, store, toWelcome, visibleErrors } from './gui'
+import { QA_SERVER, answerPicker, choose, clearLocalServers, dialogText, flat, go, localServer, openNewServerDialog, openRepo, serverDir, toWelcome, visibleErrors } from './gui'
 import { intCheck } from './integrity'
 
 // S-01..S-06: a local mediagit-server run from the app (Team > Server), then people, access, keys, repositories.
-// The server lives in work/S-01-srv and is left running between cases. S-06 stops it at the end.
-// The harness starts the app with MEDIAGIT_DESKTOP_SERVER_DIR, so the folder is fixed to work/app-server.
-// Choosing another folder is therefore NOT tested: without that variable the app would use the real default folder.
+// The server (named "QA local server") is made with its folder on "Use default" and is left running between cases. S-06 stops it at the end.
+// The harness starts the app with MEDIAGIT_DESKTOP_SERVER_DIR=work/app-server, which the app treats as its data root:
+// servers.json lives there and the default folder of a server is work/app-server/servers/<id>.
+// A folder inside a client repository is tried through the dialog (it must be refused); a valid custom folder is NOT made.
 const SRV = join(WORK, 'app-server')
 const client = workDir('S-cli')
 const ADMIN = { user: 'qaadmin', email: 'qaadmin@example.test', pass: 'Qa-Live!2026-admin' }
@@ -20,7 +21,7 @@ const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
 const tab = async (page: Page, name: string) => { await page.getByLabel('Server pages').getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(1500) }
 const alerts = async (page: Page) => JSON.stringify(await visibleErrors(page)).slice(0, 500)
 const raw = (s: string) => /os error|panicked|exit code|stderr|\bErr\(|protocol|unexpected output|status code|HTTP \d{3}|\b40[0-9]\b|\b50[0-9]\b/i.test(s)
-const local = (page: Page) => store<{ state: string; url: string | null; port: number | null; lan: boolean } | null>(page, 'server', 's.local')
+const local = (page: Page) => localServer(page)
 const up = async (base: string) => { try { return (await fetch(`${base}/health`)).ok } catch { return false } }
 async function base(page: Page): Promise<string> { const l = await local(page); if (!l?.url) throw new Error('the local server has no address'); return l.url.replace(/\/$/, '') }
 /** Sign in over HTTP. Returns the token, or the refusal text. */
@@ -66,33 +67,39 @@ const filesWith = (dir: string, needle: string, hits: string[] = []): string[] =
 test('S-01 Local server from the app: folder, set up, start, stop', async () => {
   const rec = await Recorder.start('S-01', 'local-server', { gui: true })
   const page = rec.page!
-  if (pidsOf('mediagit-server.exe').length === 0) for (const n of readdirSync(SRV)) rmSync(join(SRV, n), { recursive: true, force: true })
   rmSync(client, { recursive: true, force: true }); mkdirSync(join(client, 'art'), { recursive: true })
   await rec.cli(client, ['init'], { quietFrame: true })
   cpSync(join(CORPUS, 'creative-pairs/ai/banner_v1.ai'), join(client, 'art/banner.ai')); cpSync(join(CORPUS, 'freepik__talk__71826.jpeg'), join(client, 'art/photo.jpeg'))
   await rec.cli(client, ['add', '--all'], { quietFrame: true }); await rec.cli(client, ['commit', '-m', 'first art'], { quietFrame: true })
-  const before = pidsOf('mediagit-server.exe')
   await rec.step('Open Team > Server', () => openServer(page))
+  const removed = await rec.step('Remove servers left by earlier cases (with their data), so this case starts from no server', () => clearLocalServers(page))
+  rec.note(`servers removed before the case: ${removed}`)
+  const before = pidsOf('mediagit-server.exe')
   let l = await local(page)
-  rec.note(`on arrival: local=${JSON.stringify(l)} | folder ${await page.getByTestId('folder-path').innerText().catch(() => '?')} | ${flat(await page.locator('#app').innerText()).slice(-500)}`)
-  if (l?.state === 'running') { rec.note('a server from an earlier run is up; stopping it first'); await page.getByRole('button', { name: 'Stop server…' }).click(); await page.getByRole('button', { name: 'Stop server', exact: true }).click(); await page.waitForTimeout(3000) }
-  const pinned = await page.getByRole('button', { name: 'Choose folder…' }).isDisabled().catch(() => false)
-  if (pinned) rec.note('Choose folder… is disabled: the harness pins the server folder, so the picker cases are skipped')
-  else {
-    await rec.step('Choose folder…: a folder inside a client repository', async () => { await answerPicker(page, join(client, 'art')); await page.getByRole('button', { name: 'Choose folder…' }).click(); await page.waitForTimeout(2000) })
-    const inside = `${await page.getByTestId('folder-error').innerText().catch(() => '')} | path ${await page.getByTestId('folder-path').innerText().catch(() => '?')}`
-    rec.note(`folder inside a repository: ${inside}`)
-    rec.check(!(await page.getByTestId('folder-path').innerText()).includes('S-cli'), 'a folder inside a project is not taken')
-    if (!(await page.getByRole('button', { name: 'Choose folder…' }).isDisabled())) await rec.step('Choose folder…: cancel the picker', async () => { const p0 = await page.getByTestId('folder-path').innerText(); await answerPicker(page, null); await page.getByRole('button', { name: 'Choose folder…' }).click(); await page.waitForTimeout(1200); rec.check((await page.getByTestId('folder-path').innerText()) === p0, 'cancel keeps the folder') })
-  }
-  rec.note('choosing a different server folder is not tested (the harness pins the folder for safety)')
-  await page.reload(); await page.waitForTimeout(2500)
-  l = await local(page)
-  rec.note(`after picking the folder: ${JSON.stringify(l)}`)
+  rec.check(l === null, 'on arrival the QA server does not exist yet', JSON.stringify(l))
+  rec.note(`on arrival: local=${JSON.stringify(l)} | ${flat(await page.locator('#app').innerText()).slice(-500)}`)
   const dlg = page.getByRole('dialog')
-  await rec.step('Set up local server…: passwords that differ', async () => {
-    await page.getByRole('button', { name: 'Set up local server…' }).click(); await page.waitForTimeout(600)
-    rec.note(`setup dialog: ${await dialogText(page)}`)
+  await rec.step('New local server…: open the dialog', async () => { await openNewServerDialog(page); rec.note(`new server dialog: ${await dialogText(page)}`) })
+  const folderText = () => dlg.getByTestId('new-folder-path').innerText()
+  await dlg.getByLabel('Name', { exact: true }).fill(QA_SERVER)
+  rec.check(!(await dlg.getByRole('button', { name: 'Choose folder…' }).isDisabled()), 'Choose folder… is usable in the dialog', 'the app data root is work/app-server, but each server may still pick its own folder')
+  await rec.step('Choose folder…: a folder inside a client repository, then Set up and start', async () => {
+    await answerPicker(page, join(client, 'art')); await dlg.getByRole('button', { name: 'Choose folder…' }).click(); await page.waitForTimeout(1000)
+    rec.note(`folder shown after picking the repository subfolder: ${await folderText()}`)
+    await dlg.getByLabel('Admin username').fill(ADMIN.user); await dlg.getByLabel('Admin email').fill(ADMIN.email)
+    await dlg.getByLabel('Password', { exact: true }).fill(ADMIN.pass); await dlg.getByLabel('Repeat password').fill(ADMIN.pass); await page.waitForTimeout(300)
+    await dlg.getByRole('button', { name: 'Set up and start' }).click(); await page.waitForTimeout(3000)
+  })
+  const inside = `${await dlg.getByRole('alert').first().innerText().catch(() => '')} | path ${await folderText().catch(() => '?')}`
+  rec.note(`folder inside a repository: ${inside}`)
+  rec.check(await dlg.isVisible().catch(() => false) && (await dlg.getByRole('alert').count()) > 0, 'a folder inside a project is refused with a message in the dialog', inside)
+  rec.check(!raw(inside), 'the refusal is in plain words', inside.slice(0, 300))
+  rec.check((await local(page)) === null && !existsSync(join(client, 'art', 'mediagit-server.toml')), 'no server was made, and nothing was written into the project folder', JSON.stringify(await local(page)))
+  await rec.step('Choose folder…: cancel the picker', async () => { const p0 = await folderText(); await answerPicker(page, null); await dlg.getByRole('button', { name: 'Choose folder…' }).click(); await page.waitForTimeout(1200); rec.check((await folderText()) === p0, 'cancel keeps the folder', `${p0} -> ${await folderText()}`) })
+  await rec.step('Use default', async () => { const u = dlg.getByRole('button', { name: 'Use default' }); if (await u.isVisible()) { await u.click(); await page.waitForTimeout(400) } })
+  rec.check(/default/i.test(await folderText()), 'Use default puts the folder back to the app default', await folderText())
+  rec.note('a valid custom server folder is not made here (the default folder lives under work/app-server, which the harness owns)')
+  await rec.step('Passwords that differ', async () => {
     await dlg.getByLabel('Admin username').fill(ADMIN.user); await dlg.getByLabel('Admin email').fill(ADMIN.email)
     await dlg.getByLabel('Password', { exact: true }).fill(ADMIN.pass); await dlg.getByLabel('Repeat password').fill('something else'); await page.waitForTimeout(400)
   })
@@ -113,7 +120,8 @@ test('S-01 Local server from the app: folder, set up, start, stop', async () => 
   rec.check(await up(b), `the address answers /health (${b})`)
   rec.check(/127\.0\.0\.1|localhost/.test(b) && l?.lan === false, 'it listens on this computer only by default', b)
   const mine = pidsOf('mediagit-server.exe').filter((p) => !before.includes(p))
-  rec.note(`server process: ${mine.join(',')} | folder now holds: ${readdirSync(SRV).join(', ')}`)
+  const SD = await serverDir(page, SRV)
+  rec.note(`server process: ${mine.join(',')} | server folder ${SD} holds: ${existsSync(SD) ? readdirSync(SD).join(', ') : '(unreadable)'} | app data root holds: ${readdirSync(SRV).join(', ')}`)
   rec.check(mine.length === 1, 'exactly one new mediagit-server process', String(mine.length))
   const me = flat(await page.getByTestId('me-card').innerText().catch(() => ''))
   rec.note(`account card: ${me}`)
@@ -153,6 +161,7 @@ test('S-06a + S-03 Repositories and people', async () => {
   const page = rec.page!
   await rec.step('Open Team > Server', () => openServer(page))
   const b = await base(page)
+  const SD = await serverDir(page, SRV)
   const admin = (await login(b, ADMIN)).token!
   const dlg = page.getByRole('dialog')
   await rec.step('Repositories: New repository… bad names', async () => {
@@ -161,7 +170,7 @@ test('S-06a + S-03 Repositories and people', async () => {
   })
   for (const odd of ['CON', 'film.', 'a/b']) {
     await rec.step(`Try to create a repository named "${odd}"`, async () => { await dlg.getByLabel('Name').fill(odd); await page.waitForTimeout(300); const btn = dlg.getByRole('button', { name: 'Create repository' }); if (!(await btn.isDisabled())) { await btn.click(); await page.waitForTimeout(2500) } })
-    rec.note(`repository "${odd}": dialog ${(await dialogText(page)).slice(0, 260)} | alerts ${await alerts(page)} | table ${JSON.stringify(await table(page, 'repos'))} | on disk ${existsSync(join(SRV, 'repos')) ? readdirSync(join(SRV, 'repos')).join(', ') : readdirSync(SRV).join(', ')}`)
+    rec.note(`repository "${odd}": dialog ${(await dialogText(page)).slice(0, 260)} | alerts ${await alerts(page)} | table ${JSON.stringify(await table(page, 'repos'))} | on disk ${existsSync(join(SD, 'repos')) ? readdirSync(join(SD, 'repos')).join(', ') : readdirSync(SD).join(', ')}`)
     await page.getByRole('button', { name: 'Dismiss' }).click().catch(() => {})
     if (!(await dlg.isVisible().catch(() => false))) { await page.getByRole('button', { name: 'New repository…' }).click(); await page.waitForTimeout(500) }
   }
@@ -345,11 +354,12 @@ test('S-06 Delete a server repository, then stop the server', async () => {
   const page = rec.page!
   await rec.step('Open Team > Server > Repositories', async () => { await openServer(page); await tab(page, 'Repositories') })
   const b = await base(page)
+  const SD = await serverDir(page, SRV)
   const admin = (await login(b, ADMIN)).token!
   const dlg = page.getByRole('dialog')
   await rec.step('Create an empty repository "scratch"', async () => { await page.getByRole('button', { name: 'New repository…' }).click(); await page.waitForTimeout(500); await dlg.getByLabel('Name').fill('scratch'); await dlg.getByRole('button', { name: 'Create repository' }).click(); await page.waitForTimeout(2500) })
   rec.note(`repos: ${JSON.stringify(await table(page, 'repos'))}`)
-  const onDisk = () => (existsSync(join(SRV, 'repos')) ? readdirSync(join(SRV, 'repos')) : readdirSync(SRV)).join(', ')
+  const onDisk = () => (existsSync(join(SD, 'repos')) ? readdirSync(join(SD, 'repos')) : readdirSync(SD)).join(', ')
   rec.note(`server folder repos: ${onDisk()}`)
   await rec.step('Delete scratch: wrong text typed', async () => { await page.getByRole('button', { name: 'Delete scratch' }).click(); await page.waitForTimeout(500); rec.note(`delete dialog: ${await dialogText(page)}`); await dlg.getByLabel('Type scratch to confirm').fill('scrach'); await page.waitForTimeout(300) })
   rec.check(await dlg.getByRole('button', { name: 'Delete repository' }).isDisabled(), 'a wrong name keeps Delete off')
@@ -371,8 +381,8 @@ test('S-06 Delete a server repository, then stop the server', async () => {
   })
   rec.check(!(await table(page, 'repos')).some((r) => r.includes('hero-film')), 'hero-film is deleted', await alerts(page))
   const kept = flat(await page.getByTestId('retained').innerText().catch(() => '(none)'))
-  rec.note(`retained note: ${kept} | on disk: ${onDisk()} | server folder: ${readdirSync(SRV).join(', ')}`)
-  rec.check(!existsSync(join(SRV, 'repos', 'hero-film')), 'the repository folder is gone from the server folder', readdirSync(SRV).join(', '))
+  rec.note(`retained note: ${kept} | on disk: ${onDisk()} | server folder: ${readdirSync(SD).join(', ')}`)
+  rec.check(!existsSync(join(SD, 'repos', 'hero-film')), 'the repository folder is gone from the server folder', readdirSync(SD).join(', '))
   const f = await rec.cli(client, ['fetch', 'origin'], { env: as(admin) })
   rec.check(f.code !== 0 && !/panicked|os error/i.test(f.stdout + f.stderr), 'a client fetch from the deleted repository fails cleanly', flat(f.stdout + f.stderr).slice(-250))
   const rr = await rec.cli(client, ['remote', 'repos', 'list', '--server', b], { env: as(admin) })

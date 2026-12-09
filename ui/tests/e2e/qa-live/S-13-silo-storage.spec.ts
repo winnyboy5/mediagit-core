@@ -2,12 +2,12 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type Page } from '@playwright/test'
-import { MCLI, WORK, pidsOf } from './env'
+import { MCLI, WORK } from './env'
 import { Recorder, closeTerm } from './rec'
-import { dialogText, flat, go, store, toWelcome, visibleErrors } from './gui'
+import { clearLocalServers, dialogText, fillNewServer, flat, go, localServer, openNewServerDialog, serverDir, toWelcome, visibleErrors } from './gui'
 import { copyCorpus, hashCompare, intCheck } from './integrity'
 
-// S-13: server storage on S3-compatible Silo at :9000, set from the app's "Set up local server" form.
+// S-13: server storage on S3-compatible Silo at :9000, set from the app's "New local server" dialog.
 // Uses an existing bucket and a fresh folder (prefix) inside it. Creates no bucket.
 const SRV = join(WORK, 'app-server')
 const S3 = { endpoint: 'http://127.0.0.1:9000', bucket: 'mediagit-qa-suite', region: 'us-east-1', key: 'minioadmin', secret: 'minioadmin' }
@@ -19,7 +19,7 @@ const RAW = /os error|panicked|exit code|stderr|\bErr\(|dispatch failure|SdkErro
 
 const mc = (...args: string[]) => { try { return execFileSync(MCLI!, args, { env: { ...process.env, MC_HOST_s: `http://${S3.key}:${S3.secret}@127.0.0.1:9000` }, encoding: 'utf8', windowsHide: true }) } catch (e) { return `mcli failed: ${String(e).slice(0, 200)}` } }
 const buckets = () => mc('ls', 's').split('\n').map((l) => l.trim().split(/\s+/).pop() ?? '').filter(Boolean).sort().join(',')
-const local = (page: Page) => store<{ state: string; url: string | null } | null>(page, 'server', 's.local')
+const local = (page: Page) => localServer(page)
 const tree = (dir: string, out: string[] = []): string[] => { for (const n of existsSync(dir) ? readdirSync(dir) : []) { const p = join(dir, n); if (statSync(p).isDirectory()) tree(p, out); else out.push(p) } return out }
 
 test('S-13 Server storage on Silo (S3) from the app', async () => {
@@ -33,17 +33,15 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
   rec.check(health === 200, 'setup: Silo answers on :9000', String(health))
   const before = buckets()
   rec.note(`buckets before: ${before}`)
-  if (pidsOf('mediagit-server.exe').length === 0) for (const n of existsSync(SRV) ? readdirSync(SRV) : []) rmSync(join(SRV, n), { recursive: true, force: true })
-  else rec.note('a mediagit-server process is already running; the server folder was not cleared')
 
   await toWelcome(page)
   await rec.step('Open Team > Server', async () => { await go(page, 'team/server'); await page.waitForTimeout(2500) })
-  rec.note(`on arrival: ${JSON.stringify(await local(page))}`)
+  const removed = await rec.step('Remove servers left by earlier cases (with their data), so this case starts from no server', () => clearLocalServers(page))
+  rec.note(`on arrival: servers removed ${removed}, QA server ${JSON.stringify(await local(page))}`)
   const dlg = page.getByRole('dialog')
-  await rec.step('Set up local server…, choose "Amazon S3 or MinIO"', async () => {
-    await page.getByRole('button', { name: 'Set up local server…' }).click(); await page.waitForTimeout(600)
-    await dlg.getByLabel('Admin username').fill(ADMIN.user); await dlg.getByLabel('Admin email').fill(ADMIN.email)
-    await dlg.getByLabel('Password', { exact: true }).fill(ADMIN.pass); await dlg.getByLabel('Repeat password').fill(ADMIN.pass)
+  await rec.step('New local server…, choose "Amazon S3 or MinIO"', async () => {
+    await openNewServerDialog(page); await page.waitForTimeout(300)
+    await fillNewServer(page, ADMIN)
     await dlg.getByText('Amazon S3 or MinIO', { exact: true }).click(); await page.waitForTimeout(500)
   })
   rec.note(`form: ${flat(await dlg.innerText()).slice(0, 600)}`)
@@ -142,7 +140,7 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
   const objs = mc('ls', '--recursive', `s/${S3.bucket}/${PREFIX}/`).trim().split('\n').filter(Boolean)
   rec.note(`objects under s3://${S3.bucket}/${PREFIX}/ after the push: ${objs.length}; first: ${objs[0]?.trim().slice(0, 160) ?? '(none)'}`)
   rec.check(objs.length > 0 && !/mcli failed/.test(objs[0] ?? ''), 'the pushed data is in the bucket under the chosen folder', `${objs.length} objects`)
-  const onDisk = tree(join(SRV, 'repos')).reduce((n, f) => n + statSync(f).size, 0)
+  const onDisk = tree(join(await serverDir(page, SRV), 'repos')).reduce((n, f) => n + statSync(f).size, 0)
   rec.note(`bytes under the server folder's repos/ after the push: ${onDisk}`)
   rec.check(onDisk < 50e6, 'the server folder did not also store the media on local disk', `${(onDisk / 1e6).toFixed(1)} MB`)
   const c = join(root, 'c')

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { OUT, WORK, launchApp, quitApp } from './env'
 import { Recorder, closeTerm } from './rec'
-import { flat, go, store, toWelcome, visibleErrors } from './gui'
+import { clearLocalServers, fillNewServer, flat, go, localServer, openNewServerDialog, serverDir, toWelcome, visibleErrors } from './gui'
 import { copyCorpus, hashCompare, intCheck } from './integrity'
 
 // C-cloud: the app's Team > Server storage form and a cloud-backed server, on AWS S3, GCS and Azure.
@@ -132,7 +132,7 @@ const azure: Backend = {
 }
 
 const tree = (dir: string, out: string[] = []): string[] => { for (const n of existsSync(dir) ? readdirSync(dir) : []) { const p = join(dir, n); if (statSync(p).isDirectory()) tree(p, out); else out.push(p) } return out }
-const local = (page: Page) => store<{ state: string; url: string | null } | null>(page, 'server', 's.local')
+const local = (page: Page) => localServer(page)
 const running = (page: Page) => page.waitForFunction(() => /running/i.test((document.querySelector('[data-testid="local-state"]') as HTMLElement | null)?.innerText ?? ''), null, { timeout: 90_000 }).then(() => true, () => false)
 
 async function login(b: string): Promise<string | undefined> {
@@ -166,7 +166,7 @@ for (const B of [aws, gcs, azure]) {
     }
     try {
       if (B.id === 'gcs') copyFileSync(GOOGLE_KEY_FILE, KEY_COPY)
-      rec.note(`prefix ${prefix}; payload about 6 MB; the app and its server run without cloud credentials or the user's APPDATA (no ambient Google sign-in); each case wipes the app-server folder and sets up fresh`)
+      rec.note(`prefix ${prefix}; payload about 6 MB; the app and its server run without cloud credentials or the user's APPDATA (no ambient Google sign-in); each case removes the listed local servers (with their data) through the app and sets up fresh`)
       const fill = async (o: Record<string, string> = {}) => { await B.fill(dlg, prefix, o); await page.waitForTimeout(250) }
       const probe = async (name: string) => {
         const t = Date.now()
@@ -181,14 +181,12 @@ for (const B of [aws, gcs, azure]) {
 
       await toWelcome(page)
       await go(page, 'team/server'); await page.waitForTimeout(2500)
-      if ((await local(page))?.state === 'running') await rec.step('Stop the server left by an earlier case', stop)
-      if ((await local(page))?.state !== 'running') for (const n of existsSync(SRV) ? readdirSync(SRV) : []) rmSync(join(SRV, n), { recursive: true, force: true })
+      rec.note(`servers removed from an earlier case: ${await rec.step('Remove servers left by an earlier case (with their data)', () => clearLocalServers(page))}`)
       await page.reload(); await page.waitForTimeout(2500)
 
-      const chose = await rec.step(`Set up local server, choose "${B.kind}"`, async () => {
-        await page.getByRole('button', { name: 'Set up local server…' }).click(); await page.waitForTimeout(600)
-        await dlg.getByLabel('Admin username').fill(ADMIN.user); await dlg.getByLabel('Admin email').fill(ADMIN.email)
-        await dlg.getByLabel('Password', { exact: true }).fill(ADMIN.pass); await dlg.getByLabel('Repeat password').fill(ADMIN.pass)
+      const chose = await rec.step(`New local server, choose "${B.kind}"`, async () => {
+        await openNewServerDialog(page); await page.waitForTimeout(300)
+        await fillNewServer(page, ADMIN)
         await dlg.getByText(B.kind, { exact: true }).click(); await page.waitForTimeout(500)
         return true
       })
@@ -268,7 +266,7 @@ for (const B of [aws, gcs, azure]) {
       rec.check(push.code === 0, `push to the ${B.id}-backed server (${push.ms} ms)`, scrub(flat(push.stdout + push.stderr).slice(-300)))
       const objs = B.list(prefix)
       rec.check(!!objs && objs.length > leftN, 'the pushed data is in the cloud under the per-run prefix (more than any probe leftover)', `${objs?.length ?? 'listing failed'} objects, ${leftN} before the push`)
-      const onDisk = tree(join(SRV, 'repos')).reduce((n, f) => n + statSync(f).size, 0)
+      const onDisk = tree(join(await serverDir(page, SRV), 'repos')).reduce((n, f) => n + statSync(f).size, 0)
       rec.check(onDisk < 3e6, 'the server folder did not also keep the media on local disk', `${(onDisk / 1e6).toFixed(1)} MB`)
       const c = join(root, 'c')
       const clone = await cli(root, ['clone', `${b}/film`, c], cenv)

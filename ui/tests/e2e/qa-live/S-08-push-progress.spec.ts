@@ -40,13 +40,13 @@ test('S-08 push with progress, then clone and compare', async () => {
       await page.getByRole('button', { name: 'Add remote' }).first().waitFor()
     })
     rec.note(`Sync page with no remote: ${(await page.locator('#app').innerText()).replace(/\n+/g, ' / ').slice(0, 400)}`)
-    rec.check(await page.getByRole('button', { name: /Send/ }).first().isDisabled(), 'header Send is disabled while there is no remote')
+    rec.check(await page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: /^(Send|Publish branch)/ }).first().isDisabled(), 'header Send is disabled while there is no remote')
 
     const dlg = page.getByRole('dialog')
     await rec.step('Add remote: a bad address is refused in the form', async () => {
       await page.getByRole('button', { name: 'Add remote' }).first().click()
       await dlg.waitFor()
-      await dlg.getByLabel('Name').fill('origin')
+      await dlg.getByLabel('Name', { exact: true }).fill('origin')
       await dlg.getByLabel('Address').fill('not a url')
     })
     rec.check(await dlg.getByRole('button', { name: 'Add remote' }).isDisabled(), 'Add remote is disabled for "not a url"')
@@ -65,7 +65,7 @@ test('S-08 push with progress, then clone and compare', async () => {
     await rec.liveCapture(async () => {
       await rec.step('Click Send and watch the progress', async () => {
         const t0 = Date.now()
-        await page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: /Send/ }).click()
+        await page.getByRole('group', { name: 'Share work' }).getByRole('button', { name: /^(Send|Publish branch)/ }).click()
         let lastShot = 0
         let seen = false
         for (;;) {
