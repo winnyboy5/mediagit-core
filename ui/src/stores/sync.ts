@@ -101,11 +101,16 @@ export const useSyncStore = defineStore('sync', () => {
     }
   }
 
-  const addRemote = (name: string, url: string, opts: { fetch?: boolean; token?: string } = {}) =>
-    edit(`Add remote ${name}`, async (root) => {
-      await server.ensureHosted(url)
-      return api.remoteAdd(root, name, url, opts)
-    })
+  /** `create`: the picker chose "A new repository…"; it is made on the server after the add (nothing to fetch yet). */
+  const addRemote = (name: string, url: string, opts: { fetch?: boolean; token?: string; create?: boolean } = {}) =>
+    edit(`Add remote ${name}`, (root) =>
+      server.withNewRepo(
+        url,
+        !!opts.create,
+        () => api.remoteAdd(root, name, url, { token: opts.token, fetch: !opts.create && opts.fetch }),
+        () => api.remoteRemove(root, name),
+      ),
+    )
   const removeRemote = (name: string) => edit(`Remove remote ${name}`, (root) => api.remoteRemove(root, name))
 
   /** Rename / change address: the CLI returns no remote set, so read it again. */
@@ -115,11 +120,18 @@ export const useSyncStore = defineStore('sync', () => {
       return api.remoteList(root)
     })
   const renameRemote = (from: string, to: string) => change(`Rename remote ${from}`, (root) => api.remoteRename(root, from, to))
-  const setRemoteUrl = (name: string, url: string, push: boolean) =>
-    change(`Change address of ${name}`, async (root) => {
-      await server.ensureHosted(url)
-      return api.remoteSetUrl(root, name, url, push)
-    })
+  const setRemoteUrl = (name: string, url: string, push: boolean, create = false) => {
+    const old = remotes.value.find((r) => r.name === name)
+    const back = old && (push ? (old.push_url ?? old.url) : old.url)
+    return change(`Change address of ${name}`, (root) =>
+      server.withNewRepo(
+        url,
+        create,
+        () => api.remoteSetUrl(root, name, url, push),
+        async () => back && api.remoteSetUrl(root, name, back, push),
+      ),
+    )
+  }
 
   /** Ask the server about a remote; `detail` is null while it loads and after a failure. */
   async function showRemote(name: string) {

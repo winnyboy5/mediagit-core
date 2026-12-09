@@ -93,6 +93,13 @@ const out = computed(() => {
   return name ? `${o}/${name}` : ''
 })
 watch(out, (v) => (address.value = v))
+// True only for "A new repository…" on a server that listed its repos: the one choice that makes a repo there.
+const creates = defineModel<boolean>('creates', { default: false })
+watch(
+  () => !!out.value && chosen.value !== TYPE && listing.value.state === 'ok' && typingName.value && !check.value.joins,
+  (v) => (creates.value = v),
+  { immediate: true },
+)
 
 // The repository an existing address already names (Change address), once, for the server it is on.
 let seed: string | null = null

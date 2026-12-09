@@ -229,6 +229,49 @@ test.describe('server picker', () => {
     await dlg.getByRole('button', { name: 'Add remote' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'remote_add')).map((c) => c.args.url)).toEqual(['https://backup.example/hero'])
   })
+
+  // Only "A new repository…" makes one on the server; nothing else, and nothing left behind.
+  const studio = { server_local_list: [local('running')], auth_run: who(true), remote_list: { remotes: [] } }
+  const newRepo = async (page: Page, name: string) => {
+    const dlg = await open(page)
+    await choose(page, dlg, 'Studio')
+    await dlg.getByLabel('Repository name').fill(name)
+    await dlg.getByRole('button', { name: 'Add remote' }).click()
+  }
+
+  test('a typed address on a listed server makes no repository there', async ({ page }) => {
+    await boot(page, { ...studio, server_repos_list: { server: LOCAL, repos: [] } }, saved)
+    const dlg = await open(page)
+    await choose(page, dlg, 'Type an address…')
+    await dlg.getByLabel('Address').fill(`${LOCAL}/tpyo`)
+    await dlg.getByRole('button', { name: 'Add remote' }).click()
+    await expect.poll(async () => (await ipcCalls(page, 'remote_add')).length).toBe(1)
+    expect(await ipcCalls(page, 'server_repo_create')).toEqual([])
+  })
+
+  test('the add fails here: no repository is made on the server', async ({ page }) => {
+    await boot(page, { ...studio, server_repos_list: { server: LOCAL, repos: [] }, remote_add: { __error: { code: 'error', message: "Remote 'origin' already exists" } } }, saved)
+    await newRepo(page, 'fresh')
+    await expect.poll(async () => (await ipcCalls(page, 'remote_add')).length).toBe(1)
+    expect(await ipcCalls(page, 'server_repo_create')).toEqual([])
+  })
+
+  test('the server will not make it: the remote is taken back', async ({ page }) => {
+    await boot(page, { ...studio, server_repos_list: { server: LOCAL, repos: [] }, server_repo_create: { __error: { code: 'error', message: 'Not allowed' } } }, saved)
+    await newRepo(page, 'fresh')
+    await expect.poll(async () => (await ipcCalls(page, 'remote_remove')).map((c) => c.args.name)).toEqual(['origin'])
+  })
+
+  test('an existing name outside plain ASCII is joined, not made again', async ({ page }) => {
+    await boot(page, { ...studio, server_repos_list: { server: LOCAL, repos: [{ name: 'café' }] } }, saved)
+    const dlg = await open(page)
+    await choose(page, dlg, 'Studio')
+    await dlg.getByRole('combobox', { name: 'Repository' }).click()
+    await page.getByRole('option', { name: 'café', exact: true }).click()
+    await dlg.getByRole('button', { name: 'Add remote' }).click()
+    await expect.poll(async () => (await ipcCalls(page, 'remote_add')).length).toBe(1)
+    expect(await ipcCalls(page, 'server_repo_create')).toEqual([])
+  })
 })
 
 test.describe('default server', () => {

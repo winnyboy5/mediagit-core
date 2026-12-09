@@ -29,6 +29,7 @@ const branch = ref('')
 // Optional: after the first saved version the branch is published on this server.
 const share = ref(false)
 const shareUrl = ref('')
+const shareCreates = ref(false)
 const branchError = computed(() => (branch.value ? (refNameError(branch.value) ?? undefined) : undefined))
 
 async function start() {
@@ -51,10 +52,10 @@ async function start() {
 function createHere() {
   if (branchError.value) return
   open.value = false
-  void initIn(dir.value, branch.value.trim() || undefined, share.value ? shareUrl.value : '')
+  void initIn(dir.value, branch.value.trim() || undefined, share.value ? shareUrl.value : '', shareCreates.value)
 }
 
-async function initIn(target: string, first?: string, address = '') {
+async function initIn(target: string, first?: string, address = '', create = false) {
   try {
     await ops.track({ kind: 'init', bannered: true, label: `Create repository ${baseName(target)}` }, () => api.init(target, first), () => target)
   } catch (e) {
@@ -67,13 +68,12 @@ ${err.details ?? ''}`)) {
       if (failed) emit('fail', failed, () => void openPath(target))
       return
     }
-    emit('fail', err, () => void initIn(target, first, address))
+    emit('fail', err, () => void initIn(target, first, address, create))
     return
   }
   if (address) {
     try {
-      await server.ensureHosted(address)
-      await api.remoteAdd(target, 'origin', address)
+      await server.withNewRepo(address, create, () => api.remoteAdd(target, 'origin', address), () => api.remoteRemove(target, 'origin'))
       markPendingPublish(target)
     } catch (e) {
       toast.push({ kind: 'warning', title: 'The repository was created, but the server was not added.', description: `${toApiError(e).message} Add it later from Sync.` })
@@ -91,7 +91,7 @@ defineExpose({ start })
     <form id="init-form" class="initform" @submit.prevent="createHere">
       <p class="mono initdir">{{ dir }}</p>
       <Checkbox v-model="share" label="Share on a server" />
-      <ServerPicker v-if="share" v-model="shareUrl" :default-name="baseName(dir)" />
+      <ServerPicker v-if="share" v-model="shareUrl" v-model:creates="shareCreates" :default-name="baseName(dir)" />
       <MoreOptions data-testid="init-more">
         <TextField v-model="branch" label="First branch name" hint="Leave empty for main." flag="--initial-branch" placeholder="main" :error="branchError" mono />
       </MoreOptions>

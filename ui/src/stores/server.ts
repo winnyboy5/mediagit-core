@@ -16,7 +16,7 @@ import {
 } from '@/api'
 import { useToast } from '@/components/useToast'
 import { load, save } from '@/lib/persist'
-import { portBusy } from '@/lib/errorText'
+import { portBusy, repoNameError } from '@/lib/errorText'
 import { LOCAL_SERVER_LIMIT, matchServer, originOf, originOfLocal, repoNameOf, swapOrigin, type RemovedServer } from '@/lib/servers'
 import { useRecentStore } from './recent'
 import { useRepoStore } from './repo'
@@ -556,9 +556,26 @@ export const useServerStore = defineStore('server', () => {
   async function ensureHosted(address: string): Promise<void> {
     const origin = originOf(address)
     const name = origin ? repoNameOf(address) : null
-    if (!origin || !name) return
+    if (!origin || !name || repoNameError(name)) return
     const r = await reposOn(origin)
     if (r.state === 'ok' && !r.names.includes(name)) await api.serverRepoCreate(origin, name)
+  }
+
+  /**
+   * The local step first, then (when the picker chose "A new repository…") the repo on the server.
+   * A failed create runs `undo`, so no remote points at a repo that was never made, and none is made for a
+   * local step that failed. The create's error is the one thrown.
+   */
+  async function withNewRepo<T>(address: string, create: boolean, local: () => Promise<T>, undo: () => Promise<unknown>): Promise<T> {
+    const out = await local()
+    if (!create) return out
+    try {
+      await ensureHosted(address)
+    } catch (e) {
+      await undo().catch(() => undefined) // the create's error says what went wrong
+      throw e
+    }
+    return out
   }
 
   /** Sign in to a server from the picker; the CLI keeps the credential. Never throws. */
@@ -656,7 +673,7 @@ export const useServerStore = defineStore('server', () => {
   return {
     servers, local, localError, listed, atLimit, testStorage, log, selected, targets, target, isLocal, isNew, url, access,
     pickable, defaultServer, defaultTarget, setDefault, removedServers, autoStart, setAutoStart,
-    health, checkHealth, stateOf, refreshFor, startPrompt, starting, gating, answerStart, preflight, startLocal, portFor, askPort, startFailedId, changePort, retarget, reposOn, ensureHosted, loginTo,
+    health, checkHealth, stateOf, refreshFor, startPrompt, starting, gating, answerStart, preflight, startLocal, portFor, askPort, startFailedId, changePort, retarget, reposOn, ensureHosted, withNewRepo, loginTo,
     found, finding, findError, discover, adopt, localInfo, reposUsing, remove,
     me, meError, users, keys, repos, userGrants, repoAccess, busy, actionError, newKey, retainedNote,
     init, select, addServer, forgetServer, refreshLocal, refreshLog, setUp, start, stop, setNetwork,

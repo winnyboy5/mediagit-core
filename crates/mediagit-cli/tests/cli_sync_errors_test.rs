@@ -155,6 +155,38 @@ async fn server_branch_made_after_clone() {
     assert_eq!(code(&env), "branch_not_found", "{env}");
 }
 
+/// A mistyped name is "not found", not "you have changes" or "offline":
+/// unsaved work is only checked once the branch is known to exist.
+#[tokio::test(flavor = "multi_thread")]
+async fn mistyped_branch_is_not_found_with_changes_or_offline() {
+    let repos = TempDir::new().unwrap();
+    let (base, _server) = start_server(repos.path().to_path_buf()).await;
+    std::fs::create_dir_all(repos.path().join("r")).unwrap();
+    let d = TempDir::new().unwrap();
+    let src = d.path();
+    repo_with_commit(src);
+    ok(src, &["remote", "add", "origin", &format!("{base}/r")]);
+    ok(src, &["push", "origin", "main"]);
+    std::fs::write(src.join("a.txt"), "unsaved").unwrap();
+
+    let (env, _) = machine(src, &["branch", "switch", "featrue"]);
+    assert_eq!(code(&env), "branch_not_found", "online: {env}");
+
+    // A port nobody listens on.
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_url = format!("http://{}/r", dead.local_addr().unwrap());
+    drop(dead);
+    ok(src, &["remote", "set-url", "origin", &dead_url]);
+    let (env, _) = machine(src, &["branch", "switch", "featrue"]);
+    assert_eq!(code(&env), "branch_not_found", "offline: {env}");
+    let msg = env["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("could not be reached"), "{msg}");
+    assert_eq!(
+        std::fs::read_to_string(src.join("a.txt")).unwrap(),
+        "unsaved"
+    );
+}
+
 /// BUG-040: under `--machine` a due auto-gc is not run inside the save (the
 /// app would wait for the whole scan); the reply says `gc_due` instead.
 #[test]

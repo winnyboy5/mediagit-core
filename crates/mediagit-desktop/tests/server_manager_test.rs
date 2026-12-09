@@ -1096,6 +1096,52 @@ async fn delete_refuses_when_another_listed_server_lives_inside() {
     assert!(d.join("mediagit-server.toml").is_file());
 }
 
+/// Another server whose `repos_dir` points into this one's data: deleting
+/// this one's data would empty that server's repositories.
+#[tokio::test]
+async fn delete_refuses_when_another_server_keeps_its_data_in_this_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let a = tmp.path().join("a");
+    cli_made_folder(&a, 4994);
+    std::fs::create_dir_all(a.join("repos").join("photos")).unwrap();
+    let b = tmp.path().join("b");
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(
+        b.join("mediagit-server.toml"),
+        format!("port = 4995\nrepos_dir = '{}'\n", a.join("repos").display()),
+    )
+    .unwrap();
+    write_list(&app, &[("aaaa1111", "A", &a), ("bbbb2222", "B", &b)]);
+    let m = ServerManager::with_bin(app, fake_bin());
+    assert_eq!(code(m.remove("aaaa1111", true, "A").await), "unsafe_folder");
+    assert!(a.join("repos").join("photos").is_dir());
+}
+
+#[tokio::test]
+async fn a_folder_whose_data_is_another_servers_is_not_adopted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let m = manager(tmp.path());
+    let a = tmp.path().join("a");
+    cli_made_folder(&a, free_range_port());
+    m.adopt(a.to_str().unwrap(), "A").await.unwrap();
+    let b = tmp.path().join("b");
+    std::fs::create_dir_all(&b).unwrap();
+    std::fs::write(
+        b.join("mediagit-server.toml"),
+        format!(
+            "port = {}\nrepos_dir = '{}'\n",
+            free_range_port(),
+            a.join("repos").display()
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        code(m.adopt(b.to_str().unwrap(), "B").await),
+        "already_listed"
+    );
+}
+
 #[tokio::test]
 async fn a_start_racing_a_remove_never_leaves_an_unlisted_server() {
     for remove_first in [true, false] {

@@ -85,11 +85,14 @@ watch(
 )
 const repoBase = computed(() => baseName(repo.path ?? ''))
 const fetchNow = ref(false)
+// The picker chose "A new repository…": made on the server after the local step.
+const addCreates = ref(false)
+const urlCreates = ref(false)
 const token = ref('')
 const canAdd = computed(() => !!name.value && !!url.value && !nameError.value && !urlError.value && !sync.busy)
 async function add() {
   if (!canAdd.value) return
-  if (await sync.addRemote(name.value, url.value, { fetch: fetchNow.value, token: token.value })) {
+  if (await sync.addRemote(name.value, url.value, { fetch: fetchNow.value, token: token.value, create: addCreates.value })) {
     addOpen.value = false
     url.value = ''
     name.value = ''
@@ -148,7 +151,7 @@ async function rename() {
 const newUrlError = computed(() => (newUrl.value && !/^https?:\/\/[^\s/]+/.test(newUrl.value) && !/^([a-zA-Z]:)?[\\/]/.test(newUrl.value) ? 'Use an http(s) address or a local folder path' : undefined))
 const canSetUrl = computed(() => !!newUrl.value && !newUrlError.value && !sync.busy)
 async function setUrl() {
-  if (canSetUrl.value && target.value && (await sync.setRemoteUrl(target.value.name, newUrl.value, pushOnly.value))) urlOpen.value = false
+  if (canSetUrl.value && target.value && (await sync.setRemoteUrl(target.value.name, newUrl.value, pushOnly.value, urlCreates.value))) urlOpen.value = false
 }
 
 // Transfer options ------------------------------------------------------
@@ -325,7 +328,7 @@ function go(kind: TransferKind) {
     <Dialog v-model:open="addOpen" title="Add remote" description="The address your team shares versions through.">
       <form id="add-remote" class="form" @submit.prevent="add">
         <TextField v-model="name" label="Name" placeholder="origin" :error="nameError" mono />
-        <ServerPicker v-model="url" :default-name="repoBase" :typed-error="urlError" />
+        <ServerPicker v-model="url" v-model:creates="addCreates" :default-name="repoBase" :typed-error="urlError" />
         <MoreOptions data-testid="remote-more">
           <OptionCheck v-model="fetchNow" label="Fetch right after adding" flag="--fetch" />
           <TextField
@@ -357,7 +360,7 @@ function go(kind: TransferKind) {
 
     <Dialog v-model:open="urlOpen" :title="`Change address of ${target?.name ?? ''}`" description="Where this remote lives.">
       <form id="seturl-remote" class="form" @submit.prevent="setUrl">
-        <ServerPicker v-model="newUrl" :default-name="repoBase" :typed-error="newUrlError" />
+        <ServerPicker v-model="newUrl" v-model:creates="urlCreates" :default-name="repoBase" :typed-error="newUrlError" />
         <MoreOptions data-testid="url-more">
           <OptionCheck v-model="pushOnly" label="Only where versions are sent" hint="Fetching keeps using the old address." flag="--push" />
         </MoreOptions>

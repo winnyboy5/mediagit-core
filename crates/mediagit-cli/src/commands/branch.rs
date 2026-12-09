@@ -659,8 +659,8 @@ impl BranchCmd {
     ///
     /// Writes no ref and no config: the caller runs its own safety checks
     /// and then calls [`RemoteBranch::create`]. Only downloaded objects
-    /// remain if the switch is refused later. The dirty-tree check runs before
-    /// anything is downloaded.
+    /// remain if the switch is refused later. For a branch with a tracking
+    /// ref, the dirty-tree check runs before anything is downloaded.
     async fn fetch_remote_branch(
         repo_root: &std::path::Path,
         refdb: &RefDatabase,
@@ -716,7 +716,9 @@ impl BranchCmd {
     /// ref and the server does not have the branch either.
     ///
     /// A dirty tree is refused before the network unless `force` (callers
-    /// that do not touch the working tree pass `true`).
+    /// that do not touch the working tree pass `true`) or there is no
+    /// tracking ref yet (the name may be a typo). Unreachable server with no
+    /// tracking ref: `branch_not_found`.
     #[allow(clippy::too_many_arguments)]
     async fn download_branch(
         repo_root: &std::path::Path,
@@ -739,8 +741,11 @@ impl BranchCmd {
         };
 
         if !have {
-            // Refuse a dirty tree before touching the network.
-            if !force {
+            // Refuse a dirty tree before a download, but only for a branch
+            // known to exist: a mistyped name must say "not found". With no
+            // tracking ref the fetch below only asks; the caller's own check
+            // still runs before the working tree is touched.
+            if !force && known.is_some() {
                 crate::worktree_guard::AtRisk::check(repo_root, &odb, current, None)
                     .await?
                     .ensure_clean("branch switch")?;
@@ -759,6 +764,15 @@ impl BranchCmd {
                 let chain = crate::output::scrub(&format!("{e:#}"));
                 tracing::debug!("download of branch {name} failed: {chain}");
                 if is_connection_error(&e) {
+                    if known.is_none() {
+                        return Err(crate::output::CodedError::new(
+                            "branch_not_found",
+                            format!(
+                                "Branch '{name}' is not here, and the server could not be reached to look for it."
+                            ),
+                        )
+                        .into());
+                    }
                     anyhow::bail!(OFFLINE);
                 } else if chain.contains("not found on remote") {
                     if known.is_none() {

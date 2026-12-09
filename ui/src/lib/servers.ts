@@ -70,7 +70,7 @@ export function swapOrigin(address: string, origin: string): string {
 /** The repository name an address ends in, or null when it is only a server. */
 export function repoNameOf(address: string): string | null {
   try {
-    return new URL(address).pathname.replace(/^\/+|\/+$/g, '') || null
+    return decodeURIComponent(new URL(address).pathname.replace(/^\/+|\/+$/g, '')) || null
   } catch {
     return null
   }

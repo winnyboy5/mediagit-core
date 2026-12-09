@@ -274,7 +274,10 @@ impl ServerManager {
         }
         let id = new_id(|id| list.iter().any(|s| s.entry.id == id));
         let folder = dir(&id)?;
-        if list.iter().any(|s| nested(&s.entry.folder, &folder)) {
+        if overlaps(
+            &owned_paths(&folder),
+            list.iter().map(|s| s.entry.folder.as_path()),
+        ) {
             return Err(err("already_listed", "that folder is already in the list"));
         }
         let ports: HashSet<u16> = list
@@ -557,11 +560,9 @@ impl ServerManager {
                 .filter(|s| s.entry.id != id)
                 .map(|s| s.entry.folder.clone())
                 .collect();
-            let dirs = cfg.iter().flat_map(Cfg::data_dirs).collect::<Vec<_>>();
-            if others
-                .iter()
-                .any(|o| o.starts_with(&folder) || dirs.iter().any(|d| o.starts_with(d)))
-            {
+            let mut mine = vec![folder.clone()];
+            mine.extend(cfg.iter().flat_map(Cfg::data_dirs));
+            if overlaps(&mine, others.iter().map(PathBuf::as_path)) {
                 return Err(err(
                     "unsafe_folder",
                     "another listed server lives inside this one's folders",
@@ -1112,6 +1113,23 @@ fn canon(p: &Path) -> PathBuf {
 /// One folder is, or holds, the other.
 fn nested(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
+}
+
+/// A server's folder plus the data dirs its config names (when readable).
+fn owned_paths(folder: &Path) -> Vec<PathBuf> {
+    let mut v = vec![folder.to_path_buf()];
+    if let Ok(c) = read_cfg(folder) {
+        v.extend(c.data_dirs());
+    }
+    v
+}
+
+/// Any of `mine` is, holds or sits in a folder or data dir of `others`.
+fn overlaps<'a>(mine: &[PathBuf], others: impl IntoIterator<Item = &'a Path>) -> bool {
+    others
+        .into_iter()
+        .flat_map(owned_paths)
+        .any(|o| mine.iter().any(|m| nested(&o, m)))
 }
 
 /// `d` is under `folder`, and not the folder itself.
