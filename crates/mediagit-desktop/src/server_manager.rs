@@ -46,6 +46,8 @@ const HEALTH_BUDGET: Duration = Duration::from_secs(3);
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// Log file size past which the next start begins a fresh one.
 const LOG_MAX_BYTES: u64 = 1 << 20;
+/// Most of the log ever read back for display (the last lines only).
+const LOG_READ_MAX: u64 = 256 << 10;
 /// Total time discovery may take.
 const DISCOVER_BUDGET: Duration = Duration::from_secs(1);
 /// Loopback ports discovery probes: the CLI default range and the common alternative.
@@ -908,15 +910,12 @@ impl LocalServer {
     }
 
     fn log_tail(&self, n: usize) -> String {
-        let text = std::fs::read_to_string(self.log_path()).unwrap_or_default();
-        last_lines(&text, n)
+        last_lines(&self.log_since(0), n)
     }
 
     /// What the server printed after byte `from` of its log.
     fn log_since(&self, from: u64) -> String {
-        let bytes = std::fs::read(self.log_path()).unwrap_or_default();
-        let from = usize::try_from(from).unwrap_or(usize::MAX).min(bytes.len());
-        String::from_utf8_lossy(&bytes[from..]).into_owned()
+        read_log_from(&self.log_path(), from)
     }
 
     fn open_log(&self) -> Result<File, EngineError> {
@@ -1284,6 +1283,29 @@ fn start_failure_message(log: &str) -> Option<String> {
     log[at..].lines().next().map(|l| l.trim().to_string())
 }
 
+/// The log from byte `from`, at most its last `LOG_READ_MAX` bytes: the log
+/// only rotates at server start, so a server left running can grow it without
+/// bound, and every caller wants only its last lines.
+fn read_log_from(path: &std::path::Path, from: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let start = from.min(len).max(len.saturating_sub(LOG_READ_MAX));
+    let mut bytes = Vec::new();
+    if f.seek(SeekFrom::Start(start)).is_ok() {
+        let _ = f.take(len - start).read_to_end(&mut bytes);
+    }
+    // Cut short: drop the partial first line.
+    if start > from
+        && let Some(nl) = bytes.iter().position(|&b| b == b'\n')
+    {
+        bytes.drain(..=nl);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 fn last_lines(text: &str, n: usize) -> String {
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(n)..].join("\n")
@@ -1514,7 +1536,23 @@ const STORAGE_TEST_BUDGET: Duration = Duration::from_secs(120);
 
 #[cfg(test)]
 mod start_failure_tests {
-    use super::start_failure_message;
+    use super::{LOG_READ_MAX, last_lines, read_log_from, start_failure_message};
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn log_read_is_bounded_and_keeps_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.log");
+        let line = "x".repeat(99) + "\n";
+        std::fs::write(&path, line.repeat(10_000) + "last line\n").unwrap();
+        let all = read_log_from(&path, 0);
+        assert!(all.len() as u64 <= LOG_READ_MAX);
+        assert_eq!(last_lines(&all, 1), "last line");
+        let len = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(read_log_from(&path, len - 10), "last line\n");
+        assert_eq!(read_log_from(&path, len + 5), "");
+        assert_eq!(read_log_from(&dir.path().join("none.log"), 0), "");
+    }
 
     #[test]
     fn plain_sentence_is_taken_from_the_log_tail() {

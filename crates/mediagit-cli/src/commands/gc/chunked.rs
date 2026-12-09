@@ -344,7 +344,16 @@ impl GarbageCollector {
             for id in &ids {
                 *refcount.entry(*id).or_default() += 1;
             }
-            closure.insert(oid, ids.into_iter().collect::<Vec<_>>());
+            // A version over the conversion cap is never converted, so its
+            // closure is never read; keep the key only (`depth_of` and the
+            // candidate filter test it). Large files would otherwise hold
+            // every chunk id of every version here.
+            let ids = if manifest.total_size > MAX_CONVERT_BYTES {
+                Vec::new()
+            } else {
+                ids.into_iter().collect()
+            };
+            closure.insert(oid, ids);
         }
         Ok(World {
             closure,
