@@ -17,7 +17,7 @@ const data = (stdout: string): Record<string, unknown> => {
 /** Files in `<repo>/.mediagit/objects/<store>/<sub>`. */
 const count = (repo: string, sub: string) => {
   const root = join(repo, '.mediagit', 'objects')
-  const store = readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory())
+  const store = readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory() && !e.name.startsWith('.')) // not .staging
   try { return store ? readdirSync(join(root, store.name, sub)).length : -1 } catch { return 0 }
 }
 
