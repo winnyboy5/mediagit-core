@@ -1068,19 +1068,23 @@ impl ObjectDatabase {
 
         if legacy_total_packed > 0 {
             // Finalize pack
-            let pack_data = pack_writer.finalize();
-            stats.pack_size += pack_data.len() as u64;
-            stats.bytes_saved += total_original_size.saturating_sub(pack_data.len() as u64);
+            // Scoped so the pack bytes are freed before the read-back loops.
+            let (pack_key, pack_id, pack_len) = {
+                let pack_data = pack_writer.finalize();
+                stats.pack_size += pack_data.len() as u64;
+                stats.bytes_saved += total_original_size.saturating_sub(pack_data.len() as u64);
 
-            // Named by content hash, not by time: a unix-second timestamp let
-            // two repacks in the same second write the same key, and the loose
-            // copies of the overwritten pack's objects are deleted below.
-            // Identical bytes reuse the key harmlessly.
-            let pack_id = format!("pack-{}", Oid::hash(&pack_data).to_hex());
-            let pack_key = format!("packs/{}.pack", pack_id);
+                // Named by content hash, not by time: a unix-second timestamp let
+                // two repacks in the same second write the same key, and the loose
+                // copies of the overwritten pack's objects are deleted below.
+                // Identical bytes reuse the key harmlessly.
+                let pack_id = format!("pack-{}", Oid::hash(&pack_data).to_hex());
+                let pack_key = format!("packs/{}.pack", pack_id);
 
-            // Store pack file
-            self.storage.put(&pack_key, &pack_data).await?;
+                // Store pack file
+                self.storage.put(&pack_key, &pack_data).await?;
+                (pack_key, pack_id, pack_data.len())
+            };
 
             // Drop the pack locator so the next chunk_exists()/packed read
             // re-indexes all packs including this new one.
@@ -1088,7 +1092,7 @@ impl ObjectDatabase {
 
             info!(
                 pack_id,
-                size = pack_data.len(),
+                size = pack_len,
                 objects = legacy_total_packed,
                 deltas = stats.delta_objects,
                 "Pack file created"

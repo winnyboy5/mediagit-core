@@ -419,7 +419,9 @@ impl PackWriter {
     /// Create a new pack writer
     pub fn new() -> Self {
         Self {
-            data: Vec::new(),
+            // Header placeholder, patched in `finalize` so the pack is built
+            // in this one buffer (no second copy of the object data).
+            data: vec![0; PACK_HEADER_SIZE],
             index: PackIndex::new(),
             entries: Vec::new(),
         }
@@ -437,7 +439,7 @@ impl PackWriter {
     ///
     /// Offset of the object in the pack
     pub fn add_object(&mut self, oid: Oid, object_type: ObjectType, object_data: &[u8]) -> u64 {
-        let offset = self.data.len() as u64;
+        let offset = (self.data.len() - PACK_HEADER_SIZE) as u64;
 
         // Write simple header: 1 byte type + 4 bytes size
         // `ObjectType::to_u8`/`from_u8` are the single source of truth for
@@ -512,7 +514,7 @@ impl PackWriter {
     ///
     /// Offset of the object in the pack
     pub fn add_delta_object(&mut self, oid: Oid, base_oid: Oid, delta_data: &[u8]) -> u64 {
-        let offset = self.data.len() as u64;
+        let offset = (self.data.len() - PACK_HEADER_SIZE) as u64;
 
         // Write delta header with base OID reference
         self.data.extend_from_slice(b"DELTA");
@@ -543,17 +545,12 @@ impl PackWriter {
     ///
     /// Complete pack file data with header, objects, chunk_index, chunk_index_offset, and checksum
     pub fn finalize(self) -> Vec<u8> {
-        let mut pack_data = Vec::new();
+        let mut pack_data = self.data;
 
-        // Write header
+        // Patch the header placeholder; objects start right after it
         let header = PackHeader::new(self.entries.len() as u32);
-        pack_data.extend_from_slice(&header.to_bytes());
-
-        // The object data starts after the header
-        let objects_start = pack_data.len();
-
-        // Write objects
-        pack_data.extend_from_slice(&self.data);
+        pack_data[..PACK_HEADER_SIZE].copy_from_slice(&header.to_bytes());
+        let objects_start = PACK_HEADER_SIZE;
 
         // Build adjusted index with offsets relative to pack file start,
         // then sort entries by offset for the chunk_index requirement.
@@ -564,6 +561,10 @@ impl PackWriter {
             .map(|(oid, (offset, size))| (*oid, objects_start as u64 + offset, *size))
             .collect();
         offset_sorted.sort_by_key(|(_, offset, _)| *offset);
+
+        // count u32 + entries (32 + 8 + 4 each) + chunk_index_offset u64 + checksum
+        pack_data
+            .reserve_exact(4 + offset_sorted.len() * CLOUD_INDEX_ENTRY_SIZE + 8 + CHECKSUM_SIZE);
 
         // chunk_index_offset points to start of the count u32
         let chunk_index_offset = pack_data.len() as u64;
@@ -1123,5 +1124,39 @@ mod tests {
         assert_eq!(stats.object_count, 2);
         // Uncompressed size includes headers: 100 + 5 + 200 + 5 = 310
         assert_eq!(stats.uncompressed_size, 310);
+    }
+
+    fn sample_writer() -> PackWriter {
+        let mut w = PackWriter::new();
+        let base = Oid::hash(b"base");
+        w.add_object(base, ObjectType::Blob, &[7u8; 300]);
+        w.add_object(Oid::hash(b"c"), ObjectType::Commit, b"commit body");
+        w.add_delta_object(Oid::hash(b"d1"), base, &[1, 2, 3, 4, 5]);
+        w.add_object(Oid::hash(b"t"), ObjectType::Tree, &[9u8; 77]);
+        w.add_delta_object(Oid::hash(b"d2"), Oid::hash(b"d1"), &[8u8; 40]);
+        w
+    }
+
+    #[test]
+    fn test_finalize_golden_bytes() {
+        let pack = sample_writer().finalize();
+        // Captured from the pre-change (copying) finalize.
+        assert_eq!(pack.len(), 799);
+        assert_eq!(
+            Oid::hash(&pack).to_hex(),
+            "b5f8f692eba1a57333f3ef53261602b4b1703c58cc4dbe25ec3798691041ea30"
+        );
+        assert!(PackReader::new(pack).is_ok());
+    }
+
+    #[test]
+    fn test_finalize_reuses_data_buffer() {
+        let mut w = sample_writer();
+        // Room for index + trailer, so finalize has no reason to reallocate;
+        // a moved pointer then means finalize copied the object data.
+        w.data.reserve(4096);
+        let ptr = w.data.as_ptr();
+        let pack = w.finalize();
+        assert_eq!(pack.as_ptr(), ptr, "finalize must build in place");
     }
 }
