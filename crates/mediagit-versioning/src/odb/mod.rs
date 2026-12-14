@@ -2342,6 +2342,31 @@ mod tests {
         assert!(fresh.exists() && foreign.exists());
     }
 
+    /// A repack with nothing loose to pack still removes a crashed run's
+    /// stale leftovers from the store's staging dir.
+    #[tokio::test]
+    async fn repack_with_nothing_loose_sweeps_stale_staging() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let storage = Arc::new(
+            mediagit_storage::LocalBackend::new(dir.path())
+                .await
+                .unwrap(),
+        );
+        let staging = storage.staging_dir().unwrap();
+        std::fs::create_dir_all(&staging).unwrap();
+        let old = staging.join("mg-repack-crashed");
+        std::fs::File::create(&old)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+            .unwrap();
+        let odb = ObjectDatabase::new(storage, 100);
+
+        let stats = odb.repack(0, true).await.unwrap();
+
+        assert_eq!(stats.loose_objects_found, 0);
+        assert!(!old.exists(), "stale leftover must be swept");
+    }
+
     /// A failed cloud-pack store must not leak its temp file.
     #[tokio::test]
     // Holds the env lock across awaits (see REPACK_CHUNKS_ENV_LOCK).

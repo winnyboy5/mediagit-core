@@ -796,6 +796,11 @@ impl ObjectDatabase {
 
         if loose_objects.is_empty() && loose_chunks.is_empty() {
             info!("No loose objects to repack");
+            // A crashed run's leftovers are still swept when there is
+            // nothing new to pack.
+            if let Some(dir) = self.storage.staging_dir() {
+                sweep_stale_staging(&dir, STALE_STAGING_AGE).await;
+            }
             return Ok(stats);
         }
 
@@ -1824,11 +1829,11 @@ impl ObjectDatabase {
     }
 }
 
-/// Best-effort removal of repack temp files (`mg-repack-*`, `pack_index_*`)
-/// older than `max_age`. Never fails the caller.
 /// Repack temp files older than this are a crashed run's leftovers.
 pub(super) const STALE_STAGING_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// Best-effort removal of repack temp files (`mg-repack-*`, `pack_index_*`)
+/// older than `max_age`. Never fails the caller.
 pub(super) async fn sweep_stale_staging(dir: &std::path::Path, max_age: std::time::Duration) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
         return;
