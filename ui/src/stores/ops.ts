@@ -191,6 +191,14 @@ export const useOpsStore = defineStore('ops', () => {
     op.status = status
     op.finishedAt = at
     op.cancel = undefined
+    // Drop finished ops past the history window so a long session does not grow without bound.
+    // The op just ended is always kept, even if the clock stepped back.
+    const live = (o: Op) => o.status === 'running' || o.status === 'queued'
+    const done = ops.value.filter((o) => !live(o))
+    if (done.length > HISTORY_KEEP) {
+      const keep = new Set(done.sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0)).slice(0, HISTORY_KEEP))
+      ops.value = ops.value.filter((o) => o === op || keep.has(o) || live(o))
+    }
     now.value = at
     syncTaskbar()
   }
@@ -210,7 +218,7 @@ export const useOpsStore = defineStore('ops', () => {
     op.error = error
     end(op, error.code === 'cancelled' ? 'cancelled' : 'failed', at)
     if (!op.quiet && !op.bannered && error.code !== 'cancelled') {
-      toast.push({ kind: 'error', title: op.label, description: error.message, action: errorAction(error.code, () => get(id)?.retry?.()) })
+      toast.push({ kind: 'error', title: op.label, description: error.message, action: errorAction(error.code, () => op.retry?.()) })
     }
   }
 

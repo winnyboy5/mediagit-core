@@ -56,6 +56,7 @@ pub enum StorageError {
 }
 
 /// The bucket exists but these credentials cannot use it (wrong account or region).
+#[cfg(feature = "gcs")]
 pub(crate) fn bucket_inaccessible(bucket: &str) -> StorageError {
     StorageError::UserFacing(format!(
         "The bucket '{bucket}' cannot be accessed with these credentials. It may belong to another account; check the bucket name and the keys."
@@ -63,6 +64,7 @@ pub(crate) fn bucket_inaccessible(bucket: &str) -> StorageError {
 }
 
 /// A service-account key file that is missing, unreadable or not a key.
+#[cfg(feature = "gcs")]
 pub(crate) fn key_file_error(path: &std::path::Path, problem: &str) -> StorageError {
     StorageError::UserFacing(format!(
         "The key file {} {problem}. Check the path and that the file is a service-account key.",

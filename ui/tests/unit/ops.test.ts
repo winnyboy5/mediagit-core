@@ -226,3 +226,16 @@ describe('taskbar', () => {
     expect(ops.taskbarValue).toBeUndefined()
   })
 })
+
+describe('history pruning', () => {
+  it('does not grow the op list past the history window and keeps running ops', () => {
+    const live = ops.begin({ kind: 'push', label: 'Live' }, 0)
+    for (let i = 0; i < 100; i++) {
+      const id = ops.begin({ kind: 'add', label: `Stage ${i}` }, i)
+      ops.finish(id, undefined, i + 1)
+    }
+    expect(ops.ops.length).toBeLessThanOrEqual(21)
+    expect(ops.ops.some((o) => o.id === live && o.status === 'running')).toBe(true)
+    expect(ops.finished[0]!.label).toBe('Stage 99')
+  })
+})
