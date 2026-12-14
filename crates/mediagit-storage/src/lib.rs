@@ -410,6 +410,13 @@ pub trait StorageBackend: Send + Sync + Debug {
         anyhow::bail!("get_streaming_range is not yet implemented for this backend")
     }
 
+    /// A local directory on the store's own volume for staging a file that
+    /// is then handed to `put_file`, so a local store can rename it into
+    /// place. `None` (the default): stage in the system temp dir.
+    fn staging_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// Store an object from a local temp file (B4 stream-to-disk).
     ///
     /// Default impl reads the file into memory and calls `put`. `LocalBackend`

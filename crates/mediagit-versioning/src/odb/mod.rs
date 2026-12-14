@@ -2204,6 +2204,87 @@ mod tests {
         );
     }
 
+    /// Storage whose `put_file` records the source path, then fails.
+    #[derive(Debug)]
+    struct FailPutFile {
+        inner: Arc<dyn StorageBackend>,
+        seen: std::sync::Mutex<Vec<std::path::PathBuf>>,
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for FailPutFile {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.inner.get(key).await
+        }
+        async fn put_file(&self, _key: &str, src: &std::path::Path) -> anyhow::Result<()> {
+            self.seen.lock().unwrap().push(src.to_path_buf());
+            anyhow::bail!("simulated pack store failure")
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.inner.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.inner.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.inner.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.inner.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.inner.head(key).await
+        }
+    }
+
+    /// The pack streams to a temp file: a failed store keeps the loose
+    /// object and leaves no temp file behind.
+    #[tokio::test]
+    async fn repack_store_failure_keeps_loose_and_removes_temp_pack() {
+        let inner = Arc::new(MockBackend::new());
+        let failing = Arc::new(FailPutFile {
+            inner: inner.clone(),
+            seen: Default::default(),
+        });
+        let odb = ObjectDatabase::new(failing.clone(), 100);
+        let oid = odb
+            .write(ObjectType::Blob, b"object whose pack store fails")
+            .await
+            .unwrap();
+
+        assert!(odb.repack(0, true).await.is_err());
+        assert!(inner.exists(&oid.to_hex()).await.unwrap(), "loose kept");
+        let seen = failing.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "the pack went through put_file");
+        assert!(!seen[0].exists(), "temp pack file must be removed");
+    }
+
+    /// On a local store the pack is staged under `<root>/tmp` and renamed
+    /// into place: nothing is left in the staging dir.
+    #[tokio::test]
+    async fn repack_stages_on_store_volume_and_leaves_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let storage = Arc::new(
+            mediagit_storage::LocalBackend::new(dir.path())
+                .await
+                .unwrap(),
+        );
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+        let oid = odb
+            .write(ObjectType::Blob, b"object packed through staging")
+            .await
+            .unwrap();
+
+        let stats = odb.repack(0, true).await.unwrap();
+        assert_eq!(stats.objects_packed, 1);
+        assert_eq!(
+            odb.read(&oid).await.unwrap(),
+            b"object packed through staging"
+        );
+        let left = std::fs::read_dir(dir.path().join("tmp")).unwrap().count();
+        assert_eq!(left, 0, "staging dir must be empty after repack");
+    }
+
     /// A ZP entry that fails its read-back (corrupt frame) must keep its loose
     /// copy; the intact full entry may still replace its own.
     #[tokio::test]

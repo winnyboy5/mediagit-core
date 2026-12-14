@@ -165,6 +165,10 @@ impl StorageBackend for NamespacedBackend {
             .await
     }
 
+    fn staging_dir(&self) -> Option<std::path::PathBuf> {
+        self.inner.staging_dir()
+    }
+
     async fn put_file(&self, key: &str, src: &std::path::Path) -> anyhow::Result<()> {
         self.inner.put_file(&self.prefixed(key)?, src).await
     }

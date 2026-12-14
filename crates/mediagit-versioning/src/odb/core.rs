@@ -781,7 +781,8 @@ impl ObjectDatabase {
         next_newer: &HashMap<Oid, Oid>,
         keep_loose_chunks: &HashSet<Oid>,
     ) -> anyhow::Result<RepackStats> {
-        use crate::pack::PackWriter;
+        use crate::pack::PackKind;
+        use crate::streaming_pack::StreamingPackWriter;
 
         info!(max_objects, remove_loose, "Starting repack operation");
 
@@ -836,8 +837,18 @@ impl ObjectDatabase {
             chunks_to_pack
         };
 
-        // Create pack writer
-        let mut pack_writer = PackWriter::new();
+        // The pack streams to a temp file, so memory stays flat in pack size.
+        // Dropped unfinished (any `?` below), the temp file is deleted.
+        // Staged on the store's own volume when it has one, so storing the
+        // pack is a rename, not a second full write.
+        let temp_dir = self
+            .storage
+            .staging_dir()
+            .unwrap_or_else(std::env::temp_dir);
+        tokio::fs::create_dir_all(&temp_dir).await?;
+        let mut pack_writer =
+            StreamingPackWriter::new_open_ended_prefixed(PackKind::Local, &temp_dir, "mg-repack-")
+                .await?;
         let mut packed_oids = Vec::new();
 
         // Track sizes for statistics
@@ -937,7 +948,7 @@ impl ObjectDatabase {
             match stage.remove(&oid) {
                 Some(Stored::Full(t, e)) => {
                     total_original_size += (e.len() - 5) as u64;
-                    pack_writer.add_object(oid, t, &e[5..]);
+                    pack_writer.write_object(oid, t, &e[5..]).await?;
                     entry_depth.insert(oid, 0);
                     packed_oids.push(oid);
                     continue;
@@ -948,7 +959,7 @@ impl ObjectDatabase {
                         .is_some_and(|d| *d < super::MAX_DELTA_DEPTH) =>
                 {
                     total_original_size += e.len() as u64;
-                    pack_writer.add_delta_object(oid, base, &e[37..]);
+                    pack_writer.write_delta_object(oid, base, &e[37..]).await?;
                     stats.delta_objects += 1;
                     entry_depth.insert(oid, entry_depth[&base] + 1);
                     entry_base.insert(oid, base);
@@ -996,7 +1007,9 @@ impl ObjectDatabase {
                     if zp_wins {
                         let (base_oid, sealed, depth) = zp.expect("zp_wins implies Some");
                         drop(data);
-                        pack_writer.add_delta_object(oid, base_oid, &sealed);
+                        pack_writer
+                            .write_delta_object(oid, base_oid, &sealed)
+                            .await?;
                         stats.delta_objects += 1;
                         entry_depth.insert(oid, depth);
                         entry_base.insert(oid, base_oid);
@@ -1018,13 +1031,17 @@ impl ObjectDatabase {
                             Some((base_oid, sealed, depth))
                                 if stored_len.is_none() && sealed.len() < object_data.len() =>
                             {
-                                pack_writer.add_delta_object(oid, base_oid, &sealed);
+                                pack_writer
+                                    .write_delta_object(oid, base_oid, &sealed)
+                                    .await?;
                                 stats.delta_objects += 1;
                                 entry_depth.insert(oid, depth);
                                 entry_base.insert(oid, base_oid);
                             }
                             _ => {
-                                pack_writer.add_object(oid, ObjectType::Blob, &object_data);
+                                pack_writer
+                                    .write_object(oid, ObjectType::Blob, &object_data)
+                                    .await?;
                                 entry_depth.insert(oid, 0);
                             }
                         }
@@ -1055,7 +1072,9 @@ impl ObjectDatabase {
                 }
                 Ok(compressed) => {
                     total_original_size += compressed.len() as u64;
-                    pack_writer.add_object(*chunk_id, ObjectType::Blob, &compressed);
+                    pack_writer
+                        .write_object(*chunk_id, ObjectType::Blob, &compressed)
+                        .await?;
                     legacy_packed_chunk_oids.push(*chunk_id);
                 }
                 Err(e) => {
@@ -1070,20 +1089,14 @@ impl ObjectDatabase {
             // Finalize pack
             // Scoped so the pack bytes are freed before the read-back loops.
             let (pack_key, pack_id, pack_len) = {
-                let pack_data = pack_writer.finalize();
-                stats.pack_size += pack_data.len() as u64;
-                stats.bytes_saved += total_original_size.saturating_sub(pack_data.len() as u64);
-
-                // Named by content hash, not by time: a unix-second timestamp let
-                // two repacks in the same second write the same key, and the loose
-                // copies of the overwritten pack's objects are deleted below.
-                // Identical bytes reuse the key harmlessly.
-                let pack_id = format!("pack-{}", Oid::hash(&pack_data).to_hex());
-                let pack_key = format!("packs/{}.pack", pack_id);
-
-                // Store pack file
-                self.storage.put(&pack_key, &pack_data).await?;
-                (pack_key, pack_id, pack_data.len())
+                let done = pack_writer.finalize_cloud().await?;
+                stats.pack_size += done.byte_len;
+                stats.bytes_saved += total_original_size.saturating_sub(done.byte_len);
+                // The temp file goes on every path; a local store renames it away.
+                let stored = self.store_pack_file(&done.temp_path).await;
+                let _ = tokio::fs::remove_file(&done.temp_path).await;
+                let (pack_key, pack_id) = stored?;
+                (pack_key, pack_id, done.byte_len)
             };
 
             // Drop the pack locator so the next chunk_exists()/packed read
@@ -1202,6 +1215,40 @@ impl ObjectDatabase {
         );
 
         Ok(stats)
+    }
+
+    /// Store a finished pack file under its content-hash key and return
+    /// `(pack_key, pack_id)`.
+    ///
+    /// Named by content hash, not by time: a unix-second timestamp let two
+    /// repacks in the same second write the same key, and the loose copies
+    /// of the overwritten pack's objects are deleted afterwards. Identical
+    /// bytes reuse the key harmlessly. The file is hashed and synced in
+    /// place, never read whole into memory.
+    async fn store_pack_file(&self, path: &std::path::Path) -> anyhow::Result<(String, String)> {
+        use tokio::io::AsyncReadExt;
+        // Write access too: `sync_all` needs it on Windows.
+        let mut file = tokio::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .await?;
+        let mut hasher = crate::hash::Hasher::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        // Same durability as `LocalBackend::put`.
+        file.sync_all().await?;
+        drop(file);
+        let pack_id = format!("pack-{}", Oid::from_bytes(hasher.finalize()).to_hex());
+        let pack_key = format!("packs/{}.pack", pack_id);
+        self.storage.put_file(&pack_key, path).await?;
+        Ok((pack_key, pack_id))
     }
 
     /// Consolidate loose chunks into Track-F-style cloud packs during

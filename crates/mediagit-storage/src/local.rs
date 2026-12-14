@@ -199,6 +199,37 @@ impl LocalBackend {
         Ok(LocalBackend { root })
     }
 
+    /// Copy `src` next to `dest`, sync it, rename it onto `dest`, then drop
+    /// `src`. A failure leaves `dest` as it was and no sibling temp.
+    async fn copy_into_place(src: &Path, dest: &Path) -> anyhow::Result<()> {
+        let id = TEMP_WRITE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dest.with_extension(format!("tmp{}", id));
+        let result: std::io::Result<()> = async {
+            fs::copy(src, &tmp).await?;
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp)
+                .await?
+                .sync_all()
+                .await?;
+            match fs::rename(&tmp, dest).await {
+                // A concurrent writer stored the same content (CAS key).
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists
+                        || e.raw_os_error() == Some(183) =>
+                {
+                    Ok(())
+                }
+                r => r,
+            }
+        }
+        .await;
+        let _ = fs::remove_file(&tmp).await;
+        result.map_err(|e| anyhow::anyhow!("put_file copy: {}", e))?;
+        let _ = fs::remove_file(src).await;
+        Ok(())
+    }
+
     /// Get the root path for this backend
     pub fn root(&self) -> &Path {
         &self.root
@@ -678,29 +709,35 @@ impl StorageBackend for LocalBackend {
         ))
     }
 
+    /// `<root>/tmp`: same volume as the objects, so `put_file` renames.
+    /// Listing skips it (not a shape `object_path` produces).
+    fn staging_dir(&self) -> Option<PathBuf> {
+        Some(self.root.join("tmp"))
+    }
+
     /// Atomic rename from a temp file (B4 stream-to-disk override).
     ///
-    /// On same-filesystem paths this avoids reading the file back into RAM.
-    /// Falls back to copy + delete when rename crosses device boundaries
-    /// (e.g. system temp dir on a different drive from the ODB root on Windows).
+    /// Retries transient Windows errors like `put()`. When rename cannot be
+    /// used (cross-device, or still failing), the file is copied to a
+    /// sibling temp, synced and renamed: never written straight onto `dest`.
     async fn put_file(&self, key: &str, src: &std::path::Path) -> anyhow::Result<()> {
         if key.is_empty() {
             return Err(anyhow::anyhow!("key cannot be empty"));
         }
         let dest = self.object_path_checked(key)?;
         self.ensure_parent_dir(&dest).await?;
-        match fs::rename(src, &dest).await {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                // Cross-device rename (different filesystem / drive): copy then delete.
-                // nosemgrep: rust.actix.path-traversal.tainted-path.tainted-path -- key validated by object_path_checked
-                fs::copy(src, &dest)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("put_file copy: {}", e))?;
-                let _ = fs::remove_file(src).await;
-                Ok(())
+        for attempt in 0..=5u32 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10 * 3u64.pow(attempt - 1)))
+                    .await;
+            }
+            match fs::rename(src, &dest).await {
+                Ok(()) => return Ok(()),
+                Err(e) if attempt < 5 && is_transient_windows_error(&e) => continue,
+                Err(_) => break,
             }
         }
+        Self::copy_into_place(src, &dest).await
     }
 
     /// Check if an object exists
@@ -920,6 +957,73 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// The cross-device fallback: copy to a sibling temp, sync, rename.
+    #[tokio::test]
+    async fn copy_into_place_completes_dest_and_leaves_no_temp() {
+        let temp_dir = TempDir::new().unwrap();
+        let backend = LocalBackend::new(temp_dir.path()).await.unwrap();
+        let dest = backend.object_path_checked("packs/pack-aaaa.pack").unwrap();
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let src = temp_dir.path().join("src.bin");
+        fs::write(&src, vec![7u8; 100_000]).unwrap();
+
+        LocalBackend::copy_into_place(&src, &dest).await.unwrap();
+
+        assert_eq!(fs::read(&dest).unwrap(), vec![7u8; 100_000]);
+        assert!(!src.exists(), "src is consumed like a rename");
+        let names: Vec<_> = fs::read_dir(dest.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no sibling temp left: {names:?}");
+    }
+
+    /// A failed copy must not tear a pack already stored under the key.
+    #[tokio::test]
+    async fn copy_into_place_failure_keeps_existing_dest() {
+        let temp_dir = TempDir::new().unwrap();
+        let backend = LocalBackend::new(temp_dir.path()).await.unwrap();
+        backend
+            .put("packs/pack-bbbb.pack", b"intact")
+            .await
+            .unwrap();
+        let dest = backend.object_path_checked("packs/pack-bbbb.pack").unwrap();
+
+        let missing = temp_dir.path().join("missing.bin");
+        assert!(
+            LocalBackend::copy_into_place(&missing, &dest)
+                .await
+                .is_err()
+        );
+
+        assert_eq!(fs::read(&dest).unwrap(), b"intact");
+        assert_eq!(fs::read_dir(dest.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    /// Staging lives on the store root and listing never reports it.
+    #[tokio::test]
+    async fn staging_dir_is_under_root_and_not_listed() {
+        let temp_dir = TempDir::new().unwrap();
+        let backend = LocalBackend::new(temp_dir.path()).await.unwrap();
+        let staging = backend.staging_dir().unwrap();
+        assert_eq!(staging, temp_dir.path().join("tmp"));
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("mg-repack-x"), b"half a pack").unwrap();
+
+        assert!(backend.list_objects("").await.unwrap().is_empty());
+
+        // The normal path: a staged file is renamed into place.
+        backend
+            .put_file("packs/pack-cccc.pack", &staging.join("mg-repack-x"))
+            .await
+            .unwrap();
+        assert_eq!(
+            backend.get("packs/pack-cccc.pack").await.unwrap(),
+            b"half a pack"
+        );
+        assert!(!staging.join("mg-repack-x").exists());
+    }
 
     #[tokio::test]
     async fn get_range_bounds_and_content() {

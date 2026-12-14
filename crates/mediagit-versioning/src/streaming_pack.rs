@@ -341,6 +341,30 @@ impl<W: AsyncWrite + Unpin> StreamingPackWriter<W> {
         Ok(())
     }
 
+    /// Write a delta entry, byte-identical to `PackWriter::add_delta_object`:
+    /// `DELTA` + base oid + payload, no type/size header; the index size
+    /// covers the whole entry.
+    pub async fn write_delta_object(
+        &mut self,
+        oid: Oid,
+        base_oid: Oid,
+        delta_data: &[u8],
+    ) -> io::Result<()> {
+        let entry_offset = self.current_offset;
+        let len = DELTA_MAGIC.len() + base_oid.as_bytes().len() + delta_data.len();
+        ensure_writable_object_size(len, &oid)?;
+        for part in [&DELTA_MAGIC[..], base_oid.as_bytes(), delta_data] {
+            self.writer.write_all(part).await?;
+            self.hasher.update(part);
+        }
+        self.current_offset += len as u64;
+        if let Some(index) = self.index.as_mut() {
+            index.add_entry(oid, entry_offset, len as u32).await?;
+        }
+        self.objects_written += 1;
+        Ok(())
+    }
+
     /// Finalize pack by writing index and checksum
     pub async fn finalize(mut self) -> io::Result<()> {
         if self.objects_written != self.expected_count {
@@ -406,10 +430,22 @@ impl StreamingPackWriter<tokio::fs::File> {
     /// * `kind` - Pack storage kind (e.g. `PackKind::CloudObject`)
     /// * `temp_dir` - Directory where the temporary pack file is created
     pub async fn new_open_ended(kind: PackKind, temp_dir: &Path) -> io::Result<Self> {
+        Self::new_open_ended_prefixed(kind, temp_dir, ".tmp").await
+    }
+
+    /// `new_open_ended` with a chosen temp file name prefix (to find leftovers).
+    pub async fn new_open_ended_prefixed(
+        kind: PackKind,
+        temp_dir: &Path,
+        prefix: &str,
+    ) -> io::Result<Self> {
         // Create the named tempfile synchronously then open it async
-        let named_tf = NamedTempFile::new_in(temp_dir).map_err(|e: std::io::Error| {
-            io::Error::new(e.kind(), format!("Failed to create temp pack file: {}", e))
-        })?;
+        let named_tf = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempfile_in(temp_dir)
+            .map_err(|e: std::io::Error| {
+                io::Error::new(e.kind(), format!("Failed to create temp pack file: {}", e))
+            })?;
         let path = named_tf.path().to_path_buf();
 
         // Open the tempfile path for async read+write
@@ -530,12 +566,8 @@ impl StreamingPackWriter<tokio::fs::File> {
 
         // Persist the tempfile so the caller can upload it before dropping.
         let temp_path: PathBuf = match self.temp_named_file.take() {
-            Some(named_tf) => {
-                let path = named_tf.path().to_path_buf();
-                // Prevent auto-delete: forget the NamedTempFile without running its destructor.
-                std::mem::forget(named_tf);
-                path
-            }
+            // Closes the handle and disarms the delete-on-drop.
+            Some(named_tf) => named_tf.into_temp_path().keep().map_err(|e| e.error)?,
             _ => {
                 return Err(io::Error::other(
                     "Missing temp file handle in open-ended writer",
@@ -784,6 +816,44 @@ mod tests {
             actual, expected,
             "streamed pack must be byte-identical to PackWriter output"
         );
+    }
+
+    /// `gc --repack` streams the local pack with an open-ended writer. Whole
+    /// objects and deltas must give the exact bytes (so the same content-hash
+    /// pack key) that `PackWriter` gives.
+    #[tokio::test]
+    async fn open_ended_local_pack_matches_pack_writer_with_deltas() {
+        let base = Oid::hash(b"base");
+        let d1 = Oid::hash(b"d1");
+        let mut w = crate::pack::PackWriter::new();
+        w.add_object(base, ObjectType::Blob, &[7u8; 300]);
+        w.add_object(Oid::hash(b"c"), ObjectType::Commit, b"commit body");
+        w.add_delta_object(d1, base, &[1, 2, 3, 4, 5]);
+        w.add_delta_object(Oid::hash(b"d2"), d1, &[8u8; 40]);
+        let expected = w.finalize();
+
+        let temp_dir = TempDir::new().unwrap();
+        let mut s = StreamingPackWriter::new_open_ended(PackKind::Local, temp_dir.path())
+            .await
+            .unwrap();
+        s.write_object(base, ObjectType::Blob, &[7u8; 300])
+            .await
+            .unwrap();
+        s.write_object(Oid::hash(b"c"), ObjectType::Commit, b"commit body")
+            .await
+            .unwrap();
+        s.write_delta_object(d1, base, &[1, 2, 3, 4, 5])
+            .await
+            .unwrap();
+        s.write_delta_object(Oid::hash(b"d2"), d1, &[8u8; 40])
+            .await
+            .unwrap();
+        let done = s.finalize_cloud().await.unwrap();
+        let actual = std::fs::read(&done.temp_path).unwrap();
+        std::fs::remove_file(&done.temp_path).unwrap();
+
+        assert_eq!(actual, expected);
+        assert_eq!(Oid::hash(&actual), Oid::hash(&expected));
     }
 
     /// VC-7: nothing the writer accepts may overflow the 4-byte size field.
