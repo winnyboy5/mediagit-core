@@ -18,9 +18,14 @@ const BIG = 'video-implementation/DW0001C004_251020_113048_p1I7H.mxf'
 const RAW = /os error|panicked|exit code|stderr|\bErr\(|dispatch failure|SdkError|status code|HTTP \d{3}|\b40[0-9]\b|\b50[0-9]\b/i
 
 const mc = (...args: string[]) => { try { return execFileSync(MCLI!, args, { env: { ...process.env, MC_HOST_s: `http://${S3.key}:${S3.secret}@127.0.0.1:9000` }, encoding: 'utf8', windowsHide: true }) } catch (e) { return `mcli failed: ${String(e).slice(0, 200)}` } }
+const clearPrefix = () => mc('rm', '--recursive', '--force', `s/${S3.bucket}/${PREFIX}/`)
+const prefixObjects = () => mc('ls', '--recursive', `s/${S3.bucket}/${PREFIX}/`).trim().split('\n').filter(Boolean)
 const buckets = () => mc('ls', 's').split('\n').map((l) => l.trim().split(/\s+/).pop() ?? '').filter(Boolean).sort().join(',')
 const local = (page: Page) => localServer(page)
 const tree = (dir: string, out: string[] = []): string[] => { for (const n of existsSync(dir) ? readdirSync(dir) : []) { const p = join(dir, n); if (statSync(p).isDirectory()) tree(p, out); else out.push(p) } return out }
+
+// Backstop: a run that stops early still clears the prefix it wrote.
+test.afterAll(() => { if (MCLI && existsSync(MCLI)) clearPrefix() })
 
 test('S-13 Server storage on Silo (S3) from the app', async () => {
   const rec = await Recorder.start('S-13', 'silo-storage', { gui: true })
@@ -137,7 +142,7 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
   await rec.cli(a, ['remote', 'add', 'origin', `${b}/film`], { env })
   const push = await rec.cli(a, ['push', '-u', 'origin', 'main'], { env })
   rec.check(push.code === 0, `push 1.3 GB to the S3-backed server (${push.ms} ms, peak ${push.peakMb.toFixed(0)} MB)`, flat(push.stdout + push.stderr).slice(-300))
-  const objs = mc('ls', '--recursive', `s/${S3.bucket}/${PREFIX}/`).trim().split('\n').filter(Boolean)
+  const objs = prefixObjects()
   rec.note(`objects under s3://${S3.bucket}/${PREFIX}/ after the push: ${objs.length}; first: ${objs[0]?.trim().slice(0, 160) ?? '(none)'}`)
   rec.check(objs.length > 0 && !/mcli failed/.test(objs[0] ?? ''), 'the pushed data is in the bucket under the chosen folder', `${objs.length} objects`)
   const onDisk = tree(join(await serverDir(page, SRV), 'repos')).reduce((n, f) => n + statSync(f).size, 0)
@@ -155,6 +160,8 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
   await rec.shot('server-page').catch(() => {})
   await rec.step('Stop server', async () => { await page.getByRole('button', { name: 'Stop server…' }).click(); await page.waitForTimeout(500); await page.getByRole('button', { name: 'Stop server', exact: true }).click(); await page.waitForTimeout(4000) })
   rec.check(!(await fetch(`${b}/health`).then((r) => r.ok).catch(() => false)), 'the server stops')
-  rec.note(`left in Silo for you to clear: s3://${S3.bucket}/${PREFIX}/ (${objs.length} objects)`)
+  rec.note(`clearing s3://${S3.bucket}/${PREFIX}/: ${flat(clearPrefix()).slice(-200)}`)
+  const left = prefixObjects()
+  rec.check(left.length === 0, 'the case removes its folder from the bucket', `${left.length} objects left`)
   await rec.finish(); await closeTerm()
 })

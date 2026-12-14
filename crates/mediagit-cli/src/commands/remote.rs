@@ -177,6 +177,16 @@ fn ping_reason(e: &reqwest::Error) -> &'static str {
     }
 }
 
+/// `localhost` or any loopback address (all of 127.0.0.0/8, `::1`).
+fn is_loopback_origin(origin: &str) -> bool {
+    match url::Url::parse(origin).ok().as_ref().and_then(|u| u.host()) {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 async fn ping(url: &str) -> Result<()> {
     let bad = || {
         output::CodedError::new(
@@ -197,13 +207,7 @@ async fn ping(url: &str) -> Result<()> {
         .timeout(PING_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
     // A local server is never behind the user's proxy; remote hosts keep env proxies.
-    let host = url::Url::parse(&origin)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_owned));
-    if matches!(
-        host.as_deref(),
-        Some("127.0.0.1" | "localhost" | "[::1]" | "::1")
-    ) {
+    if is_loopback_origin(&origin) {
         builder = builder.no_proxy();
     }
     let client = builder.build()?;
@@ -1113,6 +1117,26 @@ pub fn validate_url(url: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_origin_covers_all_of_127_8() {
+        for o in [
+            "http://127.0.0.1:1",
+            "http://127.5.6.7",
+            "http://localhost",
+            "http://[::1]:9",
+        ] {
+            assert!(is_loopback_origin(o), "{o}");
+        }
+        for o in [
+            "http://128.0.0.1",
+            "http://example.com",
+            "http://10.0.0.1",
+            "nonsense",
+        ] {
+            assert!(!is_loopback_origin(o), "{o}");
+        }
+    }
 
     #[test]
     fn test_validate_url_valid_http() {

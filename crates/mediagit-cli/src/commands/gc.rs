@@ -1449,9 +1449,10 @@ impl GarbageCollector {
     ///
     /// Chunk deltas are stored as `chunk-deltas/{chunk_hex}` with metadata at
     /// `chunk-deltas/{chunk_hex}.meta`.
-    /// Returns (delta_key, meta_key, total_size) tuples.
-    async fn list_all_chunk_delta_keys(&self) -> Result<Vec<(String, String)>> {
+    /// Returns (delta_key, meta_key, meta_exists) tuples.
+    async fn list_all_chunk_delta_keys(&self) -> Result<Vec<(String, String, bool)>> {
         let all_keys = self.keys("chunk-deltas/").await?;
+        let key_set: HashSet<&str> = all_keys.iter().map(String::as_str).collect();
         let mut chunk_deltas = Vec::new();
 
         for key in &all_keys {
@@ -1460,7 +1461,8 @@ impl GarbageCollector {
                 && !hex.contains('.')
             {
                 let meta_key = format!("chunk-deltas/{}.meta", hex);
-                chunk_deltas.push((key.clone(), meta_key));
+                let has_meta = key_set.contains(meta_key.as_str());
+                chunk_deltas.push((key.clone(), meta_key, has_meta));
             }
         }
 
@@ -1496,6 +1498,11 @@ impl GarbageCollector {
     /// by a reachable or grace-protected manifest, nor a delta base of one.
     /// `live_chunk_ids` comes from `find_orphan_chunks_and_manifests`, so both
     /// passes judge chunks against the same set.
+    ///
+    /// A payload with no `.meta` is orphaned too, live or not: writers put
+    /// the payload first and `.meta` last, and every reader routes through
+    /// `.meta`, so a payload still without one past the grace period is the
+    /// leftover of a killed write that nothing can ever read.
     async fn find_orphan_chunk_deltas(
         &self,
         live_chunk_ids: &HashSet<Oid>,
@@ -1505,12 +1512,13 @@ impl GarbageCollector {
 
         // Find chunk-deltas whose chunk ID is NOT in reachable set
         let mut orphans: Vec<(String, String, u64)> = Vec::new();
-        for (key, meta_key) in self.list_all_chunk_delta_keys().await? {
+        for (key, meta_key, has_meta) in self.list_all_chunk_delta_keys().await? {
             // Extract chunk ID hex from "chunk-deltas/{hex}"
-            let orphan = match key.strip_prefix("chunk-deltas/") {
-                Some(hex) => !reachable_chunk_ids.contains(hex),
-                None => true, // Unknown format, treat as orphan
-            };
+            let orphan = !has_meta
+                || match key.strip_prefix("chunk-deltas/") {
+                    Some(hex) => !reachable_chunk_ids.contains(hex),
+                    None => true, // Unknown format, treat as orphan
+                };
             if orphan {
                 let size = self.size_of(&key).await + self.size_of(&meta_key).await;
                 orphans.push((key, meta_key, size));
@@ -1734,7 +1742,8 @@ impl GarbageCollector {
     /// Delete orphan chunk deltas under the exclusive `chunks.lock`, after
     /// listing the manifests again: a writer may have deduped to a chunk whose
     /// delta (`chunk_exists` counts a delta `.meta`) the scan called orphan.
-    /// `None` when writers held the lock past `wait` (nothing deleted);
+    /// A live chunk's payload is deleted only if its `.meta` is still absent
+    /// when checked again under the lock. `None` when writers held the lock past `wait` (nothing deleted);
     /// otherwise `(deleted, bytes)`.
     async fn sweep_chunk_deltas(
         &self,
@@ -1759,14 +1768,18 @@ impl GarbageCollector {
             .iter()
             .map(|id| id.to_hex())
             .collect();
-        let doomed: Vec<(String, String, u64)> = orphans
-            .iter()
-            .filter(|(key, _, _)| {
-                key.strip_prefix("chunk-deltas/")
-                    .is_none_or(|hex| !live.contains(hex))
-            })
-            .cloned()
-            .collect();
+        // Keep a live-id payload unless its `.meta` is absent right now (a
+        // killed writer's leftover); on a check error assume `.meta` exists.
+        let mut doomed: Vec<(String, String, u64)> = Vec::new();
+        for o @ (key, meta_key, _) in orphans {
+            let dead = key
+                .strip_prefix("chunk-deltas/")
+                .is_none_or(|hex| !live.contains(hex))
+                || !self.storage.exists(meta_key).await.unwrap_or(true);
+            if dead {
+                doomed.push(o.clone());
+            }
+        }
         Ok(Some(self.delete_deltas(&doomed, false, verbose).await?))
     }
 
@@ -3073,6 +3086,46 @@ mod tests {
         assert!(!gc.storage.exists(&delta_key).await.unwrap());
     }
 
+    /// The sweep deletes a live-id payload whose `.meta` is absent (a killed
+    /// writer's leftover) and keeps a live-id payload that has its `.meta`.
+    #[tokio::test]
+    async fn chunk_delta_sweep_deletes_live_payload_without_meta() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (gc, leftover) = orphan_chunk_repo(tmp.path()).await;
+        let complete = Oid::hash(b"complete live delta");
+        let key = |c: &Oid| format!("chunk-deltas/{}", c.to_hex());
+        for k in [key(&leftover), key(&complete)] {
+            gc.storage.put(&k, b"x").await.unwrap();
+        }
+        gc.storage
+            .put(
+                &format!("{}.meta", key(&complete)),
+                format!("base:{}", Oid::hash(b"base of complete").to_hex()).as_bytes(),
+            )
+            .await
+            .unwrap();
+        age_files(&tmp.path().join("objects"), &leftover.to_hex());
+        age_files(&tmp.path().join("objects"), &complete.to_hex());
+        put_manifest_naming(&gc, "m1", leftover).await;
+        put_manifest_naming(&gc, "m2", complete).await;
+        let orphans = vec![
+            (key(&leftover), format!("{}.meta", key(&leftover)), 1u64),
+            (key(&complete), format!("{}.meta", key(&complete)), 1u64),
+        ];
+        let swept = gc
+            .sweep_chunk_deltas(
+                tmp.path(),
+                &orphans,
+                std::time::Duration::from_secs(5),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(swept.map(|g| g.0), Some(1));
+        assert!(!gc.storage.exists(&key(&leftover)).await.unwrap());
+        assert!(gc.storage.exists(&key(&complete)).await.unwrap());
+    }
+
     #[tokio::test]
     async fn chunk_delta_sweep_skips_when_lock_stays_held() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -3162,6 +3215,14 @@ mod tests {
         ] {
             local.put(&key, b"x").await.unwrap();
         }
+        // A real delta has its `.meta`; without one gc collects the payload.
+        local
+            .put(
+                &format!("chunk-deltas/{reused}.meta"),
+                format!("base:{}", Oid::hash(b"base of reused").to_hex()).as_bytes(),
+            )
+            .await
+            .unwrap();
         age_files(&objects, &reused);
         age_files(&objects, &garbage);
 
@@ -3186,6 +3247,38 @@ mod tests {
         assert!(
             chunk_deltas.is_empty(),
             "live or fresh chunk deltas deleted: {chunk_deltas:?}"
+        );
+    }
+
+    /// A kill between a chunk delta's payload and `.meta` writes leaves a
+    /// payload nothing can read. gc must collect it once past grace even when
+    /// the chunk id is live (stored whole later), and keep a payload that has
+    /// its `.meta`.
+    #[tokio::test]
+    async fn chunk_delta_payload_without_meta_is_collected_when_live() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let objects = tmp.path().join("objects");
+        let local = mediagit_storage::LocalBackend::new(&objects).await.unwrap();
+        let leftover = Oid::hash(b"killed before .meta");
+        let complete = Oid::hash(b"complete delta");
+        for key in [
+            format!("chunk-deltas/{}", leftover.to_hex()),
+            format!("chunk-deltas/{}", complete.to_hex()),
+            format!("chunk-deltas/{}.meta", complete.to_hex()),
+        ] {
+            local.put(&key, b"x").await.unwrap();
+        }
+        age_files(&objects, &leftover.to_hex());
+        age_files(&objects, &complete.to_hex());
+
+        let gc = GarbageCollector::new(Arc::new(local), tmp.path());
+        let live: HashSet<Oid> = [leftover, complete].into_iter().collect();
+        let orphans = gc.find_orphan_chunk_deltas(&live).await.unwrap();
+        let keys: Vec<&str> = orphans.iter().map(|(k, _, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            vec![format!("chunk-deltas/{}", leftover.to_hex()).as_str()],
+            "only the payload with no .meta may be collected"
         );
     }
 

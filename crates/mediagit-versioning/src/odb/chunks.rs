@@ -542,9 +542,8 @@ impl ObjectDatabase {
                     // present but cannot be read, and the next add would dedup
                     // against it. In this order a kill leaves only a payload with no
                     // `.meta`: nothing routes to it, and a later delta of the chunk
-                    // overwrites it. `gc` collects it once the chunk id is not live;
-                    // if the chunk is later stored in full, the payload stays as a
-                    // small leak.
+                    // overwrites it. `gc` collects a payload with no `.meta` once
+                    // past the grace period, live chunk id or not.
                     if let Err(e) = self.storage.put(&delta_key, &compressed_delta).await {
                         // Drop the registration too, or the guard would refuse a
                         // legitimate delta for this chunk later in the same run.

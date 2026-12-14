@@ -681,15 +681,44 @@ impl FsckChecker {
                         }
                     }
                 } else if error_msg.contains("not found") || error_msg.contains("No such file") {
-                    // Object file is missing
-                    report.add_issue(
-                        FsckIssue::new(
-                            IssueSeverity::Error,
-                            IssueCategory::MissingObject,
-                            format!("Object file missing: {}", oid),
-                        )
-                        .with_oid(*oid),
-                    );
+                    // A chunked blob has no file at its own OID: a "not found"
+                    // here is a chunk (or chunk-delta data) that is gone, so
+                    // blame the chunk, not the blob (QA-live R-03).
+                    let missing_chunks = self.identify_corrupt_chunks(oid).await;
+                    for chunk_id in &missing_chunks {
+                        // The helper also flags present-but-corrupt chunks.
+                        let (category, msg) =
+                            if self.odb.chunk_exists(chunk_id).await.unwrap_or(false) {
+                                (
+                                    IssueCategory::ChecksumMismatch,
+                                    format!(
+                                        "Chunk {} of object {} fails its integrity check",
+                                        chunk_id, oid
+                                    ),
+                                )
+                            } else {
+                                (
+                                    IssueCategory::MissingObject,
+                                    format!("Chunk {} of object {} is missing", chunk_id, oid),
+                                )
+                            };
+                        report.add_issue(
+                            FsckIssue::new(IssueSeverity::Error, category, msg)
+                                .with_oid(*chunk_id)
+                                .repairable(),
+                        );
+                    }
+                    if missing_chunks.is_empty() {
+                        // Object file is missing
+                        report.add_issue(
+                            FsckIssue::new(
+                                IssueSeverity::Error,
+                                IssueCategory::MissingObject,
+                                format!("Object file missing: {}", oid),
+                            )
+                            .with_oid(*oid),
+                        );
+                    }
                 } else {
                     // Other error (decompression failure, invalid format, etc.)
                     report.add_issue(
@@ -3919,6 +3948,28 @@ mod tests {
         })
         .await;
         assert!(report.has_errors(), "missing chunk went unreported");
+    }
+
+    /// R-03: a gone chunk must be blamed on the chunk, not reported as the
+    /// blob's own "Object file missing" (a chunked blob has no such file).
+    #[tokio::test]
+    async fn fsck_blames_missing_chunk_not_chunked_blob() {
+        let report = fsck_report_after_damaging_chunk(|storage, key| {
+            Box::pin(async move {
+                storage.delete(&key).await.unwrap();
+            })
+        })
+        .await;
+        let msgs: Vec<_> = report.issues.iter().map(|i| i.message.clone()).collect();
+        assert!(
+            msgs.iter()
+                .any(|m| m.starts_with("Chunk ") && m.ends_with("is missing")),
+            "expected a missing-chunk issue, got {msgs:?}"
+        );
+        assert!(
+            !msgs.iter().any(|m| m.starts_with("Object file missing")),
+            "chunked blob mislabelled as a missing object file: {msgs:?}"
+        );
     }
 
     /// Build a one-commit repo on a LocalBackend and return

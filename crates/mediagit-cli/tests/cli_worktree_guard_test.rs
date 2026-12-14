@@ -224,6 +224,42 @@ fn wt2_switch_refuses_dirty_nested_file() {
     );
 }
 
+/// A refused `switch -c --track` must not leave the new local branch behind
+/// (a retry would say "already exists").
+#[test]
+fn switch_create_track_refused_leaves_no_branch() {
+    let temp = TempDir::new().unwrap();
+    init_repo(temp.path());
+    commit_file(temp.path(), "file.txt", "v1", "initial");
+
+    branch_create(temp.path(), "feature");
+    branch_switch(temp.path(), "feature");
+    commit_file(temp.path(), "file.txt", "v2", "feature edit");
+    branch_switch(temp.path(), "main");
+
+    // A tracking ref whose commit is already here: no download involved.
+    let refs = temp.path().join(".mediagit/refs");
+    fs::create_dir_all(refs.join("remotes/origin")).unwrap();
+    fs::copy(
+        refs.join("heads/feature"),
+        refs.join("remotes/origin/feat2"),
+    )
+    .unwrap();
+
+    fs::write(temp.path().join("file.txt"), "LOCAL WORK").unwrap();
+    mediagit()
+        .args(["branch", "switch", "--create", "--track", "origin/feat2"])
+        .current_dir(temp.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("file.txt"));
+
+    assert!(
+        !refs.join("heads/feat2").exists(),
+        "a refused switch left the new branch behind"
+    );
+}
+
 /// `-f/--force` must still bypass the guard.
 #[test]
 fn wt2_switch_force_still_overwrites() {

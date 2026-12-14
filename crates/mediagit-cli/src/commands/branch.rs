@@ -852,6 +852,9 @@ impl BranchCmd {
         let current_commit_oid = refdb.resolve("HEAD").await.ok();
 
         let mut pending: Option<RemoteBranch> = None;
+        // `-c`: the new branch's start commit. The ref is written only after
+        // the worktree check below, so a refused switch leaves no branch.
+        let mut create_at: Option<Oid> = None;
 
         // If create flag is set, create the branch first
         if opts.create {
@@ -891,6 +894,58 @@ impl BranchCmd {
                     .context("HEAD has no commit yet")?
             };
 
+            create_at = Some(start_oid);
+        } else {
+            // BUG-006: a branch that only exists as a tracking ref (the
+            // clone did not download it) is downloaded here; the local branch
+            // is created below, after the safety checks.
+            pending = Self::fetch_remote_branch(
+                &repo_root,
+                &refdb,
+                storage.clone(),
+                branch_name,
+                opts.force,
+                opts.quiet,
+                current_commit_oid.as_ref(),
+            )
+            .await?;
+            if pending.is_none() && !refdb.exists(&branch_ref_name).await? {
+                // Coded so the app can say it plainly.
+                return Err(crate::output::CodedError::new(
+                    "branch_not_found",
+                    format!("Branch '{}' is not here or on the server.", opts.branch),
+                )
+                .into());
+            }
+        }
+
+        // Get the commit that the target branch points to
+        let target_commit_oid = match (&pending, create_at) {
+            (Some(p), _) => p.tip,
+            (None, Some(start)) => start,
+            (None, None) => refdb.resolve(&branch_ref_name).await.context(format!(
+                "Failed to resolve branch '{}' to a commit",
+                opts.branch
+            ))?,
+        };
+
+        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
+
+        // BUG-CLI-B1 / QA-001, now via the shared guard (WT-2: the old
+        // in-place dirty-check only iterated the top level of the HEAD tree,
+        // so a modified file in any subdirectory was silently overwritten).
+        if !opts.force {
+            crate::worktree_guard::AtRisk::check_exact(
+                &repo_root,
+                &odb,
+                current_commit_oid.as_ref(),
+                Some(&target_commit_oid),
+            )
+            .await?
+            .ensure_clean("branch switch")?;
+        }
+
+        if let Some(start_oid) = create_at {
             // Create the branch reference
             let branch_ref = Ref::new_direct(branch_ref_name.clone(), start_oid);
             refdb.write(&branch_ref).await?;
@@ -920,53 +975,6 @@ impl BranchCmd {
                     opts.branch
                 ));
             }
-        } else {
-            // BUG-006: a branch that only exists as a tracking ref (the
-            // clone did not download it) is downloaded here; the local branch
-            // is created below, after the safety checks.
-            pending = Self::fetch_remote_branch(
-                &repo_root,
-                &refdb,
-                storage.clone(),
-                branch_name,
-                opts.force,
-                opts.quiet,
-                current_commit_oid.as_ref(),
-            )
-            .await?;
-            if pending.is_none() && !refdb.exists(&branch_ref_name).await? {
-                // Coded so the app can say it plainly.
-                return Err(crate::output::CodedError::new(
-                    "branch_not_found",
-                    format!("Branch '{}' is not here or on the server.", opts.branch),
-                )
-                .into());
-            }
-        }
-
-        // Get the commit that the target branch points to
-        let target_commit_oid = match &pending {
-            Some(p) => p.tip,
-            None => refdb.resolve(&branch_ref_name).await.context(format!(
-                "Failed to resolve branch '{}' to a commit",
-                opts.branch
-            ))?,
-        };
-
-        let odb = ObjectDatabase::with_smart_compression(storage.clone(), 1000);
-
-        // BUG-CLI-B1 / QA-001, now via the shared guard (WT-2: the old
-        // in-place dirty-check only iterated the top level of the HEAD tree,
-        // so a modified file in any subdirectory was silently overwritten).
-        if !opts.force {
-            crate::worktree_guard::AtRisk::check_exact(
-                &repo_root,
-                &odb,
-                current_commit_oid.as_ref(),
-                Some(&target_commit_oid),
-            )
-            .await?
-            .ensure_clean("branch switch")?;
         }
 
         if let Some(p) = &pending {

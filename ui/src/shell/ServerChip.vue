@@ -38,7 +38,7 @@ const publish = () => void router.push({ path: '/branches/sync', query: { add: '
       <span class="chip plain"><span class="none">No server</span></span>
       <Button size="sm" title="This repository has no server yet. Publish it to one." @click="publish">Publish…</Button>
     </template>
-    <button v-else type="button" class="chip" :class="{ bad, wordonly: narrow && word }" :title="`${text}. Open Sync to pick another server.`" @click="open">
+    <button v-else type="button" class="chip" :class="{ bad, wordonly: narrow && word }" :title="`${text}. Open Sync to pick another server.`" :aria-label="st.state === 'running' ? `${st.label} (running)` : undefined" @click="open">
       <span class="dot" :class="st.state" aria-hidden="true" />
       <span class="txt" :class="{ sr: narrow && word }">{{ st.label }}</span>{{ ' ' }}<span v-if="word" class="state">{{ stateText }}</span>
     </button>
