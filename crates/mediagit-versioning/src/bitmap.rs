@@ -101,7 +101,8 @@ impl ReachabilityBitmap {
     /// Compute by walking the full reachability closure from `commit_oid`.
     pub async fn generate(odb: &ObjectDatabase, commit_oid: Oid) -> Result<Self> {
         let empty = HashSet::new();
-        let oids = walk_reachable(odb, [commit_oid], &empty).await?;
+        // One pass: reading every reachable object must not fill the cache.
+        let oids = ObjectDatabase::one_pass(walk_reachable(odb, [commit_oid], &empty)).await?;
         Ok(Self::from_oids(&oids))
     }
 

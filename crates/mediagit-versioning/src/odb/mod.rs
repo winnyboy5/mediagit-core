@@ -2281,8 +2281,99 @@ mod tests {
             odb.read(&oid).await.unwrap(),
             b"object packed through staging"
         );
-        let left = std::fs::read_dir(dir.path().join("tmp")).unwrap().count();
+        let left = std::fs::read_dir(dir.path().join(".staging"))
+            .unwrap()
+            .count();
         assert_eq!(left, 0, "staging dir must be empty after repack");
+    }
+
+    /// A walk that reads every object once (the gc bitmap pass) must leave the
+    /// object cache empty; an ordinary read still fills it.
+    #[tokio::test]
+    async fn one_pass_walk_does_not_fill_the_cache() {
+        use crate::{Commit, FileMode, Signature, Tree, TreeEntry};
+        let storage: Arc<dyn StorageBackend> = Arc::new(MockBackend::new());
+        let writer = ObjectDatabase::new(storage.clone(), 100);
+        let author = Signature::now("t".to_string(), "t@e".to_string());
+        let blob = writer
+            .write(ObjectType::Blob, b"file body for the walk")
+            .await
+            .unwrap();
+        let mut tree = Tree::new();
+        tree.add_entry(TreeEntry::new("f.txt".to_string(), FileMode::Regular, blob));
+        let tree_oid = tree.write(&writer).await.unwrap();
+        let commit = Commit::new(tree_oid, author.clone(), author, "c".to_string());
+        let tip = commit.write(&writer).await.unwrap();
+
+        let cold = ObjectDatabase::new(storage.clone(), 100);
+        let bitmap = crate::ReachabilityBitmap::generate(&cold, tip)
+            .await
+            .unwrap();
+        assert_eq!(bitmap.len(), 3);
+        cold.cache.run_pending_tasks().await;
+        assert_eq!(cold.cache.entry_count(), 0, "the walk must not cache");
+
+        let plain = ObjectDatabase::new(storage, 100);
+        plain.read(&blob).await.unwrap();
+        plain.cache.run_pending_tasks().await;
+        assert_eq!(plain.cache.entry_count(), 1, "a normal read still caches");
+    }
+
+    /// A crashed run's staging leftovers go; a fresh file (another run may be
+    /// live) and foreign files stay.
+    #[tokio::test]
+    async fn stale_staging_files_are_swept_fresh_ones_kept() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mk = |name: &str, age_secs: u64| {
+            let p = dir.path().join(name);
+            let f = std::fs::File::create(&p).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age_secs))
+                .unwrap();
+            p
+        };
+        let old_pack = mk("mg-repack-old", 7200);
+        let old_index = mk("pack_index_old.tmp", 7200);
+        let fresh = mk("mg-repack-fresh", 10);
+        let foreign = mk("other-old", 7200);
+
+        core::sweep_stale_staging(dir.path(), core::STALE_STAGING_AGE).await;
+
+        assert!(!old_pack.exists() && !old_index.exists());
+        assert!(fresh.exists() && foreign.exists());
+    }
+
+    /// A failed cloud-pack store must not leak its temp file.
+    #[tokio::test]
+    // Holds the env lock across awaits (see REPACK_CHUNKS_ENV_LOCK).
+    #[allow(clippy::await_holding_lock)]
+    async fn cloud_chunk_pack_store_failure_removes_temp_pack() {
+        let _env_lock = REPACK_CHUNKS_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        unsafe { std::env::remove_var("MEDIAGIT_REPACK_CHUNKS") };
+        let inner = Arc::new(MockBackend::new());
+        let failing = Arc::new(FailPutFile {
+            inner: inner.clone(),
+            seen: Default::default(),
+        });
+        let odb = ObjectDatabase::new(failing.clone(), 100);
+        let content = vec![5u8; 4096];
+        let chunk_id = Oid::hash(&content);
+        let compressed = odb.compressor.compress(&content).unwrap();
+        odb.put_compressed_chunk(&chunk_id, &compressed)
+            .await
+            .unwrap();
+
+        assert!(odb.repack(0, true).await.is_err());
+        assert!(
+            inner
+                .exists(&format!("chunks/{}", chunk_id.to_hex()))
+                .await
+                .unwrap()
+        );
+        let seen = failing.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(!seen[0].exists(), "temp cloud pack must be removed");
     }
 
     /// A ZP entry that fails its read-back (corrupt frame) must keep its loose

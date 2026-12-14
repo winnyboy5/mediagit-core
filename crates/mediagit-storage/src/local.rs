@@ -709,10 +709,11 @@ impl StorageBackend for LocalBackend {
         ))
     }
 
-    /// `<root>/tmp`: same volume as the objects, so `put_file` renames.
-    /// Listing skips it (not a shape `object_path` produces).
+    /// `<root>/.staging`: same volume as the objects, so `put_file` renames.
+    /// Listing skips it (not a shape `object_path` produces), and a namespace
+    /// never starts with `.`, so no repo can share the directory.
     fn staging_dir(&self) -> Option<PathBuf> {
-        Some(self.root.join("tmp"))
+        Some(self.root.join(".staging"))
     }
 
     /// Atomic rename from a temp file (B4 stream-to-disk override).
@@ -1007,7 +1008,7 @@ mod tests {
         let temp_dir = TempDir::new().unwrap();
         let backend = LocalBackend::new(temp_dir.path()).await.unwrap();
         let staging = backend.staging_dir().unwrap();
-        assert_eq!(staging, temp_dir.path().join("tmp"));
+        assert_eq!(staging, temp_dir.path().join(".staging"));
         fs::create_dir_all(&staging).unwrap();
         fs::write(staging.join("mg-repack-x"), b"half a pack").unwrap();
 

@@ -48,7 +48,13 @@ fn store(dir: &Path) -> std::path::PathBuf {
         .unwrap()
         .flatten()
         .map(|e| e.path())
-        .find(|p| p.is_dir())
+        // Not `.staging`, the repack temp dir beside the stores.
+        .find(|p| {
+            p.is_dir()
+                && !p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
         .expect("store directory")
 }
 

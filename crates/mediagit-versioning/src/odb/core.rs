@@ -443,9 +443,7 @@ impl ObjectDatabase {
         }
 
         // Cache the UNCOMPRESSED object for future reads (skip large objects)
-        if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            self.cache.insert(oid, Arc::new(data.to_vec())).await;
-        }
+        self.cache_result(oid, data).await;
 
         Ok(oid)
     }
@@ -546,9 +544,7 @@ impl ObjectDatabase {
         }
 
         // Cache the UNCOMPRESSED object (skip large objects)
-        if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            self.cache.insert(oid, Arc::new(data.to_vec())).await;
-        }
+        self.cache_result(oid, data).await;
 
         Ok(oid)
     }
@@ -716,6 +712,7 @@ impl ObjectDatabase {
     ///
     /// Returns the number of objects currently in the cache.
     pub async fn cache_entry_count(&self) -> u64 {
+        self.cache.run_pending_tasks().await;
         self.cache.entry_count()
     }
 
@@ -841,11 +838,7 @@ impl ObjectDatabase {
         // Dropped unfinished (any `?` below), the temp file is deleted.
         // Staged on the store's own volume when it has one, so storing the
         // pack is a rename, not a second full write.
-        let temp_dir = self
-            .storage
-            .staging_dir()
-            .unwrap_or_else(std::env::temp_dir);
-        tokio::fs::create_dir_all(&temp_dir).await?;
+        let temp_dir = self.prepare_staging_dir().await?;
         let mut pack_writer =
             StreamingPackWriter::new_open_ended_prefixed(PackKind::Local, &temp_dir, "mg-repack-")
                 .await?;
@@ -1217,6 +1210,20 @@ impl ObjectDatabase {
         Ok(stats)
     }
 
+    /// The directory repack stages its temp packs in: the store's own
+    /// volume when it has one, else the system temp dir. Leftovers of a
+    /// crashed run (older than an hour: a run still in progress is younger)
+    /// are removed first.
+    async fn prepare_staging_dir(&self) -> anyhow::Result<std::path::PathBuf> {
+        let dir = self
+            .storage
+            .staging_dir()
+            .unwrap_or_else(std::env::temp_dir);
+        tokio::fs::create_dir_all(&dir).await?;
+        sweep_stale_staging(&dir, STALE_STAGING_AGE).await;
+        Ok(dir)
+    }
+
     /// Store a finished pack file under its content-hash key and return
     /// `(pack_key, pack_id)`.
     ///
@@ -1226,26 +1233,15 @@ impl ObjectDatabase {
     /// bytes reuse the key harmlessly. The file is hashed and synced in
     /// place, never read whole into memory.
     async fn store_pack_file(&self, path: &std::path::Path) -> anyhow::Result<(String, String)> {
-        use tokio::io::AsyncReadExt;
-        // Write access too: `sync_all` needs it on Windows.
-        let mut file = tokio::fs::OpenOptions::new()
-            .read(true)
+        let pack_id = format!("pack-{}", Oid::from_file_async(path).await?.to_hex());
+        // Same durability as `LocalBackend::put` (write access: `sync_all`
+        // needs it on Windows).
+        tokio::fs::OpenOptions::new()
             .write(true)
             .open(path)
+            .await?
+            .sync_all()
             .await?;
-        let mut hasher = crate::hash::Hasher::new();
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            let n = file.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        // Same durability as `LocalBackend::put`.
-        file.sync_all().await?;
-        drop(file);
-        let pack_id = format!("pack-{}", Oid::from_bytes(hasher.finalize()).to_hex());
         let pack_key = format!("packs/{}.pack", pack_id);
         self.storage.put_file(&pack_key, path).await?;
         Ok((pack_key, pack_id))
@@ -1285,7 +1281,7 @@ impl ObjectDatabase {
 
         let bytes_cap = repack_pack_bytes_cap();
         let chunks_cap = repack_pack_chunks_cap();
-        let temp_dir = std::env::temp_dir();
+        let temp_dir = self.prepare_staging_dir().await?;
 
         let mut packed_chunk_oids: Vec<Oid> = Vec::new();
         let mut writer: Option<StreamingPackWriter<tokio::fs::File>> = None;
@@ -1308,7 +1304,12 @@ impl ObjectDatabase {
 
             if writer.is_none() {
                 writer = Some(
-                    StreamingPackWriter::new_open_ended(PackKind::CloudObject, &temp_dir).await?,
+                    StreamingPackWriter::new_open_ended_prefixed(
+                        PackKind::CloudObject,
+                        &temp_dir,
+                        "mg-repack-",
+                    )
+                    .await?,
                 );
             }
             let w = writer.as_mut().expect("writer just initialized above");
@@ -1366,8 +1367,10 @@ impl ObjectDatabase {
         //    orphaned temp pack object, never a lost loose chunk (nothing
         //    below this point has run yet).
         let pack_key = format!("packs/{}", pack_oid_hex);
-        self.storage.put_file(&pack_key, &result.temp_path).await?;
+        let stored = self.storage.put_file(&pack_key, &result.temp_path).await;
+        // Removed before the `?`, so a failed store leaks no temp file.
         let _ = tokio::fs::remove_file(&result.temp_path).await;
+        stored?;
 
         // 2. Persist the JSONL chunk index — durable via `StorageBackend::put`
         //    (tmp+rename on `LocalBackend`; a single atomic PUT on cloud
@@ -1818,5 +1821,33 @@ impl ObjectDatabase {
             .ok()?
             .into_owned();
         Some((base, sealed, base_depth + 1))
+    }
+}
+
+/// Best-effort removal of repack temp files (`mg-repack-*`, `pack_index_*`)
+/// older than `max_age`. Never fails the caller.
+/// Repack temp files older than this are a crashed run's leftovers.
+pub(super) const STALE_STAGING_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+pub(super) async fn sweep_stale_staging(dir: &std::path::Path, max_age: std::time::Duration) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with("mg-repack-") || name.starts_with("pack_index_")) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .await
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > max_age);
+        if old && tokio::fs::remove_file(entry.path()).await.is_ok() {
+            debug!(file = %name, "Removed stale repack temp file");
+        }
     }
 }

@@ -167,9 +167,7 @@ impl ObjectDatabase {
                                 metrics.record_write(data.len() as u64, true);
 
                                 // Cache original data (skip large objects)
-                                if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-                                    self.cache.insert(oid, Arc::new(data.to_vec())).await;
-                                }
+                                self.cache_result(oid, data).await;
 
                                 // Add to similarity detector for future matching
                                 let mut detector = self.similarity_detector.write().await;
@@ -309,9 +307,7 @@ impl ObjectDatabase {
         metrics.record_write(data.len() as u64, true);
         drop(metrics);
 
-        if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            self.cache.insert(oid, Arc::new(data.to_vec())).await;
-        }
+        self.cache_result(oid, data).await;
 
         // Add to similarity detector so future byte-sampling deltas can also
         // consider this object as a candidate base.
@@ -684,11 +680,7 @@ impl ObjectDatabase {
         );
 
         // Cache reconstructed data (skip large objects)
-        if reconstructed.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            self.cache
-                .insert(*oid, Arc::new(reconstructed.clone()))
-                .await;
-        }
+        self.cache_result(*oid, &reconstructed).await;
 
         Ok(reconstructed)
     }
@@ -786,11 +778,7 @@ impl ObjectDatabase {
                 drop(delta);
 
                 // Cache (small objects only) and return
-                if reconstructed.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-                    self.cache
-                        .insert(oid, Arc::new(reconstructed.clone()))
-                        .await;
-                }
+                self.cache_result(oid, &reconstructed).await;
                 return Ok(reconstructed);
             }
 
@@ -810,9 +798,7 @@ impl ObjectDatabase {
                         .unwrap_or(fallback)
                 };
 
-                if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-                    self.cache.insert(oid, Arc::new(data.clone())).await;
-                }
+                self.cache_result(oid, &data).await;
                 return Ok(data);
             }
 

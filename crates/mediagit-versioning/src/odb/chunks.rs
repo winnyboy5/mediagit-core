@@ -3,6 +3,11 @@
 
 use super::*;
 
+tokio::task_local! {
+    /// Set inside [`ObjectDatabase::one_pass`].
+    static ONE_PASS: ();
+}
+
 /// Cap on how many chunks `seed_similarity_from_manifest` will sample from a
 /// previous manifest. Without a bound, seeding is O(prior chunk count ×
 /// delta-chain depth) — every chunk of the previous version's manifest gets
@@ -2214,9 +2219,7 @@ impl ObjectDatabase {
     /// are worth keeping in the object cache. Chunk reads must not use this.
     pub(super) async fn read_packed_object(&self, oid: &Oid) -> anyhow::Result<Vec<u8>> {
         let data = self.read_from_packs(oid).await?;
-        if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            self.cache.insert(*oid, Arc::new(data.clone())).await;
-        }
+        self.cache_result(*oid, &data).await;
         Ok(data)
     }
 
@@ -2582,11 +2585,7 @@ impl ObjectDatabase {
 
         // Cache reconstructed data for future reads (skip large objects to
         // avoid pinning multi-GB media files in memory)
-        if reconstructed.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            self.cache
-                .insert(*oid, Arc::new(reconstructed.clone()))
-                .await;
-        }
+        self.cache_result(*oid, &reconstructed).await;
 
         Ok(reconstructed)
     }
@@ -2859,6 +2858,21 @@ impl ObjectDatabase {
             .ok_or_else(|| anyhow::anyhow!("object {oid} is large"))
     }
 
+    /// Run `fut`, a pass that reads each object once (gc, fsck, the
+    /// reachability walk). Reads inside it still use cache hits but add
+    /// nothing, so the pass does not fill the cache with objects it never
+    /// reads again.
+    pub async fn one_pass<F: std::future::Future>(fut: F) -> F::Output {
+        ONE_PASS.scope((), fut).await
+    }
+
+    /// Cache a just-read or just-written object, unless inside [`Self::one_pass`] or too large.
+    pub(super) async fn cache_result(&self, oid: Oid, data: &[u8]) {
+        if data.len() <= MAX_CACHEABLE_OBJECT_SIZE && ONE_PASS.try_with(|_| ()).is_err() {
+            self.cache.insert(oid, Arc::new(data.to_vec())).await;
+        }
+    }
+
     /// `read`, except that a chunked blob or a sized `deltas/` difference (see
     /// [`Self::is_large_blob`]) is not reconstructed: `None`. It costs exactly
     /// the probes `read` makes, so a walk that needs both the answer and the
@@ -3018,10 +3032,7 @@ impl ObjectDatabase {
         }
 
         // Cache UNCOMPRESSED data for future reads (skip large objects)
-        if data.len() <= MAX_CACHEABLE_OBJECT_SIZE {
-            let arc_data = Arc::new(data.clone());
-            self.cache.insert(*oid, arc_data).await;
-        }
+        self.cache_result(*oid, &data).await;
 
         Ok(data)
     }

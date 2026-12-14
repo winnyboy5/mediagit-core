@@ -437,6 +437,11 @@ impl FsckChecker {
     /// # }
     /// ```
     pub async fn check(&self, options: FsckOptions) -> anyhow::Result<FsckReport> {
+        // One pass over the store: its reads must not fill the object cache.
+        ObjectDatabase::one_pass(self.check_inner(options)).await
+    }
+
+    async fn check_inner(&self, options: FsckOptions) -> anyhow::Result<FsckReport> {
         info!("Starting FSCK integrity check");
         let mut report = FsckReport::new();
 
@@ -3040,6 +3045,24 @@ mod tests {
                 .unwrap();
         }
         FsckChecker::new(storage)
+    }
+
+    /// `check` reads every object once, so it must not fill the object cache.
+    #[tokio::test]
+    async fn check_leaves_the_object_cache_empty() {
+        let storage = Arc::new(MockBackend::new());
+        let writer = ObjectDatabase::new(storage.clone(), 100);
+        for i in 0..5 {
+            writer
+                .write(ObjectType::Blob, format!("fsck blob {i}").as_bytes())
+                .await
+                .unwrap();
+        }
+        let checker = FsckChecker::new(storage);
+
+        checker.check(FsckOptions::full()).await.unwrap();
+
+        assert_eq!(checker.odb().cache_entry_count().await, 0);
     }
 
     #[tokio::test]

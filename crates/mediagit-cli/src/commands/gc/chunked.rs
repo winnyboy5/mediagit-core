@@ -270,12 +270,15 @@ impl GarbageCollector {
         }
         let mut common: Option<HashSet<Oid>> = None;
         for remote in remotes {
-            let seen = mediagit_versioning::walk_reachable(
-                &self.odb,
-                tips.remove(&remote).unwrap_or_default(),
-                &HashSet::new(),
-            )
-            .await?;
+            // Wrapped here, not in `walk_reachable`: the server's have-walk calls
+            // that and keeps its caching.
+            let seen =
+                mediagit_versioning::ObjectDatabase::one_pass(mediagit_versioning::walk_reachable(
+                    &self.odb,
+                    tips.remove(&remote).unwrap_or_default(),
+                    &HashSet::new(),
+                ))
+                .await?;
             common = Some(match common {
                 None => seen,
                 Some(c) => c.intersection(&seen).copied().collect(),
