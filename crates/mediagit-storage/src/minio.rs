@@ -67,7 +67,7 @@
 //! - Use MinIO's distributed mode for high availability
 //! - Enable encryption at rest for sensitive data
 
-use crate::StorageBackend;
+use crate::{PutOutcome, StorageBackend};
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
 use aws_sdk_s3::Client;
@@ -757,8 +757,15 @@ impl MinIOBackend {
         &self.bucket
     }
 
+    async fn put_wire(&self, wire_key: &str, data: &[u8], write_once: bool) -> Result<PutOutcome> {
+        if data.len() as u64 <= self.config.part_size {
+            return self.put_simple(wire_key, data, write_once).await;
+        }
+        self.put_multipart(wire_key, data, write_once).await
+    }
+
     /// Store a small object directly using put_object
-    async fn put_simple(&self, key: &str, data: &[u8]) -> Result<()> {
+    async fn put_simple(&self, key: &str, data: &[u8], write_once: bool) -> Result<PutOutcome> {
         let client = self.client.clone();
         let bucket = self.config.bucket.clone();
         let key_clone = key.to_string();
@@ -779,27 +786,34 @@ impl MinIOBackend {
                     body.len()
                 );
 
-                client
+                let mut req = client
                     .put_object()
                     .bucket(&bucket)
                     .key(&key)
-                    .body(body.clone().into())
-                    .send()
-                    .await
-                    .map_err(|e| anyhow!("Failed to put object: {}", e))?;
+                    .body(body.clone().into());
+                if write_once {
+                    req = req.if_none_match("*");
+                }
+                match req.send().await {
+                    Ok(_) => {}
+                    Err(e) if write_once && crate::s3_error::is_precondition_failed(&e) => {
+                        return Ok(PutOutcome::AlreadyThere);
+                    }
+                    Err(e) => return Err(anyhow!("Failed to put object: {}", e)),
+                }
 
                 stats
                     .total_bytes_uploaded
                     .fetch_add(body.len() as u64, Ordering::Relaxed);
 
-                Ok(())
+                Ok(PutOutcome::Stored)
             })
         })
         .await
     }
 
     /// Store a large object using multipart upload
-    async fn put_multipart(&self, key: &str, data: &[u8]) -> Result<()> {
+    async fn put_multipart(&self, key: &str, data: &[u8], write_once: bool) -> Result<PutOutcome> {
         debug!(
             "Putting large object to MinIO (multipart): {} ({} bytes)",
             key,
@@ -937,7 +951,7 @@ impl MinIOBackend {
             })
             .collect();
 
-        client
+        let mut complete = client
             .complete_multipart_upload()
             .bucket(&bucket)
             .key(&key_clone)
@@ -946,13 +960,31 @@ impl MinIOBackend {
                 aws_sdk_s3::types::CompletedMultipartUpload::builder()
                     .set_parts(Some(part_list))
                     .build(),
-            )
-            .send()
-            .await
-            .map_err(|e| anyhow!("Failed to complete multipart upload: {}", e))?;
+            );
+        if write_once {
+            complete = complete.if_none_match("*");
+        }
+        match complete.send().await {
+            Ok(_) => {}
+            Err(e) if write_once && crate::s3_error::is_precondition_failed(&e) => {
+                // The key already exists; drop the unused parts.
+                if let Err(abort) = client
+                    .abort_multipart_upload()
+                    .bucket(&bucket)
+                    .key(&key_clone)
+                    .upload_id(&upload_id)
+                    .send()
+                    .await
+                {
+                    warn!(key = %key_clone, error = %abort, "abort of unused multipart parts failed");
+                }
+                return Ok(PutOutcome::AlreadyThere);
+            }
+            Err(e) => return Err(anyhow!("Failed to complete multipart upload: {}", e)),
+        }
 
         debug!("Successfully completed multipart upload for {}", key_clone);
-        Ok(())
+        Ok(PutOutcome::Stored)
     }
 }
 
@@ -1166,11 +1198,13 @@ impl StorageBackend for MinIOBackend {
 
         // Apply prefix exactly once at the trait entry; put_simple and
         // put_multipart receive the wire key and pass it straight to the SDK.
-        let wire_key = self.full_key(key);
-        if data.len() as u64 <= self.config.part_size {
-            return self.put_simple(&wire_key, data).await;
-        }
-        self.put_multipart(&wire_key, data).await
+        self.put_wire(&self.full_key(key), data, false).await?;
+        Ok(())
+    }
+
+    async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<PutOutcome> {
+        Self::validate_key(key)?;
+        self.put_wire(&self.full_key(key), data, true).await
     }
 
     /// Check if an object exists in MinIO
@@ -1439,7 +1473,14 @@ impl StorageBackend for MinIOBackend {
         let wire_key = self.full_key(key);
         let presigning = aws_sdk_s3::presigning::PresigningConfig::expires_in(ttl)
             .map_err(|e| anyhow!("presigning config: {e}"))?;
-        let mut builder = self.client.put_object().bucket(&self.bucket).key(&wire_key);
+        // Write-once: `if-none-match: *` is signed into the URL and returned in
+        // `required_headers`, so the client must send it and a second PUT is a 412.
+        let mut builder = self
+            .client
+            .put_object()
+            .bucket(&self.bucket)
+            .key(&wire_key)
+            .if_none_match("*");
         if content_length > 0 {
             builder = builder.content_length(content_length as i64);
         }
@@ -1622,10 +1663,31 @@ impl StorageBackend for MinIOBackend {
         if let Some(sum) = full_object {
             complete = complete.checksum_crc64_nvme(sum);
         }
-        complete
-            .send()
-            .await
-            .map_err(|e| anyhow!("complete_multipart_upload {}: {}", self.endpoint_label(), e))?;
+        match complete.if_none_match("*").send().await {
+            Ok(_) => {}
+            // Already stored (a retry after a lost response): the bytes are the same.
+            Err(e) if crate::s3_error::is_precondition_failed(&e) => {
+                // The parts are unused now; abort so they are not left billed.
+                if let Err(abort) = self
+                    .client
+                    .abort_multipart_upload()
+                    .bucket(&self.config.bucket)
+                    .key(&wire_key)
+                    .upload_id(upload_id)
+                    .send()
+                    .await
+                {
+                    warn!(key = %wire_key, error = %abort, "abort of unused multipart parts failed");
+                }
+            }
+            Err(e) => {
+                return Err(anyhow!(
+                    "complete_multipart_upload {}: {}",
+                    self.endpoint_label(),
+                    e
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -1994,6 +2056,26 @@ mod tests {
         let logical = "manifests/deadbeef";
         let wire = b.full_key(logical);
         assert_eq!(b.strip_prefix(&wire), logical);
+    }
+
+    /// Presigning is offline. The write-once header must be signed into the URL
+    /// and handed back, or the client's PUT silently overwrites.
+    #[tokio::test]
+    async fn presign_put_signs_if_none_match() {
+        use crate::StorageBackend;
+        let b = synthetic_minio_for_prefix_test("");
+        let put = b
+            .presign_put("chunks/ab/cd", 3, std::time::Duration::from_secs(60))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            put.required_headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "*"),
+            "{:?}",
+            put.required_headers
+        );
     }
 
     #[test]

@@ -183,10 +183,32 @@ pub async fn upload_chunk(
 
     // Store chunk directly (already compressed)
     let chunk_key = format!("chunks/{}", chunk_id);
-    storage.put(&chunk_key, &body).await.map_err(|e| {
+    let stored = storage.put_new(&chunk_key, &body).await.map_err(|e| {
         tracing::error!(chunk = %chunk_id, error = %format!("{e:#}"), "Failed to store chunk");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
+    // Write-once, except that a chunk already stored but corrupt (what
+    // `repair_remote` re-uploads over) is replaced by this verified body.
+    if stored == mediagit_storage::PutOutcome::AlreadyThere {
+        let existing_ok = match storage.get(&chunk_key).await {
+            Ok(existing) => {
+                let _permit = upload_verify_semaphore()
+                    .acquire()
+                    .await
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                verify_chunk_content(&compressor, &chunk_id, Bytes::from(existing))
+                    .await
+                    .is_verified()
+            }
+            Err(_) => false,
+        };
+        if !existing_ok {
+            storage.put(&chunk_key, &body).await.map_err(|e| {
+                tracing::error!(chunk = %chunk_id, error = %format!("{e:#}"), "Failed to replace corrupt chunk");
+                StatusCode::INTERNAL_SERVER_ERROR
+            })?;
+        }
+    }
 
     tracing::info!(
         chunk = %chunk_id,
@@ -226,7 +248,7 @@ pub async fn upload_pack_proxy(
 
     let storage = get_or_init_storage(&state, &repo_path).await?;
     let pack_key = format!("packs/{}", pack_id);
-    storage.put(&pack_key, &body).await.map_err(|e| {
+    storage.put_new(&pack_key, &body).await.map_err(|e| {
         tracing::error!(pack = %pack_id, error = %e, "Failed to store pack via proxy");
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
@@ -2729,5 +2751,143 @@ mod upload_chunk_delta_packed_base_tests {
             .get(&c.repo)
             .is_some_and(|m| m.contains_key(&c.base_id.to_hex()));
         assert!(!still_indexed, "the corrupt pack entry is evicted");
+    }
+}
+
+/// #138: chunk and pack uploads are write-once, but a corrupt copy is replaced.
+#[cfg(test)]
+mod write_once_tests {
+    use super::*;
+    use mediagit_compression::{Compressor, SmartCompressor};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts writes that change storage: `put` calls and `put_new` calls that stored.
+    #[derive(Debug)]
+    struct WriteCounter {
+        inner: Arc<dyn StorageBackend>,
+        writes: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for WriteCounter {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.inner.get(key).await
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            self.inner.put(key, data).await
+        }
+        async fn put_new(
+            &self,
+            key: &str,
+            data: &[u8],
+        ) -> anyhow::Result<mediagit_storage::PutOutcome> {
+            let outcome = self.inner.put_new(key, data).await?;
+            if outcome == mediagit_storage::PutOutcome::Stored {
+                self.writes.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(outcome)
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.inner.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.inner.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.inner.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.inner.head(key).await
+        }
+    }
+
+    struct Repo {
+        state: Arc<AppState>,
+        repo: String,
+        raw: Arc<dyn StorageBackend>,
+        writes: Arc<AtomicUsize>,
+        _tmp: tempfile::TempDir,
+    }
+
+    async fn counting_repo() -> Repo {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = "test-repo".to_string();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let raw = get_or_init_storage(&state, &repo_path).await.unwrap();
+        let writes = Arc::new(AtomicUsize::new(0));
+        let counted: Arc<dyn StorageBackend> = Arc::new(WriteCounter {
+            inner: Arc::clone(&raw),
+            writes: Arc::clone(&writes),
+        });
+        state
+            .storage_backends
+            .write()
+            .await
+            .insert(repo_path, counted);
+        Repo {
+            state,
+            repo,
+            raw,
+            writes,
+            _tmp: tmp,
+        }
+    }
+
+    fn chunk() -> (String, Vec<u8>) {
+        let content = b"write-once chunk content".to_vec();
+        let id = blake3::hash(&content).to_hex().to_string();
+        (id, SmartCompressor::new().compress(&content).unwrap())
+    }
+
+    async fn upload(r: &Repo, id: &str, body: &[u8]) -> Result<StatusCode, StatusCode> {
+        upload_chunk(
+            Path((r.repo.clone(), id.to_string())),
+            State(Arc::clone(&r.state)),
+            None,
+            Bytes::from(body.to_vec()),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn chunk_upload_twice_does_not_rewrite() {
+        let r = counting_repo().await;
+        let (id, body) = chunk();
+        assert_eq!(upload(&r, &id, &body).await, Ok(StatusCode::OK));
+        assert_eq!(upload(&r, &id, &body).await, Ok(StatusCode::OK));
+        assert_eq!(r.writes.load(Ordering::SeqCst), 1);
+    }
+
+    /// `repair_remote` re-uploads a good body over a corrupt stored chunk.
+    #[tokio::test]
+    async fn chunk_upload_replaces_a_corrupt_existing_chunk() {
+        let r = counting_repo().await;
+        let (id, body) = chunk();
+        r.raw
+            .put(&format!("chunks/{id}"), b"not a valid chunk")
+            .await
+            .unwrap();
+        assert_eq!(upload(&r, &id, &body).await, Ok(StatusCode::OK));
+        assert_eq!(r.raw.get(&format!("chunks/{id}")).await.unwrap(), body);
+    }
+
+    #[tokio::test]
+    async fn pack_proxy_upload_twice_does_not_rewrite() {
+        let r = counting_repo().await;
+        let pack_id = "e".repeat(64);
+        for _ in 0..2 {
+            let resp = upload_pack_proxy(
+                Path((r.repo.clone(), pack_id.clone())),
+                State(Arc::clone(&r.state)),
+                None,
+                Bytes::from_static(b"pack bytes"),
+            )
+            .await;
+            assert_eq!(resp, Ok(StatusCode::OK));
+        }
+        assert_eq!(r.writes.load(Ordering::SeqCst), 1);
     }
 }

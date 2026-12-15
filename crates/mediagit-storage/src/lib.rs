@@ -126,6 +126,13 @@ pub use local::LocalBackend;
 pub use minio::MinIOBackend;
 pub use namespaced::{NamespacedBackend, generate_repo_id, sanitize_namespace};
 
+/// Result of a write-once upload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutOutcome {
+    Stored,
+    AlreadyThere,
+}
+
 /// Storage backend trait for object storage operations
 ///
 /// This trait defines the minimal interface for object storage systems.
@@ -465,6 +472,24 @@ pub trait StorageBackend: Send + Sync + Debug {
     /// # }
     /// ```
     async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()>;
+
+    /// Write `data` only if `key` does not exist yet. For content-addressed keys
+    /// only: an existing object holds the same bytes, so `AlreadyThere` is success.
+    /// Never use it for refs, manifests or repair writes (repair must overwrite).
+    async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<PutOutcome> {
+        // ponytail: exists-then-put leaves a race window; backends with conditional writes override this.
+        // An `exists` that cannot answer counts as absent (the caller's dedup guard degrades the
+        // same way), so the put below still runs and surfaces a real backend failure.
+        match self.exists(key).await {
+            Ok(true) => return Ok(PutOutcome::AlreadyThere),
+            Ok(false) => {}
+            Err(e) => {
+                tracing::debug!(key, error = %e, "exists failed before put_new; writing anyway")
+            }
+        }
+        self.put(key, data).await?;
+        Ok(PutOutcome::Stored)
+    }
 
     /// Check if an object exists
     ///

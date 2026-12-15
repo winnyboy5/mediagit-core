@@ -546,3 +546,19 @@ async fn test_list_nested_prefixes() {
     let a = backend.list_objects("a/").await.unwrap();
     assert_eq!(a.len(), 4);
 }
+
+/// put_new is write-once: the second call reports AlreadyThere and keeps the first bytes.
+#[tokio::test]
+async fn put_new_twice_is_already_there_and_keeps_first_bytes() {
+    use mediagit_storage::PutOutcome;
+    let b = MockBackend::new();
+    assert_eq!(
+        b.put_new("chunks/ab", b"one").await.unwrap(),
+        PutOutcome::Stored
+    );
+    assert_eq!(
+        b.put_new("chunks/ab", b"two").await.unwrap(),
+        PutOutcome::AlreadyThere
+    );
+    assert_eq!(b.get("chunks/ab").await.unwrap(), b"one");
+}

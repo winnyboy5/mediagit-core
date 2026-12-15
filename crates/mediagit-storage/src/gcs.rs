@@ -624,6 +624,21 @@ impl RetryPolicy for ControlPlaneRetry {
     }
 }
 
+/// Wraps a policy so an HTTP 412 is permanent: a write-once
+/// (`ifGenerationMatch=0`) write that finds the object already there is
+/// answered 412, which is a final answer, not a failure to back off from.
+#[derive(Clone, Debug)]
+struct PreconditionPermanent<P>(P);
+
+impl<P: RetryPolicy> RetryPolicy for PreconditionPermanent<P> {
+    fn on_error(&self, state: &RetryState, error: GaxError) -> RetryResult {
+        if error.http_status_code() == Some(412) {
+            return RetryResult::Permanent(error);
+        }
+        self.0.on_error(state, error)
+    }
+}
+
 impl fmt::Debug for GcsBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GcsBackend")
@@ -715,6 +730,75 @@ fn complete_mpu_xml(parts: &[crate::MpuCompletedPart]) -> String {
 }
 
 impl GcsBackend {
+    /// Shared body of `put` / `put_new`: `write_once` adds `ifGenerationMatch=0`.
+    async fn write(
+        &self,
+        key: &str,
+        data: &[u8],
+        write_once: bool,
+    ) -> anyhow::Result<crate::PutOutcome> {
+        if key.is_empty() {
+            return Err(anyhow::anyhow!("key cannot be empty"));
+        }
+
+        let key = crate::prefixed_key(&self.config.prefix, key);
+        let key = key.as_str();
+        debug!(
+            key = %key,
+            size = data.len(),
+            resumable_threshold = self.config.resumable_threshold,
+            "Uploading object to GCS"
+        );
+
+        let bucket_path = self.bucket_path();
+        // Single copy into an Arc-managed buffer; retries inside the SDK reuse
+        // the same `Bytes` (cheap clone — Arc bump only).
+        let payload = Bytes::copy_from_slice(data);
+
+        // Gate concurrent uploads: too many simultaneous write_object calls
+        // exhaust GCS TCP connections and trigger transport timeouts (~20-25 s).
+        let _permit = self
+            .upload_semaphore
+            .acquire()
+            .await
+            .map_err(|e| anyhow::anyhow!("GCS upload semaphore closed: {}", e))?;
+
+        let mut req = self.storage.write_object(&bucket_path, key, payload);
+        if write_once {
+            req = req
+                .set_if_generation_match(0)
+                .with_retry_policy(PreconditionPermanent(
+                    AlwaysRetry.with_attempt_limit(self.config.max_retries),
+                ));
+        }
+        match req.send_buffered().await {
+            Ok(_) => {}
+            Err(e) if write_once && e.http_status_code() == Some(412) => {
+                return Ok(crate::PutOutcome::AlreadyThere);
+            }
+            Err(e) => {
+                return Err(match e.http_status_code() {
+                    // 401: the token was refused (bad key). 403: the key is fine
+                    // but this bucket is not ours to write.
+                    Some(401) => anyhow::Error::new(crate::StorageError::PermissionDenied(
+                        "GCS refused the service-account credentials".into(),
+                    )),
+                    Some(403) => anyhow::Error::new(crate::error::bucket_inaccessible(
+                        &self.config.bucket_name,
+                    )),
+                    // A write to a bucket that does not exist is a 404.
+                    Some(404) => anyhow::Error::new(crate::StorageError::BucketNotFound(
+                        self.config.bucket_name.clone(),
+                    )),
+                    _ => anyhow::anyhow!("GCS write_object error for key '{}': {}", key, e),
+                });
+            }
+        }
+
+        debug!(key = %key, "Successfully uploaded object to GCS");
+        Ok(crate::PutOutcome::Stored)
+    }
+
     /// The crc32c GCS itself computed for the stored object.
     async fn stored_crc32c(&self, wire_key: &str) -> anyhow::Result<Option<u32>> {
         let bucket_path = self.bucket_path();
@@ -872,54 +956,13 @@ impl StorageBackend for GcsBackend {
     /// Retry is handled by the SDK's built-in retry policy (capped via
     /// `AlwaysRetry.with_attempt_limit`).
     async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
-        if key.is_empty() {
-            return Err(anyhow::anyhow!("key cannot be empty"));
-        }
-
-        let key = crate::prefixed_key(&self.config.prefix, key);
-        let key = key.as_str();
-        debug!(
-            key = %key,
-            size = data.len(),
-            resumable_threshold = self.config.resumable_threshold,
-            "Uploading object to GCS"
-        );
-
-        let bucket_path = self.bucket_path();
-        // Single copy into an Arc-managed buffer; retries inside the SDK reuse
-        // the same `Bytes` (cheap clone — Arc bump only).
-        let payload = Bytes::copy_from_slice(data);
-
-        // Gate concurrent uploads: too many simultaneous write_object calls
-        // exhaust GCS TCP connections and trigger transport timeouts (~20-25 s).
-        let _permit = self
-            .upload_semaphore
-            .acquire()
-            .await
-            .map_err(|e| anyhow::anyhow!("GCS upload semaphore closed: {}", e))?;
-
-        self.storage
-            .write_object(&bucket_path, key, payload)
-            .send_buffered()
-            .await
-            .map_err(|e| match e.http_status_code() {
-                // 401: the token was refused (bad key). 403: the key is fine
-                // but this bucket is not ours to write.
-                Some(401) => anyhow::Error::new(crate::StorageError::PermissionDenied(
-                    "GCS refused the service-account credentials".into(),
-                )),
-                Some(403) => {
-                    anyhow::Error::new(crate::error::bucket_inaccessible(&self.config.bucket_name))
-                }
-                // A write to a bucket that does not exist is a 404.
-                Some(404) => anyhow::Error::new(crate::StorageError::BucketNotFound(
-                    self.config.bucket_name.clone(),
-                )),
-                _ => anyhow::anyhow!("GCS write_object error for key '{}': {}", key, e),
-            })?;
-
-        debug!(key = %key, "Successfully uploaded object to GCS");
+        self.write(key, data, false).await?;
         Ok(())
+    }
+
+    /// Write-once via `ifGenerationMatch=0`; a 412 means the object is already there.
+    async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<crate::PutOutcome> {
+        self.write(key, data, true).await
     }
 
     /// Check whether an object exists in GCS.
@@ -1657,6 +1700,29 @@ mod tests {
     }
 
     use super::*;
+
+    // ---- PreconditionPermanent --------------------------------------------
+
+    /// A write-once `ifGenerationMatch=0` write that lands on an existing object
+    /// is answered 412. That is the answer, not a failure: retrying it only
+    /// bought back-off before `AlreadyThere`. Everything else still retries.
+    #[test]
+    fn precondition_failed_is_permanent_but_5xx_still_retries() {
+        use google_cloud_gax::error::Error as GaxError;
+        use google_cloud_gax::retry_policy::RetryPolicy;
+        use google_cloud_gax::retry_state::RetryState;
+        let policy = PreconditionPermanent(AlwaysRetry);
+        let http = |code| GaxError::http(code, Default::default(), Default::default());
+        assert!(
+            policy
+                .on_error(&RetryState::new(true), http(412))
+                .is_permanent()
+        );
+        assert!(matches!(
+            policy.on_error(&RetryState::new(true), http(503)),
+            RetryResult::Continue(_)
+        ));
+    }
 
     // ---- ControlPlaneRetry -------------------------------------------------
     //

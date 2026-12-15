@@ -458,13 +458,23 @@ impl AzureBackend {
     }
 
     /// Single-shot upload for payloads below the block threshold.
-    async fn put_direct(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+    async fn put_direct(
+        &self,
+        key: &str,
+        data: &[u8],
+        write_once: bool,
+    ) -> anyhow::Result<crate::PutOutcome> {
         let full = self.full_key(key);
-        self.op
-            .write(&full, data.to_vec())
+        match self
+            .op
+            .write_with(&full, data.to_vec())
+            .if_not_exists(write_once)
             .await
-            .map_err(|e| map_error(&e, &format!("put {key}")))?;
-        Ok(())
+        {
+            Ok(_) => Ok(crate::PutOutcome::Stored),
+            Err(e) if lost_write_once(&e, write_once) => Ok(crate::PutOutcome::AlreadyThere),
+            Err(e) => Err(map_error(&e, &format!("put {key}")).into()),
+        }
     }
 
     /// Staged block upload for large payloads.
@@ -472,7 +482,12 @@ impl AzureBackend {
     /// Maps to Azure Put Block / Put Block List. `concurrent` is honoured via
     /// `MEDIAGIT_AZURE_PUT_BLOCK_CONCURRENCY` (default 8), unchanged from the
     /// previous implementation.
-    async fn put_chunked(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+    async fn put_chunked(
+        &self,
+        key: &str,
+        data: &[u8],
+        write_once: bool,
+    ) -> anyhow::Result<crate::PutOutcome> {
         let full = self.full_key(key);
         let concurrency: usize = std::env::var("MEDIAGIT_AZURE_PUT_BLOCK_CONCURRENCY")
             .ok()
@@ -485,17 +500,23 @@ impl AzureBackend {
             .writer_with(&full)
             .chunk(AZURE_BLOCK_SIZE)
             .concurrent(concurrency)
+            .if_not_exists(write_once)
             .await
             .map_err(|e| map_error(&e, &format!("open chunked writer for {key}")))?;
-        writer
-            .write(data.to_vec())
-            .await
-            .map_err(|e| map_error(&e, &format!("chunked write {key}")))?;
-        writer
-            .close()
-            .await
-            .map_err(|e| map_error(&e, &format!("chunked close {key}")))?;
-        Ok(())
+        // The condition is evaluated when the blob is committed, so it can
+        // surface at write or close depending on the block layout.
+        if let Err(e) = writer.write(data.to_vec()).await {
+            return if lost_write_once(&e, write_once) {
+                Ok(crate::PutOutcome::AlreadyThere)
+            } else {
+                Err(map_error(&e, &format!("chunked write {key}")).into())
+            };
+        }
+        match writer.close().await {
+            Ok(_) => Ok(crate::PutOutcome::Stored),
+            Err(e) if lost_write_once(&e, write_once) => Ok(crate::PutOutcome::AlreadyThere),
+            Err(e) => Err(map_error(&e, &format!("chunked close {key}")).into()),
+        }
     }
 
     /// Open an incremental byte stream over `full` for `range`, via OpenDAL's
@@ -525,6 +546,16 @@ impl AzureBackend {
             .map(move |r| r.map_err(|e| anyhow::anyhow!("{context} stream error: {e}")));
         Ok(Box::pin(stream))
     }
+}
+
+/// A write-once upload that found the blob already there (HTTP 412
+/// `ConditionNotMet`, or 409 `BlobAlreadyExists`, both of which OpenDAL reports
+/// as `ConditionNotMatch`). Fails closed: OpenDAL maps every 409 (and any 412)
+/// to that kind, so only the Azure error code in the message counts.
+fn lost_write_once(e: &opendal::Error, write_once: bool) -> bool {
+    write_once
+        && e.kind() == opendal::ErrorKind::ConditionNotMatch
+        && (e.message().contains("BlobAlreadyExists") || e.message().contains("ConditionNotMet"))
 }
 
 /// Block size for an Azure block-blob upload.
@@ -652,9 +683,19 @@ impl StorageBackend for AzureBackend {
     async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
         Self::validate_key(key)?;
         if data.len() > CHUNK_SIZE {
-            self.put_chunked(key, data).await
+            self.put_chunked(key, data, false).await?;
         } else {
-            self.put_direct(key, data).await
+            self.put_direct(key, data, false).await?;
+        }
+        Ok(())
+    }
+
+    async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<crate::PutOutcome> {
+        Self::validate_key(key)?;
+        if data.len() > CHUNK_SIZE {
+            self.put_chunked(key, data, true).await
+        } else {
+            self.put_direct(key, data, true).await
         }
     }
 
@@ -842,11 +883,21 @@ impl StorageBackend for AzureBackend {
         let resp = reqwest::Client::new()
             .put(&url)
             .header(reqwest::header::CONTENT_TYPE, "application/xml")
+            .header(reqwest::header::IF_NONE_MATCH, "*")
             .body(xml)
             .send()
             .await
             .map_err(|e| anyhow::anyhow!("Azure put block list: {e}"))?;
         let status = resp.status();
+        // Already committed (a retry after a lost response): same bytes.
+        let blob_exists = status == reqwest::StatusCode::CONFLICT
+            && resp
+                .headers()
+                .get("x-ms-error-code")
+                .is_some_and(|v| v.as_bytes() == b"BlobAlreadyExists");
+        if status == reqwest::StatusCode::PRECONDITION_FAILED || blob_exists {
+            return Ok(());
+        }
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
             anyhow::bail!("Azure put block list returned {status}: {}", body.trim());
@@ -883,7 +934,7 @@ impl StorageBackend for AzureBackend {
         };
         // OpenDAL supplies x-ms-blob-type itself; forward whatever it sets
         // rather than hardcoding, so a future change stays correct.
-        let required_headers = req
+        let mut required_headers: Vec<(String, String)> = req
             .header()
             .iter()
             .filter_map(|(n, v)| {
@@ -892,6 +943,9 @@ impl StorageBackend for AzureBackend {
                     .map(|v| (n.as_str().to_string(), v.to_string()))
             })
             .collect();
+        // Write-once: a SAS does not sign request headers, so this is a plain
+        // condition the client must send; a second PUT of the key is a 412.
+        required_headers.push(("if-none-match".to_string(), "*".to_string()));
         Ok(Some(crate::PresignedPut {
             url: req.uri().to_string(),
             method: req.method().as_str().to_string(),
@@ -1050,6 +1104,36 @@ mod tests {
             "must not attempt to create the container: {:?}",
             seen.lock().unwrap()
         );
+    }
+
+    /// A write-once PUT to an existing blob: 412, or 409 BlobAlreadyExists, is
+    /// "already there"; any other 409 (ContainerBeingDeleted) is a real error.
+    #[tokio::test]
+    async fn write_once_already_exists_is_only_412_or_blob_already_exists() {
+        for (status, code, already_there) in [
+            ("412 Precondition Failed", "ConditionNotMet", true),
+            ("409 Conflict", "BlobAlreadyExists", true),
+            ("409 Conflict", "ContainerBeingDeleted", false),
+            ("412 Precondition Failed", "SomethingElse", false),
+        ] {
+            let (conn, _) = stub_azure(move |method, nth| match (method, nth) {
+                ("PUT", _) => (status, azure_error_xml(code)),
+                _ => (
+                    "200 OK",
+                    "<?xml version=\"1.0\"?><EnumerationResults ContainerName=\"c\"><Prefix/><Marker/><MaxResults>1</MaxResults><Delimiter>/</Delimiter><Blobs/><NextMarker/></EnumerationResults>"
+                        .to_string(),
+                ),
+            })
+            .await;
+            let backend = AzureBackend::with_connection_string("c", conn)
+                .await
+                .unwrap_or_else(|e| panic!("{status} {code}: {e:#}"));
+            let got = crate::StorageBackend::put_new(&backend, "chunks/ab/cd", b"x").await;
+            match (got, already_there) {
+                (Ok(crate::PutOutcome::AlreadyThere), true) | (Err(_), false) => {}
+                (got, _) => panic!("{status} {code}: unexpected {got:?}"),
+            }
+        }
     }
 
     #[test]

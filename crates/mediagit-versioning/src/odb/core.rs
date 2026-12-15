@@ -427,7 +427,7 @@ impl ObjectDatabase {
             };
 
             // Store object (compressed or raw)
-            self.storage.put(&key, &storage_data).await?;
+            self.storage.put_new(&key, &storage_data).await?;
 
             info!(
                 oid = %oid,
@@ -528,7 +528,7 @@ impl ObjectDatabase {
             };
 
             // Store object
-            self.storage.put(&key, &storage_data).await?;
+            self.storage.put_new(&key, &storage_data).await?;
 
             info!(
                 oid = %oid,

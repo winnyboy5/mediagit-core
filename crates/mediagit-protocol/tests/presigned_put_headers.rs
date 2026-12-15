@@ -139,3 +139,40 @@ async fn required_headers_only_sends_exactly_one_content_length() {
          Raw head:\n{head}"
     );
 }
+
+/// Write-once uploads: the server signs `if-none-match: *` and lists it in
+/// `required_headers`; replaying them must put it on the wire verbatim.
+#[tokio::test]
+async fn if_none_match_star_goes_out_verbatim() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let server = tokio::spawn(capture_one_request(listener));
+
+    let required_headers = [
+        ["content-length".to_string(), "3".to_string()],
+        ["if-none-match".to_string(), "*".to_string()],
+    ];
+
+    mediagit_protocol::ensure_crypto_provider();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("client");
+    let mut req = client.put(format!("http://{addr}/chunks/deadbeef"));
+    for [k, v] in &required_headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    let _ = req.body(vec![1u8, 2, 3]).send().await;
+
+    let head = tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("server task timed out")
+        .expect("server task panicked");
+
+    assert_eq!(count_header(&head, "if-none-match"), 1, "{head}");
+    assert!(
+        head.lines()
+            .any(|l| l.eq_ignore_ascii_case("if-none-match: *")),
+        "if-none-match must be sent verbatim. Raw head:\n{head}"
+    );
+}

@@ -15,6 +15,11 @@ pub(crate) fn is_not_found_signal(status: Option<u16>, code: Option<&str>) -> bo
     status == Some(404) || matches!(code, Some("NoSuchKey") | Some("NotFound"))
 }
 
+/// A failed `If-None-Match` / `If-Match` write precondition (HTTP 412).
+pub(crate) fn is_precondition_failed_signal(status: Option<u16>, code: Option<&str>) -> bool {
+    status == Some(412) || matches!(code, Some("PreconditionFailed"))
+}
+
 fn facts<E: ProvideErrorMetadata>(e: &SdkError<E, HttpResponse>) -> (Option<u16>, Option<String>) {
     (
         e.raw_response().map(|r| r.status().as_u16()),
@@ -26,6 +31,14 @@ fn facts<E: ProvideErrorMetadata>(e: &SdkError<E, HttpResponse>) -> (Option<u16>
 pub(crate) fn is_not_found<E: ProvideErrorMetadata>(e: &SdkError<E, HttpResponse>) -> bool {
     let (status, code) = facts(e);
     is_not_found_signal(status, code.as_deref())
+}
+
+/// Is this SDK error a lost write-once race (`If-None-Match: *` hit an existing key)?
+pub(crate) fn is_precondition_failed<E: ProvideErrorMetadata>(
+    e: &SdkError<E, HttpResponse>,
+) -> bool {
+    let (status, code) = facts(e);
+    is_precondition_failed_signal(status, code.as_deref())
 }
 
 /// On S3 a missing key answers 403, not 404, when the credentials lack
@@ -60,6 +73,21 @@ fn describe_facts(status: Option<u16>, code: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_412_or_a_precondition_code_is_precondition_failed() {
+        assert!(is_precondition_failed_signal(Some(412), None));
+        assert!(is_precondition_failed_signal(
+            None,
+            Some("PreconditionFailed")
+        ));
+        // 409 ConditionalRequestConflict is a retryable race, not "already there".
+        assert!(!is_precondition_failed_signal(
+            Some(409),
+            Some("ConditionalRequestConflict")
+        ));
+        assert!(!is_precondition_failed_signal(Some(404), None));
+    }
 
     #[test]
     fn only_a_404_or_a_not_found_code_is_not_found() {

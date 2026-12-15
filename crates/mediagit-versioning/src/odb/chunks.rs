@@ -768,7 +768,7 @@ impl ObjectDatabase {
                     };
 
                     self.storage
-                        .put(&chunk_key, &compressed)
+                        .put_new(&chunk_key, &compressed)
                         .await
                         .map_err(|e| {
                             anyhow::anyhow!(
@@ -1233,7 +1233,7 @@ impl ObjectDatabase {
                         };
 
                         // Tolerate concurrent writes: if put fails but chunk exists, treat as dedup
-                        if let Err(e) = storage.put(&chunk_key, &compressed).await
+                        if let Err(e) = storage.put_new(&chunk_key, &compressed).await
                             && !storage.exists(&chunk_key).await.unwrap_or(false)
                         {
                             return Err(anyhow::anyhow!("Store chunk: {}", e));
@@ -1887,7 +1887,7 @@ impl ObjectDatabase {
 
                         // Tolerate concurrent writes
                         let _write_timer = std::time::Instant::now();
-                        let put_result = storage.put(&chunk_key, &data_to_store).await;
+                        let put_result = storage.put_new(&chunk_key, &data_to_store).await;
                         crate::add_phases::record(
                             crate::add_phases::Phase::Write,
                             _write_timer.elapsed(),
@@ -5344,5 +5344,157 @@ mod encode_blocking_tests {
         let min = ((elapsed.as_millis() / 40) as usize).max(2);
         let got = ticks.load(std::sync::atomic::Ordering::Relaxed);
         assert!(got >= min, "runtime starved: {got} ticks in {elapsed:?}");
+    }
+}
+
+/// #138: content-addressed writes go through `put_new`; repair keeps `put`.
+#[cfg(test)]
+mod write_once_tests {
+    use super::*;
+    use crate::chunking::ChunkStrategy;
+    use mediagit_storage::mock::MockBackend;
+    use std::sync::Arc as StdArc;
+
+    /// Records the keys that reach `put`. `put_new` goes to the inner backend,
+    /// whose own `put` is not seen, so a key shows up here only when a caller
+    /// used the overwriting `put`.
+    #[derive(Debug, Default)]
+    struct PutSpy {
+        inner: MockBackend,
+        puts: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for PutSpy {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.inner.get(key).await
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.puts.lock().unwrap().push(key.to_string());
+            self.inner.put(key, data).await
+        }
+        async fn put_new(
+            &self,
+            key: &str,
+            data: &[u8],
+        ) -> anyhow::Result<mediagit_storage::PutOutcome> {
+            self.inner.put_new(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.inner.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.inner.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.inner.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.inner.head(key).await
+        }
+    }
+
+    #[tokio::test]
+    async fn chunk_and_loose_object_writes_use_put_new() {
+        let spy = StdArc::new(PutSpy::default());
+        let odb = ObjectDatabase::with_optimizations(
+            spy.clone(),
+            100,
+            Some(ChunkStrategy::Fixed { size: 256 * 1024 }),
+            false,
+            0,
+        );
+        let data: Vec<u8> = (0..2 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        odb.write_chunked(ObjectType::Blob, &data, "big.bin")
+            .await
+            .unwrap();
+        odb.write(ObjectType::Blob, b"a loose object")
+            .await
+            .unwrap();
+
+        let keys = spy.inner.keys().await;
+        assert!(keys.iter().any(|k| k.starts_with("chunks/")), "{keys:?}");
+        let puts = spy.puts.lock().unwrap().clone();
+        let overwritten: Vec<_> = puts
+            .iter()
+            .filter(|k| !k.starts_with("manifests/") && !k.starts_with("chunk-deltas/"))
+            .collect();
+        assert!(
+            overwritten.is_empty(),
+            "content-addressed keys written with put: {overwritten:?}"
+        );
+    }
+
+    /// The other write sites: parallel chunking, the file-streaming pipeline
+    /// and the smart-compression `write_with_path`.
+    #[tokio::test]
+    async fn parallel_file_and_path_writes_use_put_new() {
+        let data: Vec<u8> = (0..2 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.bin");
+        std::fs::write(&path, &data).unwrap();
+        let strategy = Some(ChunkStrategy::Fixed { size: 256 * 1024 });
+
+        let mut spies = Vec::new();
+        for site in 0..3 {
+            let spy = StdArc::new(PutSpy::default());
+            let odb = ObjectDatabase::with_optimizations(spy.clone(), 100, strategy, site == 2, 0);
+            match site {
+                0 => {
+                    odb.write_chunked_parallel(ObjectType::Blob, &data, "p.bin")
+                        .await
+                        .unwrap();
+                }
+                1 => {
+                    odb.write_chunked_from_file_budgeted(
+                        &path,
+                        "f.bin",
+                        None,
+                        None,
+                        InflightBudget::new(64 * 1024 * 1024),
+                        None,
+                        false,
+                    )
+                    .await
+                    .unwrap();
+                }
+                _ => {
+                    odb.write_with_path(ObjectType::Blob, &data, "w.bin")
+                        .await
+                        .unwrap();
+                }
+            }
+            spies.push(spy);
+        }
+        for (site, spy) in spies.iter().enumerate() {
+            let keys = spy.inner.keys().await;
+            assert!(!keys.is_empty(), "site {site} stored nothing");
+            let puts = spy.puts.lock().unwrap().clone();
+            let overwritten: Vec<_> = puts
+                .iter()
+                .filter(|k| !k.starts_with("manifests/") && !k.starts_with("chunk-deltas/"))
+                .collect();
+            assert!(
+                overwritten.is_empty(),
+                "site {site}: content-addressed keys written with put: {overwritten:?}"
+            );
+        }
+    }
+
+    /// fsck repair must replace a corrupt object that is already stored.
+    #[tokio::test]
+    async fn repair_still_overwrites_existing_object() {
+        let storage = StdArc::new(MockBackend::new());
+        let odb = ObjectDatabase::new(storage.clone(), 100);
+        let data: Vec<u8> = vec![b'r'; 64 * 1024];
+        let id = Oid::hash(&data);
+        storage
+            .put(&format!("chunks/{}", id.to_hex()), b"corrupt")
+            .await
+            .unwrap();
+
+        odb.write_full_chunk(&id, &data).await.unwrap();
+
+        assert_eq!(odb.get_chunk(&id).await.unwrap(), data);
     }
 }

@@ -402,4 +402,29 @@ mod b2_spaces_driver_localstack_tests {
         assert_eq!(backend2.get("clone/test2").await.unwrap(), b"from2");
         assert_eq!(backend1.get("clone/test2").await.unwrap(), b"from2");
     }
+
+    /// Second `put_new` of the same key reports AlreadyThere and keeps the first bytes.
+    #[tokio::test]
+    #[ignore] // Requires LocalStack
+    async fn put_new_twice_never_rewrites() {
+        use mediagit_storage::PutOutcome;
+        let backend = create_test_backend().await;
+        let key = format!(
+            "chunks/put-new-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        assert_eq!(
+            backend.put_new(&key, b"one").await.unwrap(),
+            PutOutcome::Stored
+        );
+        assert_eq!(
+            backend.put_new(&key, b"two").await.unwrap(),
+            PutOutcome::AlreadyThere
+        );
+        assert_eq!(backend.get(&key).await.unwrap(), b"one");
+        backend.delete(&key).await.unwrap();
+    }
 }

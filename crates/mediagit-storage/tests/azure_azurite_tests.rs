@@ -428,4 +428,59 @@ mod azure_azurite_tests {
         backend.put("auth/test.txt", b"auth test").await.unwrap();
         assert_eq!(backend.get("auth/test.txt").await.unwrap(), b"auth test");
     }
+
+    /// Second `put_new` of the same key reports AlreadyThere and keeps the first bytes.
+    #[tokio::test]
+    #[ignore] // Requires Azurite
+    async fn put_new_twice_never_rewrites() {
+        use mediagit_storage::PutOutcome;
+        let backend = create_test_backend().await;
+        let key = format!(
+            "chunks/put-new-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        assert_eq!(
+            backend.put_new(&key, b"one").await.unwrap(),
+            PutOutcome::Stored
+        );
+        assert_eq!(
+            backend.put_new(&key, b"two").await.unwrap(),
+            PutOutcome::AlreadyThere
+        );
+        assert_eq!(backend.get(&key).await.unwrap(), b"one");
+        backend.delete(&key).await.unwrap();
+    }
+
+    /// The presigned URL is write-once: the second PUT of the same key is a 412.
+    #[tokio::test]
+    #[ignore] // Requires Azurite
+    async fn presigned_put_twice_second_is_412() {
+        let backend = create_test_backend().await;
+        let key = format!(
+            "chunks/presigned-new-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let p = backend
+            .presign_put(&key, 3, std::time::Duration::from_secs(300))
+            .await
+            .unwrap()
+            .expect("backend presigns");
+        let put = |body: &'static [u8]| {
+            let mut req = reqwest::Client::new().put(&p.url).body(body);
+            for (k, v) in &p.required_headers {
+                req = req.header(k, v);
+            }
+            async move { req.send().await.unwrap().status().as_u16() }
+        };
+        assert!(put(b"one").await / 100 == 2);
+        assert_eq!(put(b"two").await, 412);
+        assert_eq!(backend.get(&key).await.unwrap(), b"one");
+        backend.delete(&key).await.unwrap();
+    }
 }

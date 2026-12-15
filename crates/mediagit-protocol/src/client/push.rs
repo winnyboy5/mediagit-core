@@ -32,6 +32,22 @@ fn signs_content_length(required_headers: &[[String; 2]]) -> bool {
         .any(|h| h[0].eq_ignore_ascii_case("content-length"))
 }
 
+/// Did a presigned PUT of a content-addressed object land? Success, or 412
+/// (the signed `if-none-match: *` found it already stored). Azure says the
+/// same as 409 + `x-ms-error-code: BlobAlreadyExists`; a bare 409 (S3
+/// ConditionalRequestConflict) is retryable and must stay an error.
+pub(crate) fn put_landed(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> bool {
+    status.is_success()
+        || status == reqwest::StatusCode::PRECONDITION_FAILED
+        || (status == reqwest::StatusCode::CONFLICT
+            && headers
+                .get("x-ms-error-code")
+                .is_some_and(|v| v.as_bytes() == b"BlobAlreadyExists"))
+}
+
 /// Shared status handling for both `upload_pack` and `upload_pack_file`.
 async fn handle_pack_upload_response(response: reqwest::Response) -> Result<()> {
     if !response.status().is_success() {
@@ -1166,7 +1182,7 @@ impl ProtocolClient {
                                     }
 
                                     match req.body(chunk_data.clone()).send().await {
-                                        Ok(r) if r.status().is_success() => {
+                                        Ok(r) if put_landed(r.status(), r.headers()) => {
                                             direct_succeeded = true;
                                             break 'direct;
                                         }
@@ -2059,7 +2075,7 @@ impl ProtocolClient {
                                         }
 
                                         match req.body(chunk_data.clone()).send().await {
-                                            Ok(r) if r.status().is_success() => {
+                                            Ok(r) if put_landed(r.status(), r.headers()) => {
                                                 direct_succeeded = true;
                                                 break 'direct;
                                             }
@@ -2664,7 +2680,37 @@ async fn detect_object_type(odb: &ObjectDatabase, oid: &Oid) -> ObjectType {
 
 #[cfg(test)]
 mod tests {
-    use super::signs_content_length;
+    use super::{put_landed, signs_content_length};
+
+    /// A write-once presigned PUT answers 412 when the object is already stored
+    /// (a retry after a lost response): the bytes are the same, so it counts.
+    #[test]
+    fn a_412_means_the_object_is_already_there() {
+        let none = reqwest::header::HeaderMap::new();
+        assert!(put_landed(reqwest::StatusCode::OK, &none));
+        assert!(put_landed(reqwest::StatusCode::PRECONDITION_FAILED, &none));
+        assert!(!put_landed(reqwest::StatusCode::FORBIDDEN, &none));
+        assert!(!put_landed(reqwest::StatusCode::CONFLICT, &none));
+        assert!(!put_landed(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            &none
+        ));
+    }
+
+    /// Azure answers a write-once PUT to an existing blob with 409 plus
+    /// `x-ms-error-code: BlobAlreadyExists`; a bare 409 (S3
+    /// ConditionalRequestConflict) or another Azure 409 stays an error.
+    #[test]
+    fn azure_blob_already_exists_409_is_landed() {
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("x-ms-error-code", "BlobAlreadyExists".parse().unwrap());
+        assert!(put_landed(reqwest::StatusCode::CONFLICT, &h));
+        h.insert("x-ms-error-code", "ContainerBeingDeleted".parse().unwrap());
+        assert!(!put_landed(reqwest::StatusCode::CONFLICT, &h));
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("x-ms-error-code", "BlobAlreadyExists".parse().unwrap());
+        assert!(!put_landed(reqwest::StatusCode::INTERNAL_SERVER_ERROR, &h));
+    }
 
     #[test]
     fn detects_server_signed_content_length() {

@@ -236,3 +236,51 @@ async fn minio_same_basename_repos_collide_on_shared_bucket() {
     // Cleanup.
     let _ = repo_a.delete(mediagit_storage::LAYOUT_MARKER_KEY).await;
 }
+
+/// Spy inner backend: records `put_new` keys and panics if the default
+/// exists-then-put path is taken (it never overrides `put`/`exists`).
+#[derive(Debug, Default)]
+struct PutNewSpy {
+    keys: std::sync::Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl StorageBackend for PutNewSpy {
+    async fn get(&self, _key: &str) -> anyhow::Result<Vec<u8>> {
+        unreachable!()
+    }
+    async fn put(&self, _key: &str, _data: &[u8]) -> anyhow::Result<()> {
+        panic!("put reached: namespaced put_new fell back to the default path");
+    }
+    async fn exists(&self, _key: &str) -> anyhow::Result<bool> {
+        panic!("exists reached: namespaced put_new fell back to the default path");
+    }
+    async fn delete(&self, _key: &str) -> anyhow::Result<()> {
+        unreachable!()
+    }
+    async fn list_objects(&self, _prefix: &str) -> anyhow::Result<Vec<String>> {
+        Ok(vec![])
+    }
+    async fn head(&self, _key: &str) -> anyhow::Result<Option<u64>> {
+        unreachable!()
+    }
+    async fn put_new(
+        &self,
+        key: &str,
+        _data: &[u8],
+    ) -> anyhow::Result<mediagit_storage::PutOutcome> {
+        self.keys.lock().unwrap().push(key.to_string());
+        Ok(mediagit_storage::PutOutcome::Stored)
+    }
+}
+
+#[tokio::test]
+async fn namespaced_put_new_forwards_prefixed_key_once() {
+    let spy = Arc::new(PutNewSpy::default());
+    let ns = NamespacedBackend::new(spy.clone() as Arc<dyn StorageBackend>, "repo-a").unwrap();
+    ns.put_new("chunks/x", b"d").await.unwrap();
+    assert_eq!(
+        *spy.keys.lock().unwrap(),
+        vec!["repo-a/chunks/x".to_string()]
+    );
+}

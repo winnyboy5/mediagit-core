@@ -1517,6 +1517,55 @@ mod tests {
         let idx = state.pack_index.read().await;
         assert!(idx.get(&repo).unwrap().get(&chunk_id).is_some());
     }
+
+    /// #138 pinned `ObjectDatabase::write` to write-once (`put_new`). Whole-object
+    /// repair still works because verify-with-evict deletes the corrupt loose
+    /// object first, so the re-uploaded pack entry lands on an absent key.
+    #[tokio::test]
+    async fn evict_then_write_replaces_corrupt_whole_object() {
+        let _guard = EVICT_ENV_LOCK.lock().await;
+        mediagit_test_utils::remove_var("MEDIAGIT_REPAIR_EVICT_PACK_ENTRIES");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = "test-repo".to_string();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let storage = LocalBackend::new(repo_path.join(".mediagit"))
+            .await
+            .expect("local backend");
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+
+        let good = b"whole object that repair must restore".to_vec();
+        let oid = mediagit_versioning::Oid::hash(&good);
+        let hex = oid.to_hex();
+        storage
+            .put(&hex, b"corrupt bytes at the object key")
+            .await
+            .unwrap();
+
+        let resp = verify_object_integrity(
+            Path(repo.clone()),
+            State(Arc::clone(&state)),
+            None,
+            Json(VerifyObjectsRequest {
+                oids: vec![hex.clone()],
+                evict_invalid: true,
+            }),
+        )
+        .await
+        .expect("handler ok")
+        .0;
+        assert_eq!(resp.invalid, vec![hex.clone()]);
+        assert_eq!(resp.evicted, vec![hex.clone()]);
+
+        // What `POST /objects/pack` does for each pack entry.
+        let odb = get_or_init_odb(&state, &repo_path).await.unwrap();
+        odb.write(mediagit_versioning::ObjectType::Blob, &good)
+            .await
+            .unwrap();
+        odb.clear_cache().await;
+        assert_eq!(odb.read(&oid).await.unwrap(), good);
+    }
 }
 
 #[cfg(test)]

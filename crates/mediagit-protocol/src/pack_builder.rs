@@ -520,7 +520,7 @@ pub async fn upload_and_register(
                 }
             };
             let status = resp.status();
-            if status.is_success() {
+            if crate::client::push::put_landed(status, resp.headers()) {
                 sent = true;
                 break;
             }

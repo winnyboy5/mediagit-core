@@ -177,6 +177,10 @@ impl StorageBackend for NamespacedBackend {
         self.inner.put(&self.prefixed(key)?, data).await
     }
 
+    async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<crate::PutOutcome> {
+        self.inner.put_new(&self.prefixed(key)?, data).await
+    }
+
     async fn exists(&self, key: &str) -> anyhow::Result<bool> {
         self.inner.exists(&self.prefixed(key)?).await
     }
