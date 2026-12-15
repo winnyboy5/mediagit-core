@@ -737,17 +737,18 @@ impl ProtocolClient {
         compressed_delta_bytes: bytes::Bytes,
     ) -> Result<bool> {
         let url = format!("{}/chunk-deltas/{}", self.base_url, chunk_id.to_hex());
-        // `Bytes` is cheap to clone per attempt: send_with_rate_limit_retry
-        // re-invokes `make`, and `Fn` cannot move an owned body out.
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client
-                .put(&url)
-                .header("x-mediagit-delta-base", base_id.to_hex())
-                .body(compressed_delta_bytes.clone())
-                .send()
-        })
-        .await
-        .context(format!("Failed to PUT /chunk-deltas/{}", chunk_id))?;
+        // `Bytes` is cheap to clone per attempt: send_control re-invokes
+        // `make`, and `Fn` cannot move an owned body out.
+        let response =
+            crate::client::send_control("PUT /chunk-deltas", crate::client::Retry::Safe, || {
+                self.client
+                    .put(&url)
+                    .header("x-mediagit-delta-base", base_id.to_hex())
+                    .body(compressed_delta_bytes.clone())
+                    .send()
+            })
+            .await
+            .context(format!("Failed to PUT /chunk-deltas/{}", chunk_id))?;
 
         let status = response.status();
         if status.is_success() {
@@ -808,11 +809,12 @@ impl ProtocolClient {
     async fn upload_manifest(&self, oid: &Oid, data: &[u8]) -> Result<()> {
         let url = format!("{}/manifests/{}", self.base_url, oid.to_hex());
 
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client.put(&url).body(data.to_vec()).send()
-        })
-        .await
-        .context(format!("Failed to PUT /manifests/{}", oid))?;
+        let response =
+            crate::client::send_control("PUT /manifests", crate::client::Retry::Safe, || {
+                self.client.put(&url).body(data.to_vec()).send()
+            })
+            .await
+            .context(format!("Failed to PUT /manifests/{}", oid))?;
 
         if !response.status().is_success() {
             return Err(
@@ -1425,9 +1427,7 @@ impl ProtocolClient {
                             // One control-plane request per chunk: this is the
                             // path that can outrun the server's rate limiter on
                             // a large push, so wait out 429 rather than failing.
-                            let resp = crate::client::send_with_rate_limit_retry(|| {
-                                client.put(&url).body(chunk_data.clone()).send()
-                            })
+                            let resp = crate::client::put_chunk(&client, &url, &chunk_data)
                             .await
                             .map_err(|e| {
                                 anyhow::anyhow!("Failed to upload chunk {}: {}", chunk_id, e)
@@ -1492,11 +1492,11 @@ impl ProtocolClient {
                                     odb.get_compressed_chunk(&chunk_id).await?.into();
                                 let chunk_size = chunk_data.len() as u64;
                                 let url = format!("{}/chunks/{}", base_url, chunk_id.to_hex());
-                                let resp = crate::client::send_with_rate_limit_retry(|| {
-                                    client.put(&url).body(chunk_data.clone()).send()
-                                })
-                                .await
-                                .map_err(|e| anyhow::anyhow!("Retry chunk {}: {}", chunk_id, e))?;
+                                let resp = crate::client::put_chunk(&client, &url, &chunk_data)
+                                    .await
+                                    .map_err(|e| {
+                                        anyhow::anyhow!("Retry chunk {}: {}", chunk_id, e)
+                                    })?;
                                 if !resp.status().is_success() {
                                     anyhow::bail!(
                                         "Retry PUT /chunks/{} failed: {}",
@@ -1595,11 +1595,9 @@ impl ProtocolClient {
                                 odb.get_compressed_chunk(&chunk_id).await?.into();
                             let chunk_size = chunk_data.len() as u64;
                             let url = format!("{}/chunks/{}", base_url, chunk_id.to_hex());
-                            let resp = crate::client::send_with_rate_limit_retry(|| {
-                                client.put(&url).body(chunk_data.clone()).send()
-                            })
-                            .await
-                            .map_err(|e| {
+                            let resp = crate::client::put_chunk(&client, &url, &chunk_data)
+                                .await
+                                .map_err(|e| {
                                 anyhow::anyhow!("Failed to upload chunk {}: {}", chunk_id, e)
                             })?;
                             if !resp.status().is_success() {
@@ -2302,9 +2300,7 @@ impl ProtocolClient {
                                 // control-plane request per chunk, so wait out 429
                                 // rather than failing (mirrors the pipelined path).
                                 let url = format!("{}/chunks/{}", base_url, hex);
-                                let resp = crate::client::send_with_rate_limit_retry(|| {
-                                    client.put(&url).body(chunk_data.clone()).send()
-                                })
+                                let resp = crate::client::put_chunk(&client, &url, &chunk_data)
                                 .await
                                 .map_err(|e| {
                                     anyhow::anyhow!(
@@ -2370,13 +2366,11 @@ impl ProtocolClient {
                                         odb.get_compressed_chunk(&chunk_id).await?.into();
                                     let chunk_size = chunk_data.len() as u64;
                                     let url = format!("{}/chunks/{}", base_url, chunk_id.to_hex());
-                                    let resp = crate::client::send_with_rate_limit_retry(|| {
-                                        client.put(&url).body(chunk_data.clone()).send()
-                                    })
-                                    .await
-                                    .map_err(|e| {
-                                        anyhow::anyhow!("Retry chunk {}: {}", chunk_id, e)
-                                    })?;
+                                    let resp = crate::client::put_chunk(&client, &url, &chunk_data)
+                                        .await
+                                        .map_err(|e| {
+                                            anyhow::anyhow!("Retry chunk {}: {}", chunk_id, e)
+                                        })?;
                                     if !resp.status().is_success() {
                                         anyhow::bail!(
                                             "Retry PUT /chunks/{} failed: {}",
@@ -2456,13 +2450,15 @@ impl ProtocolClient {
                                     odb.get_compressed_chunk(&chunk_id).await?.into();
                                 let chunk_size = chunk_data.len() as u64;
                                 let url = format!("{}/chunks/{}", base_url, chunk_id.to_hex());
-                                let resp = crate::client::send_with_rate_limit_retry(|| {
-                                    client.put(&url).body(chunk_data.clone()).send()
-                                })
-                                .await
-                                .map_err(|e| {
-                                    anyhow::anyhow!("Failed to upload chunk {}: {}", chunk_id, e)
-                                })?;
+                                let resp = crate::client::put_chunk(&client, &url, &chunk_data)
+                                    .await
+                                    .map_err(|e| {
+                                        anyhow::anyhow!(
+                                            "Failed to upload chunk {}: {}",
+                                            chunk_id,
+                                            e
+                                        )
+                                    })?;
                                 if !resp.status().is_success() {
                                     return Err(crate::http_error::fail(
                                         "PUT",
@@ -2735,5 +2731,63 @@ mod tests {
         let headers = [["x-amz-checksum-crc32".to_string(), "abcd".to_string()]];
         assert!(!signs_content_length(&headers));
         assert!(!signs_content_length(&[]));
+    }
+}
+
+/// #131 pass 2: content-addressed PUTs survive a dropped connection; the
+/// escrow PUT (not idempotent) does not get resent.
+#[cfg(test)]
+mod put_retry_tests {
+    use super::ProtocolClient;
+    use crate::client::get_retry_tests::drop_then;
+    use mediagit_versioning::Oid;
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    async fn chunk_put_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"").await;
+        let client = reqwest::Client::new();
+        let data = bytes::Bytes::from_static(b"chunk");
+        let resp = crate::client::put_chunk(&client, &format!("{base}/chunks/ab"), &data)
+            .await
+            .expect("retried");
+        assert!(resp.status().is_success());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn chunk_delta_put_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("201 Created", b"").await;
+        let stored = ProtocolClient::new(base)
+            .upload_chunk_delta(
+                &Oid::hash(b"c"),
+                &Oid::hash(b"b"),
+                bytes::Bytes::from_static(b"delta"),
+            )
+            .await
+            .expect("retried");
+        assert!(stored);
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn manifest_put_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("200 OK", b"").await;
+        ProtocolClient::new(base)
+            .upload_manifest(&Oid::hash(b"m"), b"manifest")
+            .await
+            .expect("retried");
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn encryption_key_put_is_not_retried_after_a_dropped_connection() {
+        let (base, seen) = drop_then("200 OK", b"").await;
+        let out = ProtocolClient::new(base)
+            .put_encryption_key(&[7u8; 32])
+            .await;
+        assert!(out.is_err(), "a dropped connection must surface");
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "escrow must not be resent");
     }
 }

@@ -918,6 +918,26 @@ pub(crate) fn pack_put_should_give_up(
     elapsed + std::time::Duration::from_millis(wait_ms) > budget
 }
 
+/// `PUT /chunks/<id>` (server proxy). A chunk is content-addressed and the
+/// server's `upload_chunk` answers 200 for a repeat, so a lost response is safe
+/// to resend (#131). The six proxy-PUT call sites in push.rs share this.
+/// A retried chunk PUT after a lost response is safe because the server
+/// answers success on a repeat: `crates/mediagit-server/src/handlers/chunks.rs`
+/// `upload_chunk` (`put_new`; `AlreadyThere` is verified and returns 200),
+/// tested by `upload_chunk_allows_correct_body_to_overwrite_existing_id`, and
+/// for deltas by `crates/mediagit-server/tests/e2e_push_delta_verify.rs`
+/// `a_good_delta_is_stored_and_a_repeat_is_accepted`.
+pub(crate) async fn put_chunk(
+    client: &reqwest::Client,
+    url: &str,
+    data: &bytes::Bytes,
+) -> reqwest::Result<reqwest::Response> {
+    send_control("PUT /chunks", Retry::Safe, || {
+        client.put(url).body(data.clone()).send()
+    })
+    .await
+}
+
 /// Send one control request, with the retry policy `retry` names.
 ///
 /// Both policies wait out HTTP 429 (honouring `Retry-After`). `Safe` also
@@ -987,7 +1007,7 @@ where
             continue;
         }
         if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
-            && !matches!(retry, Retry::Never)
+            && matches!(retry, Retry::Safe)
             && let Some(ra) = resp.headers().get(reqwest::header::RETRY_AFTER)
         {
             let wait = rate_limit_backoff(attempt, Some(ra));
@@ -2936,7 +2956,10 @@ mod get_retry_tests {
     use tokio::net::TcpListener;
 
     /// Drops connection 1 unanswered; answers every later one `status` + `body`.
-    async fn drop_then(status: &'static str, body: &'static [u8]) -> (String, Arc<AtomicUsize>) {
+    pub(crate) async fn drop_then(
+        status: &'static str,
+        body: &'static [u8],
+    ) -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
         let seen = Arc::new(AtomicUsize::new(0));
@@ -2945,7 +2968,20 @@ mod get_retry_tests {
             while let Ok((mut sock, _)) = listener.accept().await {
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
-                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                // Read the whole request, body included: "stored but the reply
+                // was lost" needs the server to have received every byte.
+                loop {
+                    if let Some(h) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..h]).to_ascii_lowercase();
+                        let len = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= h + 4 + len {
+                            break;
+                        }
+                    }
                     match sock.read(&mut tmp).await {
                         Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
                         _ => break,
