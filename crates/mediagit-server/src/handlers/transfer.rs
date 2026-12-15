@@ -733,7 +733,7 @@ async fn mpu_start_for(
     State(state): State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     Json(req): Json<MpuStartRequest>,
-) -> Result<Json<MpuStartResponse>, StatusCode> {
+) -> Result<Response, StatusCode> {
     check_permission(
         auth_user.as_deref(),
         "repo:write",
@@ -778,7 +778,8 @@ async fn mpu_start_for(
                     .collect(),
                 part_size: mpu.part_size,
                 checksum: mpu.checksum.map(|c| c.as_wire_str().to_string()),
-            }))
+            })
+            .into_response())
         }
         Ok(None) => {
             tracing::debug!(
@@ -790,17 +791,16 @@ async fn mpu_start_for(
         }
         Err(e) => {
             let msg = e.to_string().to_lowercase();
-            let status = if msg.contains("dispatch failure")
+            let unreachable = msg.contains("dispatch failure")
                 || msg.contains("connection refused")
-                || msg.contains("timeout")
-            {
+                || msg.contains("timeout");
+            tracing::warn!(repo = %repo, chunk = %req.chunk_id, err = %e, unreachable, "mpu_start failed");
+            if unreachable {
                 // Storage backend unreachable; client should fall back to single-PUT presigned URL.
-                StatusCode::SERVICE_UNAVAILABLE
+                Ok(unavailable_retry_later("storage unreachable"))
             } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            tracing::warn!(repo = %repo, chunk = %req.chunk_id, err = %e, %status, "mpu_start failed");
-            Err(status)
+                Err(StatusCode::INTERNAL_SERVER_ERROR)
+            }
         }
     }
 }
@@ -916,7 +916,7 @@ pub async fn mpu_start(
     state: State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     body: Json<MpuStartRequest>,
-) -> Result<Json<MpuStartResponse>, StatusCode> {
+) -> Result<Response, StatusCode> {
     mpu_start_for("chunks", path, state, auth_user, body).await
 }
 
@@ -926,7 +926,7 @@ pub async fn pack_mpu_start(
     state: State<Arc<AppState>>,
     auth_user: Option<Extension<AuthUser>>,
     body: Json<MpuStartRequest>,
-) -> Result<Json<MpuStartResponse>, StatusCode> {
+) -> Result<Response, StatusCode> {
     mpu_start_for("packs", path, state, auth_user, body).await
 }
 
@@ -2573,6 +2573,83 @@ mod presign_pack_downloads_verification_tests {
         assert!(
             second.0.get(&pack_oid).and_then(|e| e.as_ref()).is_some(),
             "once verified, the pack must mint — otherwise every clone stays on the              proxy path and the direct-to-bucket fast path is dead"
+        );
+    }
+}
+
+/// #131: a transient storage failure answers 503 WITH `Retry-After`, so the
+/// client's `Retry::Safe` loop can tell "try again" from "this is broken".
+#[cfg(test)]
+mod retry_after_tests {
+    use super::*;
+
+    /// A backend whose storage endpoint is down.
+    #[derive(Debug)]
+    struct Unreachable(Arc<dyn StorageBackend>);
+
+    #[async_trait::async_trait]
+    impl StorageBackend for Unreachable {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.0.get(key).await
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.0.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.0.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.0.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.0.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.0.head(key).await
+        }
+        async fn create_presigned_mpu(
+            &self,
+            _key: &str,
+            _size: u64,
+            _ttl: std::time::Duration,
+        ) -> anyhow::Result<Option<mediagit_storage::PresignedMpu>> {
+            Err(anyhow::anyhow!("tcp connect error: connection refused"))
+        }
+    }
+
+    #[tokio::test]
+    async fn storage_unreachable_503_carries_retry_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = "r".to_string();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let base = get_or_init_storage(&state, &repo_path)
+            .await
+            .expect("storage");
+        state
+            .storage_backends
+            .write()
+            .await
+            .insert(repo_path, Arc::new(Unreachable(base)));
+
+        let resp = mpu_start(
+            Path(repo),
+            State(state),
+            None,
+            Json(MpuStartRequest {
+                chunk_id: "a".repeat(64),
+                chunk_size: 1024,
+            }),
+        )
+        .await
+        .into_response();
+
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            resp.headers().get("retry-after").map(|v| v.as_bytes()),
+            Some(&b"5"[..]),
+            "a transient storage 503 must say when to come back"
         );
     }
 }

@@ -5,183 +5,9 @@ use anyhow::{Context, Result};
 use mediagit_versioning::{CloudPackResult, ObjectType, Oid, PackKind, StreamingPackWriter};
 use std::path::PathBuf;
 
-/// How long to keep retrying ONE pack PUT through transport and transient-status
-/// failures, in seconds. `MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS`; `0` restores the
-/// old attempt-count-only behaviour.
-///
-/// WHY A TIME BUDGET AND NOT AN ATTEMPT COUNT. The previous bound was five
-/// attempts with an equal-jitter backoff whose ceiling doubled from 250ms, so
-/// the four waits summed to 1.9-3.75s. That is the total amount of link trouble
-/// a pack upload could survive: under four seconds. 20260901-ga38 measured both
-/// halves of that -- the waits directly (`wait_ms` 130-227) and the consequence:
-/// five `pack push FAILED after retries`, with the gcs arm registering 16 of 32
-/// packs and falling back to 97 per-chunk proxy PUTs. A link that wobbles for
-/// ten seconds -- ordinary on Wi-Fi, routine on a saturated uplink -- exhausts
-/// the budget and drops the push off the cloud-pack fast path.
-///
-/// NOT evidenced by ga39's azure arm, despite the superficially similar
-/// 32-vs-16: there all 16 packs registered, ChunkPuts was 0 and the push exited
-/// 0. That was the existing retry SUCCEEDING via a re-signed URL, and the gate
-/// misreporting it -- fixed separately in `Get-QaPackFastPathCounts`. Cited here
-/// because mistaking a working retry for a failing one is how a budget gets
-/// tuned against noise.
-///
-/// An outage is measured in seconds-to-minutes, so the bound that matters is
-/// wall-clock, not a count. 120s rides out a typical reconnect while still
-/// failing in bounded time against a backend that is genuinely gone.
-///
-/// Retrying is safe to do at length here: the PUT targets a content-addressed
-/// key with the same pack bytes, so re-sending is idempotent. On a healthy link
-/// nothing changes at all -- the first attempt succeeds and none of this runs.
-fn pack_put_retry_budget_secs() -> u64 {
-    std::env::var("MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(120)
-}
-
-/// Equal-jitter backoff for pack PUT retries, capped so the wait actually
-/// reaches a useful size.
-///
-/// Half fixed so the wait grows, half random so concurrent pack uploads do not
-/// retry in lockstep -- which matters here, since ga11's GCS failures arrived as
-/// a simultaneous burst.
-///
-/// The 30s ceiling only raises the old 16s one; it is NOT where the bug was.
-/// The old schedule never got near its own ceiling because it stopped at five
-/// attempts -- waits of 0.125-0.25, 0.25-0.5, 0.5-1 and 1-2s, so 1.9-3.75s in
-/// total. The budget in `pack_put_should_give_up` is the actual fix.
-fn pack_put_backoff_ms(attempt: u32) -> u64 {
-    const CEILING_MAX_MS: u64 = 30_000;
-    let ceiling = (250u64.saturating_mul(1u64 << attempt.min(10))).min(CEILING_MAX_MS);
-    ceiling / 2 + crate::client::jitter_upto(ceiling / 2)
-}
-
-/// Send one of this module's IDEMPOTENT pack control requests, retrying
-/// transport failures on the same budget the pack PUT uses.
-///
-/// WHY THIS EXISTS. `send_with_rate_limit_retry` is `make().await?` -- it waits
-/// out HTTP 429 and nothing else, so a transport error (a reset connection, a
-/// dropped socket) propagates on the FIRST occurrence with zero retries. Both
-/// `POST /packs/upload-urls` and `POST /packs/complete` sit on that path, and
-/// either failing makes `upload_and_register` return Err, which makes the whole
-/// pack phase return Err, which drops the entire push to the per-chunk path.
-///
-/// So the expensive fallback could be triggered by a single TCP blip on a tiny
-/// metadata call -- the pack bytes themselves might have transferred perfectly.
-/// Bounding the PUT was pointless while the two calls bracketing it had no
-/// transport retry at all.
-///
-/// ONLY FOR IDEMPOTENT REQUESTS, and only these. Minting presigned URLs has no
-/// side effect worth repeating, and re-registering a pack manifest is
-/// idempotent by design -- the QA fast-path gate documents that "a retried pack
-/// can register more than once, and that is not a failure". `POST /refs/update`
-/// is emphatically NOT in this class: it carries an `old_oid` compare-and-swap,
-/// and a transport error cannot distinguish "never arrived" from "applied,
-/// response lost", so retrying it would fail the CAS and report a spurious
-/// conflict. It keeps using `send_with_rate_limit_retry` directly.
-///
-/// Reuses `pack_put_should_give_up` / `pack_put_backoff_ms` deliberately: same
-/// tested rule, same knob, no second budget to reason about or document.
-async fn send_idempotent_pack_request<F, Fut>(
-    what: &str,
-    make: F,
-) -> reqwest::Result<reqwest::Response>
-where
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = reqwest::Result<reqwest::Response>>,
-{
-    const MAX_ATTEMPTS: u32 = 24;
-    let budget = std::time::Duration::from_secs(pack_put_retry_budget_secs());
-    let started = std::time::Instant::now();
-
-    let mut attempt = 0u32;
-    loop {
-        match crate::client::send_with_rate_limit_retry(&make).await {
-            Ok(resp) => return Ok(resp),
-            Err(e) => {
-                let wait = pack_put_backoff_ms(attempt);
-                if pack_put_should_give_up(attempt, started.elapsed(), wait, budget, MAX_ATTEMPTS) {
-                    return Err(e);
-                }
-                tracing::warn!(
-                    request = what,
-                    attempt = attempt + 1,
-                    wait_ms = wait,
-                    err = ?e,
-                    "pack control request transport failure; retrying (a fallback here \
-                     would drop the whole push to the per-chunk path)"
-                );
-                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
-                attempt += 1;
-            }
-        }
-    }
-}
-
-/// Whether a pack PUT has run out of room to retry.
-///
-/// Extracted as a free function because it IS the fix: the old bound was a bare
-/// `attempt + 1 == 5`, which let a pack upload survive only 1.9-3.75s of link
-/// trouble regardless of how long the outage actually lasted. Keeping it inline
-/// would have left the one load-bearing rule untestable, and the backoff curve
-/// -- which barely changed -- as the only thing under test.
-///
-/// `budget` of zero restores the historical five-attempt behaviour exactly, so
-/// `MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS=0` is a true revert switch.
-///
-/// THE FIRST RETRY IS UNCONDITIONAL, and that is not a nicety. `elapsed` is
-/// measured from the start of attempt 0, so it already contains the whole
-/// duration of the upload that just failed. The budget therefore only permits a
-/// retry when `upload_duration + backoff <= budget`, and a 64 MiB cloud pack
-/// takes 150-450s to upload against a 120s default. The comparison can never be
-/// satisfied on the path this guards, which made the knob inert there: tuning
-/// MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS changed nothing, because the first check
-/// always lost.
-///
-/// 20260907-ga41, azure, S5, real evidence:
-///
-///   after 1 transport attempts over 158.5s (MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS)
-///     ... error sending request ... connection error
-///     ... An existing connection was forcibly closed by the remote host. (os error 10054)
-///
-/// An ordinary WAN reset after 158.5s of healthy transfer, zero retries, and
-/// `finish_pack_phase` then demoted the ENTIRE push to the per-chunk path over
-/// one pack (packsOffered=32 packsCompleted=31).
-///
-/// 0de5b7e's reasoning -- "five quick attempts survive only 1.9-3.75s of link
-/// trouble" -- is right for attempts that fail FAST (refused, instant reset) and
-/// silently assumed attempts are cheap. Two failure modes share one rule:
-///
-///   fast failure (~0s per attempt)  -> budget works, ~11-13 attempts
-///   slow failure (158s per attempt) -> budget unreachable, ALWAYS zero retries
-///
-/// So attempt 0 always gets one more go. Re-sending is idempotent (the PUT
-/// targets a content-addressed key with the same bytes), one retry is bounded at
-/// one extra body, and losing a pack costs the whole push its fast path -- a
-/// measured 2.5x. Everything after that first retry is governed by the existing
-/// budget exactly as before, which on a slow path stops immediately because
-/// `elapsed` is already past it.
-fn pack_put_should_give_up(
-    attempt: u32,
-    elapsed: std::time::Duration,
-    wait_ms: u64,
-    budget: std::time::Duration,
-    max_attempts: u32,
-) -> bool {
-    if attempt + 1 >= max_attempts {
-        return true;
-    }
-    // Checked before the budget so a slow first attempt cannot skip it, and
-    // after max_attempts so a caller passing max_attempts=1 still means one.
-    if attempt == 0 {
-        return false;
-    }
-    if budget.is_zero() {
-        return attempt + 1 >= 5;
-    }
-    elapsed + std::time::Duration::from_millis(wait_ms) > budget
-}
+use crate::client::{
+    Retry, pack_put_backoff_ms, pack_put_retry_budget_secs, pack_put_should_give_up, send_control,
+};
 
 fn bytes_to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
@@ -321,7 +147,7 @@ pub async fn upload_and_register(
         "pack_ids": [pack_oid_hex],
         "sizes": [byte_len],
     });
-    let presign_resp = send_idempotent_pack_request("POST /packs/upload-urls", || {
+    let presign_resp = send_control("POST /packs/upload-urls", Retry::Safe, || {
         http_client.post(&presign_url).json(&presign_body).send()
     })
     .await
@@ -349,7 +175,7 @@ pub async fn upload_and_register(
     // product whose whole job is heavy files.
     //
     // With MPU a transport failure costs one PART, not the pack. That is also
-    // what makes MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS unambiguously good rather
+    // what makes MEDIAGIT_RETRY_BUDGET_SECS unambiguously good rather
     // than a bandwidth trade.
     //
     // Degrades on every axis instead of failing:
@@ -486,7 +312,7 @@ pub async fn upload_and_register(
                             .with_context(|| {
                                 format!(
                                     "after {} transport attempts over {spent:.1}s \
-                                     (MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS)",
+                                     (MEDIAGIT_RETRY_BUDGET_SECS)",
                                     attempt + 1
                                 )
                             });
@@ -555,7 +381,7 @@ pub async fn upload_and_register(
                         let spent = put_started.elapsed().as_secs_f64();
                         anyhow::bail!(
                             "presigned PUT returned {status} after {} attempts over \
-                             {spent:.1}s (MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS)",
+                             {spent:.1}s (MEDIAGIT_RETRY_BUDGET_SECS)",
                             attempt + 1
                         );
                     }
@@ -571,8 +397,9 @@ pub async fn upload_and_register(
                     // holds `base_url` and `http_client`.
                     if matches!(outcome, TransferOutcome::RefreshUrl) {
                         let refreshed: Option<serde_json::Value> = async {
-                            let r = send_idempotent_pack_request(
+                            let r = send_control(
                                 "POST /packs/upload-urls (refresh)",
+                                Retry::Safe,
                                 || http_client.post(&presign_url).json(&presign_body).send(),
                             )
                             .await
@@ -644,7 +471,7 @@ pub async fn upload_and_register(
         // Same class: the proxy PUT targets a content-addressed pack key, so
         // re-sending is idempotent, and this IS the fallback -- letting one
         // transport blip here fail it drops the push to per-chunk.
-        let resp = send_idempotent_pack_request("PUT /packs/<oid> (proxy)", || {
+        let resp = send_control("PUT /packs/<oid> (proxy)", Retry::Safe, || {
             http_client.put(&proxy_url).body(pack_data.clone()).send()
         })
         .await
@@ -679,7 +506,7 @@ pub async fn upload_and_register(
         "pack_oid": pack_oid_hex,
         "manifest": manifest,
     });
-    let complete_resp = send_idempotent_pack_request("POST /packs/complete", || {
+    let complete_resp = send_control("POST /packs/complete", Retry::Safe, || {
         http_client.post(&complete_url).json(&complete_body).send()
     })
     .await
@@ -705,7 +532,7 @@ pub async fn upload_and_register(
 #[cfg(test)]
 #[cfg(test)]
 mod pack_control_transport_retry_tests {
-    use super::send_idempotent_pack_request;
+    use super::{Retry, send_control};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -766,7 +593,7 @@ mod pack_control_transport_retry_tests {
         crate::ensure_crypto_provider();
         let client = reqwest::Client::new();
 
-        let resp = send_idempotent_pack_request("POST /packs/complete", || {
+        let resp = send_control("POST /packs/complete", Retry::Safe, || {
             client.post(&url).json(&serde_json::json!({})).send()
         })
         .await
@@ -789,7 +616,7 @@ mod pack_control_transport_retry_tests {
         crate::ensure_crypto_provider();
         let client = reqwest::Client::new();
 
-        let resp = send_idempotent_pack_request("POST /packs/complete", || {
+        let resp = send_control("POST /packs/complete", Retry::Safe, || {
             client.post(&url).json(&serde_json::json!({})).send()
         })
         .await
@@ -806,7 +633,7 @@ mod pack_control_transport_retry_tests {
 
 #[cfg(test)]
 mod pack_put_retry_tests {
-    use super::{pack_put_backoff_ms, pack_put_should_give_up};
+    use crate::client::{pack_put_backoff_ms, pack_put_should_give_up};
     use std::time::Duration;
 
     const MAX: u32 = 24;
@@ -883,7 +710,7 @@ mod pack_put_retry_tests {
         );
     }
 
-    /// `MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS=0` is a true revert switch.
+    /// `MEDIAGIT_RETRY_BUDGET_SECS=0` is a true revert switch.
     #[test]
     fn a_zero_budget_restores_the_old_five_attempt_rule() {
         assert!(!pack_put_should_give_up(

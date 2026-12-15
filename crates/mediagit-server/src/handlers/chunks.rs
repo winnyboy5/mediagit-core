@@ -893,7 +893,7 @@ pub async fn download_chunk(
                 err = %format!("{e:#}"),
                 "Chunk unreadable from storage; answering 503"
             );
-            Err(StatusCode::SERVICE_UNAVAILABLE)
+            Ok(unavailable_retry_later("chunk unreadable from storage"))
         }
         ChunkOpen::Absent(e) => {
             {

@@ -185,7 +185,7 @@ async fn transport_retries_are_bounded() {
     // A short budget is set on purpose. At the 120s default this test ran for
     // ~100-119s against its own 120s timeout, which is both slow and one
     // scheduling hiccup away from a flake that looks like a hang.
-    unsafe { std::env::set_var("MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS", "10") };
+    unsafe { std::env::set_var("MEDIAGIT_RETRY_BUDGET_SECS", "10") };
 
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr").to_string();
@@ -228,7 +228,7 @@ async fn transport_retries_are_bounded() {
     // a loaded CI box, and still fails an unbounded loop by a mile.
     assert!(
         elapsed < std::time::Duration::from_secs(40),
-        "retrying must stop on MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS (set to 10s here). \
+        "retrying must stop on MEDIAGIT_RETRY_BUDGET_SECS (set to 10s here). \
          It ran {elapsed:?}, so the wall-clock budget is not bounding this loop."
     );
 

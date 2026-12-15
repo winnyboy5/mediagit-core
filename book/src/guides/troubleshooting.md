@@ -176,7 +176,7 @@ Large files can take time to upload. Raise the transfer budgets:
 # Data-plane read timeout: the gap allowed between received bytes (default 300s).
 MEDIAGIT_DATA_READ_TIMEOUT_SECS=1800
 # Wall-clock budget for retrying a single pack PUT (default 120s).
-MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS=300
+MEDIAGIT_RETRY_BUDGET_SECS=300
 ```
 
 These are environment variables, not config keys. `[performance.timeouts]` was

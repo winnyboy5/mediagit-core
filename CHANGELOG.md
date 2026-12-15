@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--machine` envelope field `gc_due` (present only when true).
 
 ### Changed
+- **`MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS` is now `MEDIAGIT_RETRY_BUDGET_SECS`** (#131); the
+  old name is no longer read.
 - **`fetch` lists branches made on the server after the clone** as tracking refs
   (`+ New branch on server: <name>`), without downloading them. `branch switch`
   downloads a server-only branch (upstream remote, else `origin`) and shows

@@ -856,7 +856,7 @@ impl<'a> PackChunkSink<'a> {
 /// Wall-clock budget for retrying ONE pack Range-GET, via
 /// `MEDIAGIT_PACK_RANGE_GET_RETRY_BUDGET_SECS` (default 120s).
 ///
-/// Deliberately a separate name from `MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS`:
+/// Deliberately a separate name from `MEDIAGIT_RETRY_BUDGET_SECS`:
 /// they bound opposite directions of transfer, and this codebase has already
 /// paid for one env var silently driving two axes. Same default, because the
 /// same reasoning applies — long enough to ride out a WAN blip, short enough
@@ -976,7 +976,7 @@ async fn fetch_pack_slices_presigned(
         // dropping the clone onto the per-chunk proxy path, which on the 16 GB
         // corpus is 4,073 requests against 155. A single blip on a WAN link
         // therefore cost a ~26x slowdown. The upload side already learned this
-        // (MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS); the download side had nothing.
+        // (MEDIAGIT_RETRY_BUDGET_SECS); the download side had nothing.
         //
         // Budget is elapsed-time, not an attempt count, and is measured from the
         // first attempt so a slow failing attempt spends its own time — the same

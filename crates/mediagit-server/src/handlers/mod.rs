@@ -431,6 +431,17 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// 503 for a TRANSIENT storage failure, with `Retry-After` so a client may retry
+/// (`Retry::Safe`). A 503 without it is final; the missing-bucket 503 stays bare.
+pub(crate) fn unavailable_retry_later(msg: impl Into<String>) -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(axum::http::header::RETRY_AFTER, "5")],
+        msg.into(),
+    )
+        .into_response()
+}
+
 /// Why a storage backend could not be built: the status a request gets, and a
 /// plain sentence for the setup probe when the cause is known.
 pub(crate) struct BuildFailure {

@@ -601,7 +601,7 @@ pub(crate) fn rate_limit_backoff(
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(|secs| {
             let base = secs.saturating_mul(1000);
-            base + jitter_upto(base / 2)
+            base.saturating_add(jitter_upto(base / 2))
         })
         .unwrap_or(0);
     std::time::Duration::from_millis(own.max(asked).min(rate_limit_max_wait_ms()))
@@ -834,6 +834,9 @@ where
 /// limiter already emits it (`use_headers()`), and otherwise backs off
 /// exponentially. `make` is called afresh for each attempt because a request
 /// body is consumed by sending.
+///
+/// `Retry::Never` call sites (not yet classified, or never safe to repeat) use
+/// this; classified sites call [`send_control`] directly.
 pub(crate) async fn send_with_rate_limit_retry<F, Fut>(
     make: F,
 ) -> reqwest::Result<reqwest::Response>
@@ -841,22 +844,163 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = reqwest::Result<reqwest::Response>>,
 {
+    send_control("control request", Retry::Never, make).await
+}
+
+/// Whether a control call may be sent again after the server may have seen it.
+#[derive(Clone, Copy)]
+pub(crate) enum Retry {
+    /// Repeating the request has the same effect as sending it once (a read, a
+    /// content-addressed write): also retry transport errors, and a 503 that
+    /// carries `Retry-After`, until the wall-clock budget runs out.
+    Safe,
+    /// Not idempotent (CAS, locks, ...): retry only a 429, which means the
+    /// server did not run the request.
+    Never,
+}
+
+/// Wall-clock budget for retrying ONE control request or pack PUT, in seconds.
+/// `MEDIAGIT_RETRY_BUDGET_SECS`; `0` restores a five-attempt cap.
+///
+/// A time budget, not an attempt count: a wobbling link is measured in
+/// seconds-to-minutes, and 120s rides out a typical reconnect while still
+/// failing in bounded time against a backend that is gone. Retrying is only
+/// done for requests that are safe to repeat.
+pub(crate) fn pack_put_retry_budget_secs() -> u64 {
+    std::env::var("MEDIAGIT_RETRY_BUDGET_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120)
+}
+
+/// Equal-jitter backoff for transport retries (half fixed so the wait grows,
+/// half random so concurrent uploads do not retry in lockstep), 30s ceiling.
+pub(crate) fn pack_put_backoff_ms(attempt: u32) -> u64 {
+    const CEILING_MAX_MS: u64 = 30_000;
+    let ceiling = (250u64.saturating_mul(1u64 << attempt.min(10))).min(CEILING_MAX_MS);
+    ceiling / 2 + jitter_upto(ceiling / 2)
+}
+
+/// Whether a retry loop has run out of room.
+///
+/// THE FIRST RETRY IS UNCONDITIONAL: `elapsed` is measured from the start of
+/// attempt 0, so it already contains the whole duration of the transfer that
+/// just failed. A 64 MiB pack takes 150-450s against a 120s budget, so without
+/// this the budget could never be met on a slow path and the knob was inert
+/// (ga41: a reset after 158.5s got zero retries and demoted the whole push).
+/// Later retries are governed by the budget. A zero budget is the five-attempt
+/// revert switch.
+pub(crate) fn pack_put_should_give_up(
+    attempt: u32,
+    elapsed: std::time::Duration,
+    wait_ms: u64,
+    budget: std::time::Duration,
+    max_attempts: u32,
+) -> bool {
+    if attempt + 1 >= max_attempts {
+        return true;
+    }
+    // Checked before the budget so a slow first attempt cannot skip it, and
+    // after max_attempts so a caller passing max_attempts=1 still means one.
+    if attempt == 0 {
+        return false;
+    }
+    if budget.is_zero() {
+        return attempt + 1 >= 5;
+    }
+    elapsed + std::time::Duration::from_millis(wait_ms) > budget
+}
+
+/// Send one control request, with the retry policy `retry` names.
+///
+/// Both policies wait out HTTP 429 (honouring `Retry-After`). `Safe` also
+/// retries a transport error (reset or dropped connection) and a 503 that
+/// carries `Retry-After`, within [`pack_put_retry_budget_secs`]. A 503 without
+/// `Retry-After` is final: the server did not say it is transient.
+/// `make` is called afresh per attempt because a request body is consumed by
+/// sending.
+pub(crate) async fn send_control<F, Fut>(
+    what: &str,
+    retry: Retry,
+    make: F,
+) -> reqwest::Result<reqwest::Response>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = reqwest::Result<reqwest::Response>>,
+{
+    const MAX_ATTEMPTS: u32 = 24;
     let max = rate_limit_max_retries();
-    let mut attempt = 0u32;
+    let budget = std::time::Duration::from_secs(pack_put_retry_budget_secs());
+    let started = std::time::Instant::now();
+    let (mut limited, mut attempt) = (0u32, 0u32);
     loop {
-        let resp = make().await?;
-        if resp.status() != reqwest::StatusCode::TOO_MANY_REQUESTS || attempt >= max {
-            return Ok(resp);
+        let resp = match make().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                let wait = pack_put_backoff_ms(attempt);
+                if matches!(retry, Retry::Never)
+                    || pack_put_should_give_up(
+                        attempt,
+                        started.elapsed(),
+                        wait,
+                        budget,
+                        MAX_ATTEMPTS,
+                    )
+                {
+                    return Err(e);
+                }
+                tracing::warn!(
+                    request = what,
+                    attempt = attempt + 1,
+                    wait_ms = wait,
+                    err = ?e,
+                    "control request transport failure; retrying (a fallback here \
+                     would drop the whole push to the per-chunk path)"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                attempt += 1;
+                continue;
+            }
+        };
+        let status = resp.status();
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS && limited < max {
+            let wait =
+                rate_limit_backoff(limited, resp.headers().get(reqwest::header::RETRY_AFTER));
+            limited += 1;
+            tracing::warn!(
+                limited,
+                max,
+                wait_ms = wait.as_millis() as u64,
+                "rate limited (429); backing off before retry"
+            );
+            tokio::time::sleep(wait).await;
+            continue;
         }
-        let wait = rate_limit_backoff(attempt, resp.headers().get(reqwest::header::RETRY_AFTER));
-        attempt += 1;
-        tracing::warn!(
-            attempt,
-            max,
-            wait_ms = wait.as_millis() as u64,
-            "rate limited (429); backing off before retry"
-        );
-        tokio::time::sleep(wait).await;
+        if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+            && matches!(retry, Retry::Safe)
+            && let Some(ra) = resp.headers().get(reqwest::header::RETRY_AFTER)
+        {
+            let wait = rate_limit_backoff(attempt, Some(ra));
+            if pack_put_should_give_up(
+                attempt,
+                started.elapsed(),
+                wait.as_millis() as u64,
+                budget,
+                MAX_ATTEMPTS,
+            ) {
+                return Ok(resp);
+            }
+            tracing::warn!(
+                request = what,
+                attempt = attempt + 1,
+                wait_ms = wait.as_millis() as u64,
+                "503 with Retry-After; backing off before retry"
+            );
+            tokio::time::sleep(wait).await;
+            attempt += 1;
+            continue;
+        }
+        return Ok(resp);
     }
 }
 
@@ -2097,6 +2241,21 @@ mod backoff_tests {
         }
     }
 
+    /// A `Retry-After` near `u64::MAX` seconds must not overflow the
+    /// seconds-to-ms multiply or the jitter add; it is capped like any other.
+    #[test]
+    fn a_huge_retry_after_does_not_overflow() {
+        for v in [
+            "18446744073709551615",
+            "100000000000000000",
+            "18446744073709551",
+        ] {
+            let h = HeaderValue::from_static(v);
+            let d = rate_limit_backoff(0, Some(&h)).as_millis() as u64;
+            assert!(d <= 60_000, "Retry-After {v} must cap at 60s, got {d}ms");
+        }
+    }
+
     /// The cap must bound the WHOLE retry budget, not just one attempt.
     /// Ten attempts at the ceiling is the worst case a caller can face.
     #[test]
@@ -2551,5 +2710,141 @@ mod mpu_source_tests {
         let path = dir.path().join("short.tmp");
         tokio::fs::write(&path, &payload(10)).await.unwrap();
         assert!(MpuSource::File(&path).part(0, 64).await.is_err());
+    }
+}
+
+/// `send_control`: what `Retry::Safe` adds over `Retry::Never` (#131).
+///
+/// Hand-rolled TCP stub, one scripted step per accepted connection (the last
+/// step repeats), so the request count and arrival times are observable.
+#[cfg(test)]
+mod send_control_tests {
+    use super::{Retry, pack_put_should_give_up, send_control};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[derive(Clone, Copy)]
+    enum Step {
+        /// Read the request, then close without answering.
+        Drop,
+        /// Answer `status` with `extra` header lines (each ending `\r\n`).
+        Reply(&'static str, &'static str),
+    }
+
+    async fn scripted(steps: Vec<Step>) -> (String, Arc<Mutex<Vec<Instant>>>) {
+        crate::ensure_crypto_provider();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}/x", listener.local_addr().expect("addr"));
+        let seen: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut tmp).await {
+                        Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                        _ => break,
+                    }
+                }
+                let idx = {
+                    let mut l = log.lock().unwrap();
+                    l.push(Instant::now());
+                    l.len() - 1
+                };
+                match steps[idx.min(steps.len() - 1)] {
+                    Step::Drop => drop(sock),
+                    Step::Reply(status, extra) => {
+                        let r = format!(
+                            "HTTP/1.1 {status}\r\n{extra}content-length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = sock.write_all(r.as_bytes()).await;
+                        let _ = sock.flush().await;
+                    }
+                }
+            }
+        });
+        (url, seen)
+    }
+
+    async fn get(url: &str, retry: Retry) -> reqwest::Result<reqwest::Response> {
+        let client = reqwest::Client::new();
+        send_control("GET /x", retry, || client.get(url).send()).await
+    }
+
+    #[tokio::test]
+    async fn send_control_safe_retries_a_dropped_connection() {
+        let (url, seen) = scripted(vec![Step::Drop, Step::Reply("200 OK", "")]).await;
+        let resp = get(&url, Retry::Safe).await.expect("second attempt lands");
+        assert_eq!(resp.status(), 200);
+        assert_eq!(seen.lock().unwrap().len(), 2, "one drop, one success");
+    }
+
+    #[tokio::test]
+    async fn send_control_never_sends_once_on_transport_error() {
+        let (url, seen) = scripted(vec![Step::Drop]).await;
+        assert!(get(&url, Retry::Never).await.is_err());
+        assert_eq!(seen.lock().unwrap().len(), 1, "Never must not resend");
+    }
+
+    #[tokio::test]
+    async fn safe_retries_503_with_retry_after_and_honours_it() {
+        let (url, seen) = scripted(vec![
+            Step::Reply("503 Service Unavailable", "retry-after: 1\r\n"),
+            Step::Reply("200 OK", ""),
+        ])
+        .await;
+        let resp = get(&url, Retry::Safe).await.expect("retried");
+        assert_eq!(resp.status(), 200);
+        let t = seen.lock().unwrap();
+        assert_eq!(t.len(), 2);
+        assert!(
+            t[1] - t[0] >= Duration::from_millis(1000),
+            "must wait the server's Retry-After, waited {:?}",
+            t[1] - t[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn safe_does_not_retry_503_without_retry_after() {
+        let (url, seen) = scripted(vec![Step::Reply("503 Service Unavailable", "")]).await;
+        let resp = get(&url, Retry::Safe).await.expect("a 503 is a response");
+        assert_eq!(resp.status(), 503);
+        assert_eq!(seen.lock().unwrap().len(), 1, "a bare 503 is final");
+    }
+
+    #[test]
+    fn safe_gives_up_at_the_wall_clock_budget() {
+        let budget = Duration::from_secs(120);
+        // The first retry is unconditional, however long attempt 0 took.
+        assert!(!pack_put_should_give_up(
+            0,
+            Duration::from_secs(500),
+            2_000,
+            budget,
+            24
+        ));
+        // Later retries run only while elapsed + wait fits the budget.
+        assert!(!pack_put_should_give_up(
+            3,
+            Duration::from_secs(100),
+            2_000,
+            budget,
+            24
+        ));
+        assert!(pack_put_should_give_up(
+            3,
+            Duration::from_secs(119),
+            2_000,
+            budget,
+            24
+        ));
+        // The attempt cap still binds.
+        assert!(pack_put_should_give_up(23, Duration::ZERO, 0, budget, 24));
     }
 }
