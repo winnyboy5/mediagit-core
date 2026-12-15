@@ -129,6 +129,11 @@ describe('ErrorState actions follow the code and the raw text', () => {
     expect(w.text()).toContain('Add remote')
     expect(w.text()).not.toContain('Retry')
   })
+  it('gc_running is a plain sentence and keeps Retry', () => {
+    const w = show('gc_running', GENERIC)
+    expect(w.text()).toMatch(/clean-up is already running/i)
+    expect(w.text()).toContain('Retry')
+  })
   it('a generic error that says "No such remote" still offers Add remote', () => {
     const w = show('error', GENERIC, "No such remote: 'origin'")
     expect(w.text()).toContain('Add remote')

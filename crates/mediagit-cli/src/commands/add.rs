@@ -1883,7 +1883,10 @@ mod tests {
                 "add left chunks.lock held ({names:?})"
             );
             assert!(
-                crate::chunks_lock::convert(tmp.path()).unwrap().is_some(),
+                crate::chunks_lock::gc(tmp.path(), Duration::ZERO)
+                    .await
+                    .unwrap()
+                    .is_some(),
                 "add left gc.lock held ({names:?})"
             );
         }

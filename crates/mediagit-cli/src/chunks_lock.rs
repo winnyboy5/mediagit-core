@@ -54,10 +54,13 @@ pub async fn shared(repo_root: &Path) -> Result<ChunksLock> {
         .context("locking chunks.lock (shared)")
 }
 
-/// Take the lock exclusive, polling for up to `wait`. `None` if writers still
-/// hold it: the caller skips the chunk delete and the next gc retries.
-pub async fn exclusive(repo_root: &Path, wait: Duration) -> Result<Option<ChunksLock>> {
-    let file = open(repo_root, "chunks.lock")?;
+/// Take `name` exclusive, polling for up to `wait`. `None` if it is still held.
+async fn poll_exclusive(
+    repo_root: &Path,
+    name: &str,
+    wait: Duration,
+) -> Result<Option<ChunksLock>> {
+    let file = open(repo_root, name)?;
     let start = Instant::now();
     loop {
         match file.try_lock() {
@@ -69,22 +72,25 @@ pub async fn exclusive(repo_root: &Path, wait: Duration) -> Result<Option<Chunks
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             Err(TryLockError::Error(e)) => {
-                return Err(e).context("locking chunks.lock (exclusive)");
+                return Err(e).with_context(|| format!("locking {name} (exclusive)"));
             }
         }
     }
 }
 
-/// Take `.mediagit/gc.lock` for the large-file convert of `gc --repack`, or
-/// `None` at once when another gc holds it. Only converters take it, so a
-/// writer never waits on it.
-pub fn convert(repo_root: &Path) -> Result<Option<ChunksLock>> {
-    let file = open(repo_root, "gc.lock")?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(ChunksLock { _file: file })),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(e)) => Err(e).context("locking gc.lock"),
-    }
+/// Take the lock exclusive, polling for up to `wait`. `None` if writers still
+/// hold it: the caller skips the chunk delete and the next gc retries.
+pub async fn exclusive(repo_root: &Path, wait: Duration) -> Result<Option<ChunksLock>> {
+    poll_exclusive(repo_root, "chunks.lock", wait).await
+}
+
+/// How long a manual gc waits for another gc before `gc_running`.
+pub const GC_WAIT: Duration = Duration::from_secs(10);
+
+/// `.mediagit/gc.lock`: one gc per repository, held for the whole run.
+/// Writers never take it. Order is always gc.lock, then chunks.lock.
+pub async fn gc(repo_root: &Path, wait: Duration) -> Result<Option<ChunksLock>> {
+    poll_exclusive(repo_root, "gc.lock", wait).await
 }
 
 #[cfg(test)]
@@ -120,13 +126,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn convert_lock_is_exclusive() {
+    #[tokio::test]
+    async fn gc_lock_is_exclusive_and_waits() {
         let tmp = tempfile::tempdir().unwrap();
-        let first = convert(tmp.path()).unwrap().expect("free");
-        assert!(convert(tmp.path()).unwrap().is_none(), "held");
+        let first = gc(tmp.path(), Duration::ZERO).await.unwrap().expect("free");
+        let t = Instant::now();
+        assert!(
+            gc(tmp.path(), Duration::from_millis(150))
+                .await
+                .unwrap()
+                .is_none(),
+            "held"
+        );
+        assert!(t.elapsed() >= Duration::from_millis(150), "waited");
         drop(first);
-        assert!(convert(tmp.path()).unwrap().is_some());
+        assert!(gc(tmp.path(), Duration::ZERO).await.unwrap().is_some());
     }
 
     #[tokio::test]

@@ -42,6 +42,7 @@ const TABLE: Record<string, Entry> = {
   would_conflict: { text: 'This copy clashes with changes already on that branch, so nothing was changed. Switch to that branch and copy there to choose what to keep.', retry: false },
   author_missing: { text: 'Add your name and email before saving. Every version records who saved it, and that cannot be changed later.', retry: false },
   remote_missing: { text: 'This repository has no server to send to yet. Add a remote first.', retry: false },
+  gc_running: { text: 'A clean-up is already running on this repository. Wait for it to finish, then try again.', retry: true },
   no_upstream: { text: 'This branch is not on the server yet. Publish it to share it.', retry: false, own: true },
   branch_not_found: { text: 'That branch is not here or on the server. Check the name, or fetch to see new ones.', retry: false, own: true },
   empty_commit: { text: 'Nothing would change: those changes are already here. Pick a different version.', retry: false },

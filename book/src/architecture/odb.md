@@ -237,7 +237,7 @@ difference from the next newer version, instead of as its manifest and chunks.
 - The chain is at most 4 deep (`CHUNKED_ZP_MAX_DEPTH`). The depth is found by
   walking the `.meta` bases, never from the stored `depth` field.
 - Each hop is checked against the BLAKE3 hash of the version it rebuilds.
-- One `gc --repack` converts at a time (`.mediagit/gc.lock`). Writers hold
+- One gc runs per repository (`.mediagit/gc.lock`, held for the whole run). Writers hold
   `.mediagit/chunks.lock` shared, and the chunk sweep takes it exclusive, so a
   chunk a writer just reused is not deleted.
 - `push` re-chunks such a version into a temporary store under

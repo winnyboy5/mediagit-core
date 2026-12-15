@@ -1995,6 +1995,24 @@ async fn run_gc_stats(opts: &GcOptions) -> Result<GcStats> {
     let found = crate::repo::find_repo_root()?;
     let repo_root = dunce::canonicalize(&found).unwrap_or(found);
 
+    // One gc per repository (#134). Auto-gc never waits: the gc holding the lock does the work.
+    let wait = if opts.auto {
+        std::time::Duration::ZERO
+    } else {
+        crate::chunks_lock::GC_WAIT
+    };
+    let Some(_gc_lock) = crate::chunks_lock::gc(&repo_root, wait).await? else {
+        if opts.auto {
+            debug!("auto-gc: another gc is running; skipped");
+            return Ok(GcStats::default());
+        }
+        return Err(crate::output::CodedError::new(
+            "gc_running",
+            "Another clean-up (gc) is running on this repository. Wait for it to finish, then try again.",
+        )
+        .into());
+    };
+
     if opts.dry_run && !opts.quiet {
         println!(
             "{} Running in dry-run mode (no changes will be made)",

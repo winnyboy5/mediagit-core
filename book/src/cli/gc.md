@@ -26,6 +26,10 @@ Runs garbage collection to reclaim space in the repository:
 By default gc prunes (deletes) everything unreachable it finds; pass
 `--no-prune` to only report what's unreachable without deleting it.
 
+Only one gc runs on a repository at a time (`.mediagit/gc.lock`). A second `gc`
+waits up to 10 seconds, then fails with the error code `gc_running`; `gc --auto`
+skips at once and tries again at the next trigger.
+
 ### Prune grace period
 
 Unreachable is not the same as garbage. Reachability is computed at a moment in

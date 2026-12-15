@@ -122,6 +122,7 @@ desktop app does this in the background). The field is absent otherwise. Without
 | `disk_full` | No space left on the disk | 1 |
 | `no_upstream` | `push` of a new branch (not `main` or `master`) that has no upstream; `message` ends with `mediagit push -u <remote> <branch>` | 1 |
 | `remote_missing` | `push`, `pull` or `fetch` named a remote that is not in the configuration | 1 |
+| `gc_running` | another `gc` holds `.mediagit/gc.lock` for more than 10 s (`gc --auto` skips instead) | 1 |
 | `branch_not_found` | `branch switch` found the branch neither in the repository nor on the server | 1 |
 | `internal` | The program panicked (a bug); always exit 2 | 2 |
 | `error` | Any other failure; `message` is the full error chain | 1 |

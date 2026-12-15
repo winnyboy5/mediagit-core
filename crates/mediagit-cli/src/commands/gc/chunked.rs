@@ -409,26 +409,6 @@ impl GarbageCollector {
         if opts.dry_run {
             return;
         }
-        // One converter at a time (see `store_chunked_as_prefix_delta`).
-        let _gc_lock = match crate::chunks_lock::convert(repo_root) {
-            Ok(Some(lock)) => lock,
-            Ok(None) => {
-                warn!("Another gc is converting large files; skipped");
-                if !opts.quiet {
-                    println!(
-                        "{} Another gc holds the convert lock; large files left as they are",
-                        style("ℹ").blue()
-                    );
-                }
-                return;
-            }
-            Err(e) => {
-                stats
-                    .errors
-                    .push(format!("Large-file differences skipped: {e:#}"));
-                return;
-            }
-        };
         if let Err(e) = self.chunked_differences(repo_root, opts, stats).await {
             warn!("Large-file differences skipped: {e:#}");
             stats
@@ -1160,14 +1140,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn held_convert_lock_skips_the_step() {
+    async fn step_converts_with_no_lock_held() {
         let repo = Repo::with_versions(3).await;
-        let held = crate::chunks_lock::convert(&repo.root).unwrap().unwrap();
-        let stats = repo.run().await;
-        assert_eq!(stats.large_encode_calls, 0);
-        assert!(!repo.converted(0).await);
-        drop(held);
         assert_eq!(repo.run().await.large_stored_as_differences, 2);
+        assert!(repo.converted(0).await);
         repo.assert_intact().await;
     }
 
