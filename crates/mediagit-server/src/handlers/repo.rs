@@ -3308,18 +3308,24 @@ mod complete_pack_content_verification_tests {
     /// background verifier spawned by `complete_pack` (or resumed by
     /// `resume_pack_verification`) has finished with it. Bounded so a real
     /// regression (verification never runs, or never clears the set) fails
-    /// the test instead of hanging forever.
+    /// the test instead of hanging forever. The bound is wall clock, not a
+    /// loop count: under full-suite load each poll can take far longer than
+    /// its 10 ms sleep (#118).
     async fn wait_until_pack_verified(state: &AppState, repo: &str, pack_oid: &str) {
-        for _ in 0..200 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
             {
                 let unverified = state.unverified_packs.read().await;
                 if !unverified.get(repo).is_some_and(|s| s.contains(pack_oid)) {
                     return;
                 }
             }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "background pack verification did not complete within 10s"
+            );
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("background pack verification did not complete within 2s");
     }
 
     /// PAC design: `complete_pack` must return before verification has run —
