@@ -101,3 +101,89 @@ async fn owner_unlocks_without_force_on_no_auth_server() {
         .success();
     assert!(!locked_paths(p).contains("hero.psd"));
 }
+
+/// #129: a no-auth server records the client-sent owner, so the owner is never
+/// guessed from `$USER`: with no identity configured, `lock create` refuses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lock_create_refuses_without_an_identity() {
+    let repos = TempDir::new().unwrap();
+    let base = start_test_server(repos.path().to_path_buf()).await;
+    fs::create_dir_all(repos.path().join("locks-repo")).unwrap();
+    let work = TempDir::new().unwrap();
+    let p = work.path();
+    mediagit(p, "alice").args(["init", "-q"]).assert().success();
+    mediagit(p, "alice")
+        .args(["remote", "add", "origin", &format!("{base}/locks-repo")])
+        .assert()
+        .success();
+
+    let home = TempDir::new().unwrap();
+    let mut c = mediagit(p, "x");
+    c.env_remove("MEDIAGIT_AUTHOR_NAME")
+        .env_remove("MEDIAGIT_AUTHOR_EMAIL")
+        .env_remove("MEDIAGIT_TOKEN")
+        .env_remove("MEDIAGIT_API_KEY")
+        .env("MEDIAGIT_NO_KEYRING", "1")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("USER", "someone");
+    let out = c
+        .args(["lock", "create", "hero.psd"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let t = String::from_utf8_lossy(&out);
+    assert!(t.contains("author identity is not configured"), "{t}");
+}
+
+/// A stray token must not turn a missing identity into a shared owner: with
+/// credentials set and no identity, `lock create` still refuses. `--force`
+/// bypasses the server's owner check, so `unlock --force` needs no identity.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn credentials_do_not_replace_an_identity_but_force_unlock_needs_none() {
+    let repos = TempDir::new().unwrap();
+    let base = start_test_server(repos.path().to_path_buf()).await;
+    fs::create_dir_all(repos.path().join("locks-repo")).unwrap();
+    let work = TempDir::new().unwrap();
+    let p = work.path();
+    mediagit(p, "alice").args(["init", "-q"]).assert().success();
+    mediagit(p, "alice")
+        .args(["remote", "add", "origin", &format!("{base}/locks-repo")])
+        .assert()
+        .success();
+
+    mediagit(p, "alice")
+        .args(["lock", "create", "hero.psd"])
+        .assert()
+        .success();
+
+    let home = TempDir::new().unwrap();
+    let anon = |c: &mut Command| {
+        c.env_remove("MEDIAGIT_AUTHOR_NAME")
+            .env_remove("MEDIAGIT_AUTHOR_EMAIL")
+            .env_remove("MEDIAGIT_TOKEN")
+            .env("MEDIAGIT_API_KEY", "k")
+            .env("MEDIAGIT_NO_KEYRING", "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path());
+    };
+    let mut c = mediagit(p, "x");
+    anon(&mut c);
+    let out = c
+        .args(["lock", "create", "other.psd"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    assert!(String::from_utf8_lossy(&out).contains("author identity is not configured"));
+
+    let mut c = mediagit(p, "x");
+    anon(&mut c);
+    c.args(["lock", "unlock", "hero.psd", "--force"])
+        .assert()
+        .success();
+    assert!(!locked_paths(p).contains("hero.psd"));
+}

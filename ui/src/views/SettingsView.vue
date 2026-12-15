@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { identitySaved } from '@/lib/errorActions'
 import { SETTING_COPY } from '@/lib/settingCopy'
 import AlertDialog from '@/components/AlertDialog.vue'
 import Button from '@/components/Button.vue'
@@ -11,6 +12,7 @@ import SegmentedControl from '@/components/SegmentedControl.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import Textarea from '@/components/Textarea.vue'
 import TextField from '@/components/TextField.vue'
+import { api, toApiError, type PathStatus } from '@/api'
 import { primaryBar } from '@/stores/ops'
 import { useServerStore } from '@/stores/server'
 import SettingRow from './settings/SettingRow.vue'
@@ -33,6 +35,43 @@ const DENSITIES = [
 ]
 const theme = computed({ get: () => look.theme, set: (v: string) => (look.theme = v as Theme) })
 const density = computed({ get: () => look.density, set: (v: string) => (look.density = v as Density) })
+
+// Command line (macOS dmg and Linux AppImage only; the installers and the deb do it themselves) ----
+const cli = ref<PathStatus | null>(null)
+const cliBusy = ref(false)
+const cliError = ref('')
+onMounted(() => void Promise.resolve().then(() => api.pathStatus()).then((s) => (cli.value = s), () => {}))
+const CLI_LABEL = { missing: 'Add mediagit to PATH', linked: '', update: 'Update', broken: 'Repair', blocked: '' } as const
+const cliLabel = computed(() => (cli.value ? CLI_LABEL[cli.value.state] : ''))
+async function installCli() {
+  cliBusy.value = true
+  cliError.value = ''
+  try {
+    cli.value = await api.pathInstall()
+  } catch (e) {
+    const err = toApiError(e)
+    if (err.code !== 'cancelled') cliError.value = err.message
+  } finally {
+    cliBusy.value = false
+  }
+}
+
+// The name and email saved for every repository on this computer (`config list --global`).
+const userWide = ref<{ name: string | null; email: string | null } | null>(null)
+const loadUserWide = () =>
+  void Promise.resolve()
+    .then(() => api.configListGlobal())
+    .then((r) => {
+      const get = (k: string) => r?.entries?.find((e) => e.key === k)?.value ?? null
+      userWide.value = { name: get('author.name'), email: get('author.email') }
+    }, () => {})
+onMounted(loadUserWide)
+watch(identitySaved, loadUserWide)
+
+const userWideText = computed(() => {
+  const u = userWide.value
+  return u?.name || u?.email ? `${u.name ?? '(no name)'} <${u.email ?? 'no email'}>` : 'not set yet'
+})
 
 // Author ----------------------------------------------------------------
 const name = ref('')
@@ -136,6 +175,17 @@ const leaveGo = () => {
         <p class="muted">When Send or Get latest needs a stopped local server, start it instead of asking first. Kept on this computer only.</p>
       </section>
 
+      <section v-if="cli && cli.kind !== 'none'" class="card" aria-labelledby="cli-h" data-testid="command-line">
+        <h2 id="cli-h">Command line</h2>
+        <p v-if="cli.state === 'linked'" class="muted">The mediagit command is set up ({{ cli.link }}).</p>
+        <p v-else-if="cli.state === 'blocked'" class="muted">Something else is already at {{ cli.link }}, so it was left alone. Remove it to set up the mediagit command from this app.</p>
+        <p v-else class="muted">Lets you run mediagit from any terminal, using the version that came with this app.</p>
+        <p v-if="cli.state === 'broken'" class="muted">The existing link points to a file that is gone.</p>
+        <p v-if="cli.state !== 'blocked' && !cli.binDirOnPath" class="muted" data-testid="path-line">Add this line to your shell profile so terminals find it: <code>{{ cli.pathLine }}</code></p>
+        <p v-if="cliError" class="muted" role="alert">{{ cliError }}</p>
+        <Button v-if="cliLabel" variant="primary" :loading="cliBusy" @click="installCli">{{ cliLabel }}</Button>
+      </section>
+
       <section class="card" aria-labelledby="id-h" data-testid="identity">
         <h2 id="id-h">Your name on saved versions</h2>
         <div v-if="!rs.loaded && !rs.error"><SkeletonRows :count="2" /></div>
@@ -146,6 +196,9 @@ const leaveGo = () => {
           <p class="muted">Also used to recognise your file locks. If this computer sets MEDIAGIT_AUTHOR_NAME or MEDIAGIT_AUTHOR_EMAIL, those are used instead.</p>
           <Button type="submit" variant="primary" :disabled="!canSave" :loading="rs.busy && !rs.running">Save</Button>
         </form>
+        <p v-if="userWide" class="muted" data-testid="user-wide-identity">
+          For every repository on this computer: {{ userWideText }}. A repository's own name above wins.
+        </p>
       </section>
 
       <section class="card wide" aria-labelledby="cfg-h" data-testid="config">

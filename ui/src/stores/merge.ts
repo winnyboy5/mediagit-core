@@ -47,7 +47,11 @@ export const useMergeStore = defineStore('merge', () => {
 
   const isStopped = (r: MergeReport) => r.status === 'conflict'
 
+  /** Repeats the failed start or finish, for the button that fixes the error (such as the missing author). */
+  const retry = ref<(() => void) | undefined>()
+
   async function start(name: string, strategy: MergeStrategy, opts: MergeOpts = {}) {
+    retry.value = () => void start(name, strategy, opts)
     const oid = branches.list.find((b) => b.name === name)?.oid ?? null
     const r = await run(`Merge ${name}`, (root, report) => api.merge(root, name, strategy, opts, report), mergeSummary, isStopped)
     // A squash leaves no MERGE_HEAD, so there is nothing to Finish or Cancel: just show the report.
@@ -71,6 +75,7 @@ export const useMergeStore = defineStore('merge', () => {
 
   async function control(action: 'continue' | 'abort') {
     const label = action === 'continue' ? 'Finish merge' : 'Cancel merge'
+    retry.value = () => void control(action)
     const r = await run(label, (root, report) => api.mergeControl(root, action, report), mergeSummary, isStopped)
     if (r) apply(r.value, null, null)
     return !!r
@@ -88,5 +93,5 @@ export const useMergeStore = defineStore('merge', () => {
     },
   )
 
-  return { apply, active, conflicts, sideNames, theirsName, theirsOid, theirsCommit, last, resolved, canContinue, busy, error, running, start, resolve, continue: () => control('continue'), abort: () => control('abort') }
+  return { apply, active, conflicts, sideNames, theirsName, theirsOid, theirsCommit, last, resolved, canContinue, busy, error, running, retry, start, resolve, continue: () => control('continue'), abort: () => control('abort') }
 })

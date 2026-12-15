@@ -10,6 +10,9 @@ export interface ErrorAction {
 /** Set while the "name and email" form is wanted; `retry` repeats the failed op once it is saved. */
 export const identityRequest = shallowRef<{ retry?: () => void } | null>(null)
 
+/** Counts saves of the user-wide name and email, so Settings can reload the line it shows. */
+export const identitySaved = shallowRef(0)
+
 /** The open repo and branch as the error is raised: a toast outlives a repo switch, and the button must not publish another one. */
 const openBranch = () => import('@/stores/repo').then((m) => { const r = m.useRepoStore(); return { path: r.path, branch: r.status?.branch?.name } })
 const publishFrom = (was: ReturnType<typeof openBranch>) => async () => {

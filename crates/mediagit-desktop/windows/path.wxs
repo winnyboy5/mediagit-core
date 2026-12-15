@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSI: put the install dir at the front of the installing user's PATH (HKCU). Removing the product
+     removes only this entry (Permanent="no"). Matches the NSIS hook in installer-hooks.nsh. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- A ';' in the install dir would split into two PATH entries. -->
+    <Condition Message="MediaGit cannot be installed in a folder whose name contains a semicolon (;).">NOT (INSTALLDIR &gt;&lt; ";")</Condition>
+    <DirectoryRef Id="TARGETDIR">
+      <Component Id="MediaGitUserPath" Guid="*">
+        <RegistryValue Root="HKCU" Key="Software\MediaGit\Installer" Name="PathEntry" Type="integer" Value="1" KeyPath="yes" />
+        <Environment Id="MediaGitUserPathEntry" Name="PATH" Value="[INSTALLDIR]" Part="first" Action="set" System="no" Permanent="no" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

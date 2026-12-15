@@ -1668,6 +1668,7 @@ pub async fn repo_download_preview(
 }
 
 pub mod admin;
+pub mod path_install;
 pub mod server_admin;
 pub mod views_a;
 pub mod views_b;

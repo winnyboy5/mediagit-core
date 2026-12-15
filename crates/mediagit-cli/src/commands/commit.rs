@@ -319,12 +319,9 @@ impl CommitCmd {
             .context("Failed to write tree object")?;
 
         // Create commit signature
-        // Priority: --author CLI flag > MEDIAGIT_AUTHOR_NAME / MEDIAGIT_AUTHOR_EMAIL
-        // > config.toml [author] > $USER > defaults
-        let config = mediagit_config::Config::load(&repo_root)
-            .await
-            .unwrap_or_default();
-
+        // Priority: --author, then MEDIAGIT_AUTHOR_NAME / _EMAIL, then repo
+        // config.toml [author], then user-wide ~/.mediagitconfig [author]
+        // (see crate::author). Never guessed.
         // UX-6: refuse to author a commit as nobody.
         //
         // This used to fall back to `$USER`, then to the literal
@@ -337,53 +334,9 @@ impl CommitCmd {
         // The `$USER`-derived form is not a fix either: `alice@localhost` is a
         // fabricated address that *looks* real, which is worse in a history
         // than an honest refusal. Identity must be stated, not guessed.
-        let (author_name, author_email) = if let Some(author_str) = &self.author {
-            match (author_str.rfind('<'), author_str.rfind('>')) {
-                (Some(lt), Some(gt)) if gt > lt => {
-                    let name = author_str[..lt].trim().to_string();
-                    let email = author_str[lt + 1..gt].trim().to_string();
-                    if name.is_empty() || email.is_empty() {
-                        anyhow::bail!("--author must be \"Name <email>\"; got {author_str:?}");
-                    }
-                    (name, email)
-                }
-                _ => anyhow::bail!(
-                    "--author must be \"Name <email>\"; got {author_str:?}. \
-                        Refusing rather than recording a placeholder address."
-                ),
-            }
-        } else {
-            let name = std::env::var("MEDIAGIT_AUTHOR_NAME")
-                .ok()
-                .or_else(|| config.author.name.clone())
-                .filter(|n| !n.trim().is_empty());
-            let email = std::env::var("MEDIAGIT_AUTHOR_EMAIL")
-                .ok()
-                .or_else(|| config.author.email.clone())
-                .filter(|e| !e.trim().is_empty());
-
-            match (name, email) {
-                (Some(n), Some(e)) => (n, e),
-                // Coded so the desktop app can point to Settings instead of a
-                // generic failure.
-                _ => {
-                    return Err(crate::output::CodedError::new(
-                        "author_missing",
-                        "cannot commit: author identity is not configured.\n\n\
-                     Commit authorship cannot be changed afterwards, so MediaGit \
-                     will not guess it.\n\n\
-                     Set it once:\n\n\
-                     \x20\x20mediagit config set author.name \"Your Name\"\n\
-                     \x20\x20mediagit config set author.email you@example.com\n\n\
-                     or for a single command:\n\n\
-                     \x20\x20MEDIAGIT_AUTHOR_NAME=\"Your Name\" \
-                     MEDIAGIT_AUTHOR_EMAIL=\"you@example.com\" mediagit commit ...\n\n\
-                     or pass --author \"Your Name <you@example.com>\".",
-                    )
-                    .into());
-                }
-            }
-        };
+        let (author_name, author_email) =
+            super::super::author::resolve_author(&repo_root, self.author.as_deref(), "commit")
+                .await?;
 
         // Apply --signoff if requested (append after author identity is resolved)
         let message = if self.signoff {

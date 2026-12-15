@@ -270,8 +270,18 @@ The priority chain for author identity is:
 1. `--author "Name <email>"` CLI flag
 2. `MEDIAGIT_AUTHOR_NAME` / `MEDIAGIT_AUTHOR_EMAIL` env vars
 3. `[author]` section in `.mediagit/config.toml`
+4. `[author]` section in your user-wide `~/.mediagitconfig`
 
-`commit` stops with an error if name or email is still missing; set both with `mediagit config set author.name ...` and `author.email ...`.
+### "author identity is not configured" (`author_missing`)
+
+`commit`, `merge`, annotated `tag`, `revert` and the merge commit made by `pull` stop with this error when name or email is still missing. MediaGit does not guess from `$USER`. Set both once for every repository:
+
+```bash
+mediagit config set author.name "Your Name" --global
+mediagit config set author.email you@example.com --global
+```
+
+`lock create` and `unlock` raise it too (`unlock --force` needs no identity). In the desktop app, a dialog asks once for save, merge, tag, revert and lock, and stores the identity user-wide.
 
 Set your identity in config:
 

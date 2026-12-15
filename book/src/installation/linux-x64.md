@@ -85,6 +85,10 @@ sudo mv mediagit mediagit-server /usr/local/bin/
 mediagit --version
 ```
 
+## Desktop App
+
+The desktop `.deb` installs `/usr/bin/mediagit`. The AppImage does not touch your PATH: choose **Add mediagit to PATH** in the app's Settings, which copies the CLI to `~/.local/share/mediagit/bin` and links `~/.local/bin/mediagit`. See [Desktop App](../guides/desktop-app.md#installing).
+
 ## Post-Installation Setup
 
 ### Shell Completions

@@ -111,6 +111,15 @@ export interface LocalServerStatus {
   lan: boolean
 }
 
+/** The "add mediagit to PATH" command for the dmg and AppImage (path_install.rs). `none`: nothing to offer. */
+export interface PathStatus {
+  kind: 'none' | 'macos' | 'appimage'
+  state: 'missing' | 'linked' | 'update' | 'broken' | 'blocked'
+  link: string
+  binDirOnPath: boolean
+  pathLine: string | null
+}
+
 export type StorageKind = 'filesystem' | 's3' | 'gcs' | 'azure'
 
 /** Where a server keeps repository data. The secret fields travel in one call and are never kept. */

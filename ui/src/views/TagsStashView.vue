@@ -15,6 +15,7 @@ import ProgressBar from '@/components/ProgressBar.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import TagPill from '@/components/TagPill.vue'
 import TextField from '@/components/TextField.vue'
+import { errorAction } from '@/lib/errorActions'
 import { refNameError } from '@/lib/inspect'
 import { shortOid } from '@/lib/history'
 import { useFocusRefresh } from '@/lib/focusRefresh'
@@ -26,6 +27,7 @@ import { useTagsStashStore } from '@/stores/tagsStash'
 // Which half this page shows: Tags lives in History, Stash in Branches.
 const props = defineProps<{ only?: 'tags' | 'stash' }>()
 const ts = useTagsStashStore()
+const errAction = computed(() => (ts.actionError ? errorAction(ts.actionError.code, () => ts.retry?.()) : undefined))
 const repo = useRepoStore()
 // The shell already loads these for the section counts; do not ask twice while that is in flight.
 onMounted(() => !ts.loading && void ts.refresh())
@@ -170,6 +172,7 @@ const when = (iso: string) => (Number.isNaN(Date.parse(iso)) ? '' : timeAgo(Date
 
     <div v-if="ts.actionError" class="banner" role="alert">
       <span>{{ ts.actionError.message }}</span>
+      <Button v-if="errAction" size="sm" variant="primary" @click="errAction.run()">{{ errAction.label }}</Button>
       <Button size="sm" variant="ghost" @click="ts.actionError = null">Dismiss</Button>
     </div>
 

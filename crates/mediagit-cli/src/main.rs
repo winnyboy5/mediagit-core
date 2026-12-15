@@ -3,6 +3,7 @@
 
 #![allow(missing_docs)] // binary crate — documentation is in book/ not rustdoc
 
+mod author;
 mod auto_gc;
 mod chunks_lock;
 mod commands;

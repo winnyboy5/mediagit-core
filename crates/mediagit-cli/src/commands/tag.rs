@@ -336,7 +336,7 @@ impl TagCmd {
         let storage = create_storage_backend(repo_path).await?;
         let odb = ObjectDatabase::with_smart_compression(storage, 1000);
 
-        let (tagger_name, tagger_email) = self.resolve_tagger(repo_path, opts).await;
+        let (tagger_name, tagger_email) = self.resolve_tagger(repo_path, opts).await?;
         let tagger = Signature::now(tagger_name, tagger_email);
 
         // `commit_oid` is usually a real commit, but `tag create newtag
@@ -374,38 +374,18 @@ impl TagCmd {
         Ok(())
     }
 
-    /// Resolve the tagger identity for an annotated tag.
-    /// Priority: `--tagger`/`--email` flags > `MEDIAGIT_AUTHOR_NAME` /
-    /// `MEDIAGIT_AUTHOR_EMAIL` >
-    /// `config.toml [author]` > `$USER` > defaults. Mirrors `commit`'s
-    /// author-resolution precedence.
+    /// Resolve the tagger identity for an annotated tag: `--tagger`/`--email`
+    /// per field, then the shared resolution in [`crate::author`]. Never guessed.
     async fn resolve_tagger(
         &self,
         repo_path: &std::path::Path,
         opts: &CreateOpts,
-    ) -> (String, String) {
-        let config = mediagit_config::Config::load(repo_path)
-            .await
-            .unwrap_or_default();
-
-        let name = opts.tagger.clone().unwrap_or_else(|| {
-            std::env::var("MEDIAGIT_AUTHOR_NAME").unwrap_or_else(|_| {
-                config.author.name.clone().unwrap_or_else(|| {
-                    std::env::var("USER").unwrap_or_else(|_| "Unknown".to_string())
-                })
-            })
-        });
-        let email = opts.email.clone().unwrap_or_else(|| {
-            std::env::var("MEDIAGIT_AUTHOR_EMAIL").unwrap_or_else(|_| {
-                config.author.email.clone().unwrap_or_else(|| {
-                    std::env::var("USER")
-                        .map(|u| format!("{}@localhost", u))
-                        .unwrap_or_else(|_| "unknown@localhost".to_string())
-                })
-            })
-        });
-
-        (name, email)
+    ) -> Result<(String, String)> {
+        let (name, email) = super::super::author::configured_author(repo_path).await?;
+        match (opts.tagger.clone().or(name), opts.email.clone().or(email)) {
+            (Some(n), Some(e)) => Ok((n, e)),
+            _ => Err(super::super::author::author_missing("tag").into()),
+        }
     }
 
     /// List tags
@@ -890,6 +870,14 @@ mod tests {
         tokio::fs::create_dir_all(mediagit_dir.join("refs/heads"))
             .await
             .unwrap();
+
+        // Annotated tags need a stated identity (never guessed).
+        tokio::fs::write(
+            mediagit_dir.join("config.toml"),
+            "[author]\nname = \"Test User\"\nemail = \"test@example.com\"\n",
+        )
+        .await
+        .unwrap();
 
         // Create HEAD pointing to main
         let refdb = RefDatabase::new(&mediagit_dir);

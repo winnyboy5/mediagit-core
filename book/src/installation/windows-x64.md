@@ -48,6 +48,10 @@ if ($userPath -notlike "*$dest*") {
 mediagit --version
 ```
 
+## Desktop App
+
+The desktop app's NSIS installer and MSI add their install folder to the front of your user PATH, so `mediagit` works in a new terminal. Uninstalling removes only that entry. See [Desktop App](../guides/desktop-app.md#installing).
+
 ## Post-Installation Setup
 
 ### PowerShell Completions

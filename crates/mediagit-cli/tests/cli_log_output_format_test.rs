@@ -151,3 +151,31 @@ fn an_unknown_format_is_refused_rather_than_ignored() {
         .failure()
         .stderr(predicates::str::contains("jsn"));
 }
+
+/// #130: piped human logs carry no ANSI escapes and no `at path\file.rs:NNN`
+/// source locations.
+#[test]
+fn piped_human_logs_have_no_ansi_and_no_source_paths() {
+    let dir = TempDir::new().unwrap();
+    init_repo(dir.path());
+
+    let out = mediagit()
+        .arg("status")
+        .current_dir(dir.path())
+        .assert()
+        .success()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(out).unwrap();
+
+    assert!(!stderr.trim().is_empty(), "no log lines were captured");
+    assert!(
+        !stderr.contains('\x1b'),
+        "ANSI escapes in piped output:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains(".rs:"),
+        "source locations in output:\n{stderr}"
+    );
+}

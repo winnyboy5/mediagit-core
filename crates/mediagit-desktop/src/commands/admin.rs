@@ -413,6 +413,18 @@ fn config_set_cmd(key: &str, value: String, secret: bool) -> Result<SecretCmd, E
     Ok(SecretCmd::plain(argv))
 }
 
+/// `config set --global -- <key> <value>`: the user-wide file holds only the author identity, so
+/// any other key is refused here as the CLI refuses it.
+fn config_set_global_cmd(key: &str, value: String) -> Result<SecretCmd, EngineError> {
+    if !matches!(key, "author.name" | "author.email") {
+        return Err(invalid("setting", key));
+    }
+    let cmd = config_set_cmd(key, value, false)?;
+    let mut argv = cmd.argv;
+    argv.insert(2, "--global".into());
+    Ok(SecretCmd::plain(argv))
+}
+
 fn config_unset_argv(key: &str) -> Result<Vec<String>, EngineError> {
     config_key_ok(key)?;
     Ok(vec![
@@ -773,6 +785,24 @@ pub async fn config_set(
     let repo = repo_path(&repo)?;
     let cmd = config_set_cmd(&key, value, secret)?;
     queues.write(&repo, run(&engine, Some(&repo), &cmd)).await
+}
+
+/// Sets the user-wide author name or email (no repo needed).
+#[tauri::command]
+pub async fn config_set_global(
+    engine: tauri::State<'_, Engine>,
+    key: String,
+    value: String,
+) -> Result<Value, EngineError> {
+    let cmd = config_set_global_cmd(&key, value)?;
+    run(&engine, None, &cmd).await
+}
+
+/// The user-wide author name and email (`config list --global`); no repo needed.
+#[tauri::command]
+pub async fn config_list_global(engine: tauri::State<'_, Engine>) -> Result<Value, EngineError> {
+    let cmd = SecretCmd::plain(vec!["config".into(), "list".into(), "--global".into()]);
+    run(&engine, None, &cmd).await
 }
 
 /// Every setting the CLI knows: key, type, default, documentation, allowed values, secret or not.
@@ -1457,6 +1487,40 @@ mod tests {
         }
         assert!(bad(config_set_cmd("author.name", String::new(), false)));
         assert!(bad(config_set_cmd("author.name", "a\nb".into(), false)));
+    }
+
+    #[test]
+    fn config_set_global_takes_only_the_author_keys() {
+        assert_eq!(
+            config_set_global_cmd("author.email", "me@x.example".into())
+                .unwrap()
+                .argv,
+            [
+                "config",
+                "set",
+                "--global",
+                "--",
+                "author.email",
+                "me@x.example"
+            ]
+        );
+        assert_eq!(
+            config_set_global_cmd("author.name", "-Mira".into())
+                .unwrap()
+                .argv,
+            ["config", "set", "--global", "--", "author.name", "-Mira"]
+        );
+        for k in [
+            "storage.region",
+            "author.name.x",
+            "--global",
+            "",
+            "remotes.origin.url",
+        ] {
+            assert!(bad(config_set_global_cmd(k, "v".into())), "{k}");
+        }
+        assert!(bad(config_set_global_cmd("author.name", String::new())));
+        assert!(bad(config_set_global_cmd("author.name", "a\nb".into())));
     }
 
     #[test]

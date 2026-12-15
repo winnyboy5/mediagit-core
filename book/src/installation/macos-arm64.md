@@ -48,6 +48,10 @@ xattr -d com.apple.quarantine /usr/local/bin/mediagit
 # System Settings → Privacy & Security → Security → "Allow Anyway"
 ```
 
+## Desktop App
+
+The `.dmg` does not touch your PATH. Choose **Add mediagit to PATH** in the app's Settings (after moving the app to `/Applications`) to link `/usr/local/bin/mediagit` (macOS asks for an administrator password). See [Desktop App](../guides/desktop-app.md#installing).
+
 ## Post-Installation Setup
 
 ### Shell Completions

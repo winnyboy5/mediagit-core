@@ -142,27 +142,11 @@ pub(crate) fn short_branch(head_target: &Option<String>) -> String {
         .to_string()
 }
 
-/// Who a merge commit is by: MEDIAGIT_AUTHOR_NAME / MEDIAGIT_AUTHOR_EMAIL,
-/// then config.toml `[author]`, then $USER.
-pub(crate) async fn merge_signature(repo_root: &std::path::Path) -> Signature {
-    let config = mediagit_config::Config::load(repo_root)
-        .await
-        .unwrap_or_default();
-    let name = std::env::var("MEDIAGIT_AUTHOR_NAME").unwrap_or_else(|_| {
-        config
-            .author
-            .name
-            .clone()
-            .unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "Unknown".to_string()))
-    });
-    let email = std::env::var("MEDIAGIT_AUTHOR_EMAIL").unwrap_or_else(|_| {
-        config
-            .author
-            .email
-            .clone()
-            .unwrap_or_else(|| "unknown@localhost".to_string())
-    });
-    Signature::now(name, email)
+/// Who a merge commit is by: see [`crate::author`]. Never guessed; refuses
+/// with `author_missing` when no identity is configured.
+pub(crate) async fn merge_signature(repo_root: &std::path::Path) -> Result<Signature> {
+    let (name, email) = super::super::author::resolve_author(repo_root, None, "merge").await?;
+    Ok(Signature::now(name, email))
 }
 
 impl MergeCmd {
@@ -307,7 +291,7 @@ impl MergeCmd {
                 // using their tree rather than fast-forwarding, so the branch history
                 // is collapsed into one commit.
                 let their_commit = Commit::read(&odb, &their_oid).await?;
-                let signature = merge_signature(&repo_root).await;
+                let signature = merge_signature(&repo_root).await?;
                 let message = self.message.clone().unwrap_or_else(|| {
                     format!(
                         "Squash merge branch '{}' into {}",
@@ -440,7 +424,7 @@ impl MergeCmd {
         let mut merged_oid = None;
         if !self.no_commit {
             let tree_oid = result.tree_oid.context("No merged tree created")?;
-            let signature = merge_signature(&repo_root).await;
+            let signature = merge_signature(&repo_root).await?;
 
             // Verify both parent commits exist in the object database
             // This prevents creating merge commits with invalid parent references
@@ -717,7 +701,7 @@ impl MergeCmd {
             .tree;
         let tree_oid = mediagit_versioning::tree_with_index(&odb, &head_tree, &index).await?;
 
-        let signature = merge_signature(&repo_root).await;
+        let signature = merge_signature(&repo_root).await?;
 
         let commit = mediagit_versioning::Commit {
             tree: tree_oid,

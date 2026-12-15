@@ -50,7 +50,7 @@ const verbs: { kind: TransferKind; label: string; hint: string; icon: typeof Dow
   { kind: 'push', label: 'Send', hint: 'Share your saved versions (push)', icon: Upload },
 ]
 const fetchVerb = verbs[0]!
-const errAction = computed(() => (sync.actionError ? errorAction(sync.actionError.code) : undefined))
+const errAction = computed(() => (sync.actionError ? errorAction(sync.actionError.code, () => sync.retry?.()) : undefined))
 // Same words as the header button: a branch with no upstream is published, not just sent.
 const pushLabel = computed(() => (branch.value?.name && !branch.value.detached && !up.value ? 'Publish' : 'Send'))
 

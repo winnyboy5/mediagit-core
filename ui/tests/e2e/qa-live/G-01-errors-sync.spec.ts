@@ -150,8 +150,14 @@ async function dropServers(page: Page, rec: Recorder) {
 
 test('G-01a Missing author: the identity form opens, the save then goes through', async () => {
   // The app has to run without MEDIAGIT_AUTHOR_*: the harness sets them for every other case.
+  // The dialog stores the identity user-wide (~/.mediagitconfig, #128), so point the
+  // app at a throwaway home: the real user's home is never written.
+  const home = join(WORK, 'G-01a-home')
+  rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
   await quitApp()
-  await launchApp({}, ['MEDIAGIT_AUTHOR_NAME', 'MEDIAGIT_AUTHOR_EMAIL'])
+  // HOME only: the CLI reads HOME before USERPROFILE, and moving USERPROFILE
+  // breaks the app's own log-folder lookup on Windows (plugin `log`: unknown path).
+  await launchApp({ HOME: home }, ['MEDIAGIT_AUTHOR_NAME', 'MEDIAGIT_AUTHOR_EMAIL'])
   const rec = await Recorder.start('G-01a', 'author-missing', { gui: true })
   const page = rec.page!
   const k = kit(rec, workDir('G-01a'))
@@ -193,8 +199,11 @@ test('G-01a Missing author: the identity form opens, the save then goes through'
     await page.waitForTimeout(1500)
     const commits = await k.log()
     rec.check(commits.length === 1 && commits[0]!.summary.includes('First version'), 'the save was retried by itself and one version exists', JSON.stringify(commits.map((c) => c.summary)))
-    const cfg = readFileSync(join(k.repo, '.mediagit', 'config.toml'), 'utf8')
-    rec.check(cfg.includes(NAME) && cfg.includes(MAIL), 'name and email are in the repository config', flat(cfg).slice(0, 300))
+    const userCfg = join(home, '.mediagitconfig')
+    const cfg = existsSync(userCfg) ? readFileSync(userCfg, 'utf8') : ''
+    rec.check(cfg.includes(NAME) && cfg.includes(MAIL), 'name and email are in the user-wide config', flat(cfg).slice(0, 300))
+    const repoCfg = readFileSync(join(k.repo, '.mediagit', 'config.toml'), 'utf8')
+    rec.check(!repoCfg.includes(MAIL), 'the repository config is left alone', flat(repoCfg).slice(0, 300))
     rec.note(`after the retry: ${await alerts(page)}`)
     await settle(page)
     await intCheck(rec, k.repo)

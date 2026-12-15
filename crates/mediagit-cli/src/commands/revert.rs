@@ -75,6 +75,12 @@ pub struct RevertReport {
     pub conflicts: Vec<String>,
 }
 
+/// Who a revert commit is by: the shared resolver, `author_missing` when unset.
+async fn revert_signature(repo_root: &Path) -> Result<Signature> {
+    let (name, email) = super::super::author::resolve_author(repo_root, None, "revert").await?;
+    Ok(Signature::now(name, email))
+}
+
 fn revert_report(action: &str, status: &str, commits: Vec<String>) -> RevertReport {
     RevertReport {
         action: action.into(),
@@ -332,6 +338,7 @@ impl RevertCmd {
         commit_oid: &Oid,
         onto: Option<Oid>,
     ) -> Result<Oid> {
+        let sig = revert_signature(repo_root).await?;
         let commit = Commit::read(odb, commit_oid)
             .await
             .with_context(|| "Failed to read commit to revert")?;
@@ -462,13 +469,8 @@ impl RevertCmd {
                 .into());
             }
 
-            let revert_commit = Commit::with_parents(
-                new_tree_oid,
-                vec![head_oid],
-                Signature::now("MediaGit".to_string(), "mediagit@local".to_string()),
-                Signature::now("MediaGit".to_string(), "mediagit@local".to_string()),
-                message,
-            );
+            let revert_commit =
+                Commit::with_parents(new_tree_oid, vec![head_oid], sig.clone(), sig, message);
 
             let new_commit_oid = revert_commit.write(odb).await?;
 
@@ -526,8 +528,8 @@ impl RevertCmd {
             let temp_commit = Commit::with_parents(
                 new_tree_oid,
                 vec![head_oid],
-                Signature::now("MediaGit".to_string(), "mediagit@local".to_string()),
-                Signature::now("MediaGit".to_string(), "mediagit@local".to_string()),
+                sig.clone(),
+                sig,
                 "revert (no-commit)".to_string(),
             );
             let temp_oid = temp_commit.write(odb).await?;
@@ -642,6 +644,7 @@ impl RevertCmd {
         refs: &RefDatabase,
         state: &RevertState,
     ) -> Result<Oid> {
+        let sig = revert_signature(repo_root).await?;
         let revert_oid = Oid::from_hex(&state.commits[state.current_index])?;
         let revert_commit = Commit::read(odb, &revert_oid).await?;
 
@@ -671,13 +674,7 @@ impl RevertCmd {
             )
         });
 
-        let new_commit = Commit::with_parents(
-            tree_oid,
-            vec![head_oid],
-            Signature::now("MediaGit".to_string(), "mediagit@local".to_string()),
-            Signature::now("MediaGit".to_string(), "mediagit@local".to_string()),
-            message,
-        );
+        let new_commit = Commit::with_parents(tree_oid, vec![head_oid], sig.clone(), sig, message);
 
         let new_commit_oid = new_commit.write(odb).await?;
 

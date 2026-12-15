@@ -339,7 +339,7 @@ pub enum ConfigSubcommand {
     /// Remove a value, restoring the default
     Unset(UnsetOpts),
     /// List every settable key and its current value
-    List,
+    List(ListOpts),
     /// Describe every settable key: type, default, documentation
     Schema,
 }
@@ -349,6 +349,10 @@ pub struct GetOpts {
     /// Key, e.g. author.email
     #[arg(value_name = "KEY")]
     pub key: String,
+    /// Use the user-wide `~/.mediagitconfig` (only author.name and
+    /// author.email) instead of this repository's config
+    #[arg(long)]
+    pub global: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -360,6 +364,10 @@ pub struct SetOpts {
     /// from stdin (`--secret-stdin`), otherwise you are prompted.
     #[arg(value_name = "VALUE")]
     pub value: Option<String>,
+    /// Use the user-wide `~/.mediagitconfig` (only author.name and
+    /// author.email) instead of this repository's config
+    #[arg(long)]
+    pub global: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -367,12 +375,33 @@ pub struct UnsetOpts {
     /// Key, e.g. performance.upload_concurrency
     #[arg(value_name = "KEY")]
     pub key: String,
+    /// Use the user-wide `~/.mediagitconfig` (only author.name and
+    /// author.email) instead of this repository's config
+    #[arg(long)]
+    pub global: bool,
+}
+
+#[derive(Parser, Debug)]
+pub struct ListOpts {
+    /// Use the user-wide `~/.mediagitconfig` (only author.name and
+    /// author.email) instead of this repository's config
+    #[arg(long)]
+    pub global: bool,
 }
 
 impl ConfigCmd {
     pub async fn execute(&self) -> Result<()> {
         if matches!(self.subcommand, ConfigSubcommand::Schema) {
             return schema_command();
+        }
+        match &self.subcommand {
+            ConfigSubcommand::Get(o) if o.global => return global_command("get", &o.key, None),
+            ConfigSubcommand::Set(o) if o.global => {
+                return global_command("set", &o.key, Some(o.value.as_deref()));
+            }
+            ConfigSubcommand::Unset(o) if o.global => return global_unset(&o.key),
+            ConfigSubcommand::List(o) if o.global => return global_list(),
+            _ => {}
         }
         let repo_root = find_repo_root()?;
         // A config that cannot be loaded is reported, not edited around.
@@ -382,7 +411,7 @@ impl ConfigCmd {
 
         match &self.subcommand {
             ConfigSubcommand::Schema => unreachable!("handled above"),
-            ConfigSubcommand::List => {
+            ConfigSubcommand::List(_) => {
                 let entries = list_entries(&doc);
                 if output::machine_mode() {
                     return output::emit_ok(&ConfigReport {
@@ -427,8 +456,7 @@ impl ConfigCmd {
                 let raw = value_for_set(spec, opts)?;
                 let item = coerce(spec, raw.trim())?;
                 store_value(&cfg, &mut doc, spec, &segs, item, raw.trim())?;
-                commit_doc(&repo_root, &path, &doc)
-                    .with_context(|| format!("Failed to save {}", opts.key))?;
+                commit_doc(&path, &doc).with_context(|| format!("Failed to save {}", opts.key))?;
                 let shown = shown_value(spec, Some(raw.trim().to_string()));
                 if output::machine_mode() {
                     return output::emit_ok(&ConfigReport {
@@ -452,8 +480,7 @@ impl ConfigCmd {
             ConfigSubcommand::Unset(opts) => {
                 let (spec, segs) = lookup(&opts.key)?;
                 clear_value(&cfg, &mut doc, spec, &segs);
-                commit_doc(&repo_root, &path, &doc)
-                    .with_context(|| format!("Failed to save {}", opts.key))?;
+                commit_doc(&path, &doc).with_context(|| format!("Failed to save {}", opts.key))?;
                 if output::machine_mode() {
                     return output::emit_ok(&ConfigReport {
                         action: "unset".into(),
@@ -469,6 +496,108 @@ impl ConfigCmd {
             }
         }
     }
+}
+
+const GLOBAL_KEYS: [&str; 2] = ["author.name", "author.email"];
+
+fn global_key(key: &str) -> Result<()> {
+    if !GLOBAL_KEYS.contains(&key) {
+        return Err(output::CodedError::new(
+            "invalid_args",
+            format!("--global supports only author.name and author.email; got {key:?}"),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn global_path() -> Result<std::path::PathBuf> {
+    mediagit_config::user::user_config_path()
+        .ok_or_else(|| anyhow::anyhow!("cannot find the home directory (HOME / USERPROFILE)"))
+}
+
+/// `config unset --global`. Removes the key only; an empty `[author]` is left
+/// in the file (simplest: no file deletion, no table pruning).
+fn global_unset(key: &str) -> Result<()> {
+    global_key(key)?;
+    let path = global_path()?;
+    let mut doc = read_doc(&path)?;
+    let segs: Vec<String> = key.split('.').map(str::to_string).collect();
+    remove_item(&mut doc, &segs);
+    commit_doc(&path, &doc).with_context(|| format!("Failed to save {key}"))?;
+    if output::machine_mode() {
+        return output::emit_ok(&ConfigReport {
+            action: "unset".into(),
+            entries: vec![ConfigEntry {
+                key: key.to_string(),
+                value: None,
+                secret: false,
+            }],
+        });
+    }
+    println!("{} {key} unset (user-wide)", style("✓").green().bold());
+    Ok(())
+}
+
+/// `config list --global`: just the author keys.
+fn global_list() -> Result<()> {
+    let doc = read_doc(&global_path()?)?;
+    let entries: Vec<ConfigEntry> = GLOBAL_KEYS
+        .iter()
+        .map(|k| ConfigEntry {
+            key: k.to_string(),
+            value: read_value(&doc, &k.split('.').map(str::to_string).collect::<Vec<_>>()),
+            secret: false,
+        })
+        .collect();
+    if output::machine_mode() {
+        return output::emit_ok(&ConfigReport {
+            action: "list".into(),
+            entries,
+        });
+    }
+    for e in &entries {
+        println!("{:<44} {}", e.key, e.value.as_deref().unwrap_or("(unset)"));
+    }
+    Ok(())
+}
+
+/// `config get|set --global`: the user-wide file holds only `[author]`.
+fn global_command(action: &str, key: &str, set: Option<Option<&str>>) -> Result<()> {
+    global_key(key)?;
+    let path = global_path()?;
+    let (spec, segs) = lookup(key)?;
+    let mut doc = read_doc(&path)?;
+    let value = match set {
+        None => read_value(&doc, &segs),
+        Some(v) => {
+            let raw = v.ok_or_else(|| anyhow::anyhow!("a value is required for {key}"))?;
+            let item = coerce(spec, raw.trim())?;
+            set_item(&mut doc, &segs, item)?;
+            commit_doc(&path, &doc).with_context(|| format!("Failed to save {key}"))?;
+            Some(raw.trim().to_string())
+        }
+    };
+    if output::machine_mode() {
+        return output::emit_ok(&ConfigReport {
+            action: action.into(),
+            entries: vec![ConfigEntry {
+                key: key.to_string(),
+                value,
+                secret: false,
+            }],
+        });
+    }
+    match (set, value) {
+        (Some(_), v) => println!(
+            "{} {key} = {} (user-wide)",
+            style("✓").green().bold(),
+            v.unwrap_or_default()
+        ),
+        (None, Some(v)) => println!("{v}"),
+        (None, None) => anyhow::bail!("{key} is not set"),
+    }
+    Ok(())
 }
 
 fn schema_command() -> Result<()> {
@@ -777,15 +906,19 @@ fn list_entries(doc: &DocumentMut) -> Vec<ConfigEntry> {
 
 /// Validate the edited text as a real `Config`, then replace the file
 /// atomically. On any error the file is untouched.
-fn commit_doc(repo_root: &Path, path: &Path, doc: &DocumentMut) -> Result<()> {
+fn commit_doc(path: &Path, doc: &DocumentMut) -> Result<()> {
     let text = unmask_big_ints(&doc.to_string());
     ConfigLoader::new()
         .load_from_string(&text, ConfigFormat::Toml)
         .map_err(|e| anyhow::anyhow!("that change makes config.toml invalid: {e}"))?;
-    let dir = repo_root.join(".mediagit");
-    std::fs::create_dir_all(&dir)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = path.with_file_name(format!(
-        "config.toml.{}.{:?}.tmp",
+        "{}.{}.{:?}.tmp",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("config"),
         std::process::id(),
         std::thread::current().id()
     ));
@@ -949,12 +1082,12 @@ mod tests {
         // A token without the remote's required url cannot become a `Config`.
         let mut d = read_doc(&path).unwrap();
         set(&mut d, "remotes.origin.token", "t").unwrap();
-        assert!(commit_doc(root, &path, &d).is_err());
+        assert!(commit_doc(&path, &d).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 
         let mut d = read_doc(&path).unwrap();
         set(&mut d, "author.name", "B").unwrap();
-        commit_doc(root, &path, &d).unwrap();
+        commit_doc(&path, &d).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("\"B\""));
     }
 
@@ -1055,7 +1188,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join(".mediagit/config.toml");
-        commit_doc(tmp.path(), &path, &doc("")).unwrap();
+        commit_doc(&path, &doc("")).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }

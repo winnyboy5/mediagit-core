@@ -81,12 +81,16 @@ export const useTagsStashStore = defineStore('tagsStash', () => {
     await refresh()
   })
 
-  const createTag = (name: string, options: TagOptions = {}) =>
-    run(
+  /** Repeats the failed tag, for the button that fixes the error (such as the missing author). */
+  const retry = ref<(() => void) | undefined>()
+  const createTag = (name: string, options: TagOptions = {}) => {
+    retry.value = () => void createTag(name, options)
+    return run(
       `Create tag ${name}`,
       (root) => api.tagCreate(root, name, { ...options, message: options.message?.trim() || null }),
       () => (options.force ? `Replaced tag ${name}` : options.commit ? `Tagged ${name}` : `Tagged the latest version ${name}`),
     )
+  }
   const deleteTag = (name: string) =>
     run(`Delete tag ${name}`, (root) => api.tagDelete(root, name), (r) => (r.missing.length ? 'Tag was already gone' : `Deleted tag ${name}`))
 
@@ -161,7 +165,7 @@ export const useTagsStashStore = defineStore('tagsStash', () => {
   )
 
   return {
-    tags, stashes, tagsLoaded, stashLoaded, loading, tagsError, stashError, filter, detail, actionError, busy, running,
+    tags, stashes, tagsLoaded, stashLoaded, loading, tagsError, stashError, filter, detail, actionError, retry, busy, running,
     refresh, createTag, deleteTag, showTag, verifyTag, closeTag, save, apply, pop, drop, clear, showStash,
   }
 })

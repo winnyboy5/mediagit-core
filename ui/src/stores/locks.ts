@@ -74,7 +74,11 @@ export const useLocksStore = defineStore('locks', () => {
     }
   }
 
+  /** Repeats the failed lock, for the button that fixes the error (such as the missing author). */
+  const retry = ref<(() => void) | undefined>()
+
   async function lock(path: string, owner?: string) {
+    retry.value = () => void lock(path, owner)
     return act(`lock:${path}`, `Lock ${path}`, async (root) => {
       const made = await api.lockCreate(root, path, owner?.trim() || undefined, remote.value ?? undefined)
       me.value = made.owner
@@ -97,5 +101,5 @@ export const useLocksStore = defineStore('locks', () => {
     },
   )
 
-  return { locks, byPath, names, isMine, loaded, loading, error, actionError, busy, me, remote, refresh, lock, unlock }
+  return { locks, byPath, names, isMine, loaded, loading, error, actionError, busy, me, remote, retry, refresh, lock, unlock }
 })

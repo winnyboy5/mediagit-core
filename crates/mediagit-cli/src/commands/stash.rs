@@ -474,6 +474,7 @@ impl StashCmd {
             .unwrap_or("WIP on branch")
             .to_string();
 
+        // Fixed on purpose: stash entries are local scratch, not history.
         let stash_signature = mediagit_versioning::Signature {
             name: "Stash".to_string(),
             email: "stash@mediagit.local".to_string(),

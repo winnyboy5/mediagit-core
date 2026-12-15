@@ -54,6 +54,7 @@ import type {
   HostedRepoActionReport,
   HostedReposReport,
   LocalServerStatus,
+  PathStatus,
   StorageOpts,
   StorageTestResult,
 } from './types'
@@ -478,6 +479,14 @@ export const api = {
   configList: (repo: string) => invoke<ConfigReport>('config_list', { repo }),
   /** `secret`: the value goes to the CLI privately (stdin) and is never shown again. */
   configSet: (repo: string, key: string, value: string, secret = false) => invoke<ConfigReport>('config_set', { repo, key, value, secret }),
+  /** User-wide author name or email (`config set --global`); needs no repository. */
+  configSetGlobal: (key: 'author.name' | 'author.email', value: string) => rawInvoke<ConfigReport>('config_set_global', { key, value }),
+  /** The user-wide author name and email (`config list --global`); needs no repository. */
+  configListGlobal: () => rawInvoke<ConfigReport>('config_list_global'),
+  /** Where "add mediagit to PATH" stands (macOS dmg and Linux AppImage; `kind: 'none'` elsewhere). */
+  pathStatus: () => rawInvoke<PathStatus>('path_status'),
+  /** Make or refresh the `mediagit` command; macOS asks for the administrator password. */
+  pathInstall: () => rawInvoke<PathStatus>('path_install'),
   /** Every setting the CLI knows (type, default, documentation, secret or not). Needs no repository. */
   configSchema: () => rawInvoke<ConfigSchemaReport>('config_schema'),
   configUnset: (repo: string, key: string) => invoke<ConfigReport>('config_unset', { repo, key }),

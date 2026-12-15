@@ -89,11 +89,11 @@ Written once at `mediagit init` / `clone`; not meant to be hand-edited.
 
 ## `[author]` — author identity
 
-Used when creating commits.
+Used when creating commits, merges, annotated tags and reverts. Can also be set user-wide in the single TOML file `~/.mediagitconfig` (home is `HOME`, then `USERPROFILE`) with `mediagit config set author.name "..." --global`.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `name` | string \| absent | absent | Display name on commits. `commit` refuses until both name and email are set (flag > `MEDIAGIT_AUTHOR_NAME` env var > `[author].name`); `tag`, `merge` and `lock` still fall back to `$USER`. |
+| `name` | string \| absent | absent | Display name on commits. `commit`, `merge`, annotated `tag`, `revert` and `pull`'s merge commit refuse with `author_missing` until both name and email are set (flag > `MEDIAGIT_AUTHOR_NAME` env var > repository `[author].name` > user-wide `[author].name`). `lock create` and `unlock` refuse too (`unlock --force` needs no identity). Nothing is guessed from `$USER`. |
 | `email` | string \| absent | absent | Email address on commits. |
 
 ## `[storage]` — storage backend
@@ -582,7 +582,7 @@ Where both an environment variable and a TOML key configure the same thing, **th
 | `MEDIAGIT_API_KEY` | unset | Client: API-key credential (`X-Api-Key` header), checked after `MEDIAGIT_TOKEN`. Mutually exclusive with it (the token wins). |
 | `MEDIAGIT_NO_KEYRING` | unset | Client: when set (any value), skips the OS-keychain credential tier entirely on both read and write. |
 | `MEDIAGIT_REPO` | unset | Client: repo root override, set internally by `-C <path>`/some multi-step commands (rebase, merge, stash, cherry-pick) to guard the working repo across `.await` points. Not generally meant to be set by hand. |
-| `MEDIAGIT_AUTHOR_NAME` | unset | Client: author name for new commits/locks/tags/merges. Precedence: `--author` flag > this env var > `[author].name` in config.toml. `commit` refuses without both name and email; `tag`, `merge` and `lock` still fall back to `$USER`. |
+| `MEDIAGIT_AUTHOR_NAME` | unset | Client: author name for new commits/locks/tags/merges. Precedence: `--author` flag > this env var > repository `[author].name` > user-wide `[author].name` (`~/.mediagitconfig`). `commit`, `merge`, annotated `tag` and `revert` refuse without both name and email (`author_missing`). |
 | `MEDIAGIT_AUTH_PERSIST` | on (any value except `"0"`) | Server: persist auth state (`users.jsonl`, `api_keys.jsonl`) to `auth_store_dir`. Set to `0` to force in-memory-only auth (no load, no save) — a persistence failure is otherwise a hard error. |
 | `MEDIAGIT_GRANTS_ENFORCE` | per-repo (repos with no grants recorded fall back to flat roles — backward-compat) | Server: enforce per-repo access grants. `0` disables enforcement everywhere (flat roles only). `strict` forces per-repo enforcement everywhere, including a repo with no grants recorded (denies rather than falling back). |
 | `MEDIAGIT_LOCKS_ENFORCE` | on (any value except `"0"`) | Server: enforce file-lock checks on push. Set to `0` to disable. |

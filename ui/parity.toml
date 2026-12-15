@@ -129,6 +129,9 @@ gui = "SettingsView"
 [arg."config get KEY"]
 excluded = "presentation only: the GUI renders this information itself"
 
+[arg."config get --global"]
+gui = "TODO:SettingsView"
+
 [cmd."config schema"]
 gui = "SettingsView"
 
@@ -141,13 +144,24 @@ gui = "SettingsView"
 [arg."config set VALUE"]
 gui = "SettingsView"
 
+# Reached from the ask-once identity dialog, which any view opens when a save,
+# merge, tag, revert or lock action returns author_missing.
+[arg."config set --global"]
+gui = "ChangesView/identity-dialog"
+
 [cmd."config unset"]
 gui = "SettingsView"
 
 [arg."config unset KEY"]
 gui = "SettingsView"
 
+[arg."config unset --global"]
+gui = "TODO:SettingsView"
+
 [cmd."config list"]
+gui = "SettingsView"
+
+[arg."config list --global"]
 gui = "SettingsView"
 
 [cmd."push"]

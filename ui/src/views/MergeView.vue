@@ -15,6 +15,7 @@ import TextField from '@/components/TextField.vue'
 import SkeletonRows from '@/components/SkeletonRows.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import type { MergeStrategy } from '@/api'
+import { errorAction } from '@/lib/errorActions'
 import { conflictReason, mergeResult, missingSide } from '@/lib/merge'
 import { useBranchesStore } from '@/stores/branches'
 import { useMergeStore } from '@/stores/merge'
@@ -24,6 +25,7 @@ const merge = useMergeStore()
 const branches = useBranchesStore()
 onMounted(() => void branches.refresh())
 
+const errAction = computed(() => (merge.error ? errorAction(merge.error.code, () => merge.retry?.()) : undefined))
 const firstLoad = computed(() => !branches.loaded && !branches.error)
 const bar = computed(() => (merge.running ? primaryBar(merge.running) : undefined))
 
@@ -86,6 +88,7 @@ const theirsMissing = computed(() => !merge.theirsCommit)
 
     <div v-if="merge.error" class="banner" role="alert">
       <span>{{ merge.error.message }}</span>
+      <Button v-if="errAction" size="sm" variant="primary" @click="errAction.run()">{{ errAction.label }}</Button>
       <Button size="sm" variant="ghost" @click="merge.error = null">Dismiss</Button>
     </div>
 

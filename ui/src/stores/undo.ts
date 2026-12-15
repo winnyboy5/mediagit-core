@@ -42,9 +42,13 @@ export const useUndoStore = defineStore('undo', () => {
     open.value = true
   }
 
+  /** Repeats the failed undo or continue, for the button that fixes the error (such as the missing author). */
+  const retry = ref<(() => void) | undefined>()
+
   async function confirm() {
     const p = pending.value
     if (!p) return false
+    retry.value = () => void confirm()
     open.value = false
     if (p.kind === 'reset') {
       const { mode } = p
@@ -113,6 +117,7 @@ export const useUndoStore = defineStore('undo', () => {
   }
 
   async function revertControl(action: 'continue' | 'abort' | 'skip') {
+    retry.value = () => void revertControl(action)
     const r = await run(
       action === 'abort' ? 'Abandon undo' : 'Continue undo',
       (root) => api.revertControl(root, action),
@@ -123,5 +128,5 @@ export const useUndoStore = defineStore('undo', () => {
     return !!r
   }
 
-  return { pending, open, busy, error, running, revertConflicts, discardFailed, ask, confirm, revertControl }
+  return { pending, open, busy, error, running, retry, revertConflicts, discardFailed, ask, confirm, revertControl }
 })

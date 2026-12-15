@@ -684,7 +684,7 @@ impl PullCmd {
 
                     // Create merge commit
                     if let Some(tree_oid) = merge_result.tree_oid {
-                        let author = super::merge::merge_signature(&repo_root).await;
+                        let author = super::merge::merge_signature(&repo_root).await?;
                         // Create merge commit with both parents (local HEAD and remote)
                         let merge_commit = Commit::with_parents(
                             tree_oid,

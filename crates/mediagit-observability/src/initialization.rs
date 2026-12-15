@@ -73,22 +73,18 @@ pub fn init_tracing_with_config(config: LogConfig) -> Result<(), LogError> {
                 .with_writer(get_writer(&config.output))
                 .with_target(config.include_targets)
                 .with_thread_ids(config.include_thread_ids)
-                .with_thread_names(true)
-                .with_span_events(FmtSpan::ACTIVE)
-                .pretty();
+                .with_thread_names(false)
+                .with_span_events(FmtSpan::ACTIVE);
+            // No `.pretty()`: it prints `at file:line` source locations, which
+            // are noise for a user. Colour only when the stream is a terminal.
+            let ansi = config.use_color && stream_is_terminal(&config.output);
 
-            if config.use_timestamps && config.use_color {
+            if config.use_timestamps {
                 registry
-                    .with(layer.with_timer(fmt::time::SystemTime).with_ansi(true))
+                    .with(layer.with_timer(fmt::time::SystemTime).with_ansi(ansi))
                     .init();
-            } else if config.use_timestamps {
-                registry
-                    .with(layer.with_timer(fmt::time::SystemTime).with_ansi(false))
-                    .init();
-            } else if config.use_color {
-                registry.with(layer.without_time().with_ansi(true)).init();
             } else {
-                registry.with(layer.without_time().with_ansi(false)).init();
+                registry.with(layer.without_time().with_ansi(ansi)).init();
             }
         }
         LogFormat::Full => {

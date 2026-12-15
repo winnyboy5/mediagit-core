@@ -54,6 +54,7 @@ pub mod error;
 pub mod loader;
 pub mod migration;
 pub mod schema;
+pub mod user;
 pub mod validation;
 
 // Re-export commonly used items

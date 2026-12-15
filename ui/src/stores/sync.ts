@@ -154,8 +154,12 @@ export const useSyncStore = defineStore('sync', () => {
   const confirmPushOpen = ref(false)
   const pushDeleteNeedsName = computed(() => form.push.delete && !form.push.refspecs.trim())
 
+  /** Repeats the failed transfer, for the button that fixes the error (such as the missing author after a pull merges). */
+  const retry = ref<(() => void) | undefined>()
+
   async function run(kind: TransferKind, confirmed = false, publish?: string) {
     if (!repo.path || working.value || server.gating) return false
+    retry.value = () => void run(kind, confirmed, publish)
     const root = repo.path
     const target = remote.value
     // Frozen now: the form may change while the transfer runs, and a retry repeats what was asked.
@@ -231,5 +235,5 @@ export const useSyncStore = defineStore('sync', () => {
     },
   )
 
-  return { remotes, remote, mainUrl, sendUrl, chosen, loaded, loading, error, actionError, stopped, active, busy, last, refresh, form, detail, pushNeedsConfirm, confirmPushOpen, pushDeleteNeedsName, addRemote, removeRemote, renameRemote, setRemoteUrl, showRemote, run, publish }
+  return { remotes, remote, mainUrl, sendUrl, chosen, loaded, loading, error, actionError, retry, stopped, active, busy, last, refresh, form, detail, pushNeedsConfirm, confirmPushOpen, pushDeleteNeedsName, addRemote, removeRemote, renameRemote, setRemoteUrl, showRemote, run, publish }
 })

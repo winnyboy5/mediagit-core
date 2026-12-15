@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- **User-wide author identity (#128).** `mediagit config set|get|list|unset --global`
+  stores `author.name` and `author.email` in `~/.mediagitconfig` (a single TOML file; home is `HOME`,
+  then `USERPROFILE`); other keys are refused. Precedence: `--author` flag >
+  `MEDIAGIT_AUTHOR_NAME`/`MEDIAGIT_AUTHOR_EMAIL` > repository config > user config.
+  The desktop app asks once when an identity is missing during save, merge or tag,
+  stores it user-wide, and retries. Settings shows the user-wide identity.
+- **`mediagit` on your PATH after installing the desktop app (#127).** The Windows NSIS
+  and MSI installers prepend the install folder to the user PATH (uninstall removes only
+  that entry). The `.deb` installs `/usr/bin/mediagit`. For the dmg and AppImage, Settings
+  has **Add mediagit to PATH** (macOS needs the app in `/Applications` first, then links `/usr/local/bin/mediagit` after an admin
+  prompt; the AppImage copies the CLI to `~/.local/share/mediagit/bin` and links
+  `~/.local/bin/mediagit`, with **Update** when the version drifts).
 - **Several local servers in the desktop app (up to 5).** Server list has
   **New local server…**, **Add server folder…**, **Find servers on this computer**
   (127.0.0.1, ports 3000-3099 and 8080-8099) and **Remove server…**. "Remove from
@@ -177,6 +189,15 @@ changes fix real bugs.
 
 ### Changed
 
+- **Behavior change: no more guessed author (#129).** `merge`, annotated `tag`, `revert`
+  and the merge commit made by `pull` no longer fall back to `$USER` or
+  `Unknown <unknown@localhost>`. Like `commit`, they refuse with `author_missing` until
+  an identity is set. `lock create` and `unlock` refuse
+  without an identity too (`unlock --force` needs none). `stash` keeps its fixed
+  internal signature. The desktop app offers the identity dialog for save, merge, tag,
+  revert and lock.
+- **Warnings in human output (#130):** WARN lines no longer show the source file and line,
+  and use colour only when the output is a terminal.
 - **Desktop app wording and labels** (IMP-009 to 105): sizes use decimal units (1 GB =
   1,000,000,000 bytes; the command line keeps GiB); rate and time left appear only after
   2 seconds and 1% of the bytes; New repository on a folder that already is one opens it;

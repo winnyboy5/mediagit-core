@@ -189,23 +189,20 @@ impl LockCmd {
         Some((client, credentials))
     }
 
-    /// Resolve the owner identity for a new lock: `--owner` >
-    /// `MEDIAGIT_AUTHOR_NAME` > `config.toml [author].name` > `$USER`.
+    /// Resolve the owner identity for a lock: `--owner`, then the shared
+    /// author resolution (name only). A no-auth server records this string, so
+    /// it is never guessed; `author_missing` when unset. (Whether the server
+    /// uses the string or the credential's principal cannot be told from here,
+    /// so an identity is required either way.)
     async fn resolve_owner(&self, explicit: Option<String>) -> Result<String> {
         if let Some(owner) = explicit {
             return Ok(owner);
         }
-        if let Ok(name) = std::env::var("MEDIAGIT_AUTHOR_NAME")
-            && !name.trim().is_empty()
-        {
-            return Ok(name);
-        }
         let repo_root = find_repo_root()?;
-        let config = mediagit_config::Config::load(&repo_root).await?;
-        if let Some(name) = config.author.name.clone() {
-            return Ok(name);
+        match super::super::author::configured_author(&repo_root).await?.0 {
+            Some(name) => Ok(name),
+            None => Err(super::super::author::author_missing("lock").into()),
         }
-        Ok(std::env::var("USER").unwrap_or_else(|_| "unknown".to_string()))
     }
 
     async fn create(&self, opts: &CreateOpts) -> Result<()> {
@@ -282,8 +279,16 @@ impl LockCmd {
                 .with_context(|| format!("No active lock found for '{}'", path))?
         };
 
-        let owner = self.resolve_owner(None).await?;
-        match client.delete_lock(&lock_id, opts.force, Some(&owner)).await {
+        // `--force` bypasses the server-side owner check, so it needs no identity.
+        let owner = if opts.force {
+            None
+        } else {
+            Some(self.resolve_owner(None).await?)
+        };
+        match client
+            .delete_lock(&lock_id, opts.force, owner.as_deref())
+            .await
+        {
             Ok(()) => {}
             Err(e) => match self.refresh_client_on_unauthorized(
                 &config,
@@ -296,7 +301,7 @@ impl LockCmd {
                     client = new_client;
                     credentials = new_creds;
                     client
-                        .delete_lock(&lock_id, opts.force, Some(&owner))
+                        .delete_lock(&lock_id, opts.force, owner.as_deref())
                         .await?
                 }
                 None => return Err(e),

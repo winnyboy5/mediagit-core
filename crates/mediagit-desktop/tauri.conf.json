@@ -26,6 +26,10 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "windows": {
+      "nsis": { "installerHooks": "installer-hooks.nsh" },
+      "wix": { "fragmentPaths": ["windows/path.wxs"], "componentRefs": ["MediaGitUserPath"] }
+    },
     "icon": ["icons/icon.ico", "icons/icon.icns", "icons/icon.png"]
   }
 }

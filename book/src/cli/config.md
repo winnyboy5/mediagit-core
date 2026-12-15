@@ -56,9 +56,23 @@ its Settings page from the same list.
 | `remotes.<name>.token` | Bearer token for the remote (secret) |
 | `remotes.<name>.api_key` | API key for the remote (secret) |
 
-`author.name` and `author.email` are the two `commit` requires; without them (or
-the equivalent command-line flag) it refuses rather than recording an empty
-identity.
+`author.name` and `author.email` are the two `commit`, `merge`, annotated `tag`
+and `revert` require; without them (or the equivalent command-line flag) they
+refuse with `author_missing` rather than recording an empty or guessed identity.
+
+### User-wide identity
+
+Add `--global` to `config set`, `get`, `list` or `unset` to use your user-wide
+file, `~/.mediagitconfig` (home is `HOME`, then `USERPROFILE`). `--global`
+accepts only `author.name` and `author.email`; any other key is refused.
+
+```bash
+mediagit config set author.name "Your Name" --global
+mediagit config set author.email you@example.com --global
+```
+
+Precedence: `--author` flag, then `MEDIAGIT_AUTHOR_NAME` / `MEDIAGIT_AUTHOR_EMAIL`,
+then the repository's config, then the user-wide config.
 
 Storage identity (the backend type, bucket, base path and prefix) and the
 repository's own identity fields are left out on purpose, because changing them

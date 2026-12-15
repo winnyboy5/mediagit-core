@@ -131,7 +131,7 @@ To work with a server run by someone else, pick it from the server list or add i
 
 ## Settings
 
-- **General**: theme (light, dark or follow the system), density, your author name and email, other repository settings, and sparse-checkout patterns. Each shows plain wording first; a "Not saved" marker appears until you save, and leaving with unsaved changes asks first.
+- **General**: theme (light, dark or follow the system), density, your author name and email for this repository (the user-wide identity in `~/.mediagitconfig` is shown below them and is set by the dialog that appears on your first save), other repository settings, and sparse-checkout patterns. Each shows plain wording first; a "Not saved" marker appears until you save, and leaving with unsaved changes asks first.
 - **Storage**: repository size and statistics (sizes here use decimal units, GB and MB; the command line shows GiB and MiB): how much space your versions use and how much is saved by compression and deduplication.
 - **Maintenance**: **Clean up** removes data no version needs; it asks for confirmation first because removed data cannot be recovered. **Check** looks for damaged or missing data. **Verify** runs a quick integrity check. Each shows a report and live progress, and if a check finds problems the report lists them.
 - **Security**: sign in to and out of a remote server, manage encryption keys, and unlock an encrypted repository. Creating a key shows a one-time recovery code in a dialog that stays open until you choose **I saved it**; the code is not stored anywhere else. The recovery row reads **Saved** or **Not set up**.
@@ -160,6 +160,14 @@ Release candidates are attached to the `desktop-v*` releases on GitHub:
 | Linux | `.deb` package and AppImage |
 
 Each one bundles the `mediagit` and `mediagit-server` programs, so nothing else is needed. The app only uses the bundled `mediagit`; it never looks for one on your `PATH`. Opening a second copy brings the first window to the front instead.
+
+To use `mediagit` in a terminal:
+
+- **Windows** (installer or MSI): the install folder is added to the front of your user PATH. Uninstalling removes only that entry. Open a new terminal afterwards.
+- **Linux `.deb`**: installs `/usr/bin/mediagit`.
+- **macOS `.dmg` and Linux AppImage**: choose **Add mediagit to PATH** in Settings. On macOS, move the app to `/Applications` first; this then links `/usr/local/bin/mediagit` after an administrator prompt. For the AppImage it copies the CLI to `~/.local/share/mediagit/bin` and links `~/.local/bin/mediagit`; the button reads **Update** when the app's version has moved on.
+
+When a save, merge, tag, revert or lock finds no name and email, the app asks once, stores them user-wide and retries.
 
 **These builds are not code-signed yet**, so your system will warn the first time you run them. The warnings are expected for a release candidate:
 

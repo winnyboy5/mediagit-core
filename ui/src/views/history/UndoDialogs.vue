@@ -11,6 +11,7 @@ import OptionCheck from '@/components/OptionCheck.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import TextField from '@/components/TextField.vue'
 import { formatBytes } from '@/components/format'
+import { errorAction } from '@/lib/errorActions'
 import { shortOid } from '@/lib/history'
 import { useHistoryStore } from '@/stores/history'
 import { primaryBar } from '@/stores/ops'
@@ -18,6 +19,7 @@ import { useRepoStore } from '@/stores/repo'
 import { useUndoStore } from '@/stores/undo'
 
 const undo = useUndoStore()
+const errAction = computed(() => (undo.error ? errorAction(undo.error.code, () => undo.retry?.()) : undefined))
 const history = useHistoryStore()
 const repo = useRepoStore()
 
@@ -96,6 +98,7 @@ const bar = computed(() => (undo.running ? primaryBar(undo.running) : undefined)
   <div class="undo">
     <div v-if="undo.error" class="banner" role="alert">
       <span>{{ undo.error.message }}</span>
+      <Button v-if="errAction" size="sm" variant="secondary" @click="errAction.run">{{ errAction.label }}</Button>
       <Button size="sm" variant="ghost" @click="undo.error = null">Dismiss</Button>
     </div>
 
