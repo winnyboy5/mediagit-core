@@ -3,8 +3,13 @@
      removes only this entry (Permanent="no"). Matches the NSIS hook in installer-hooks.nsh. -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
-    <!-- A ';' in the install dir would split into two PATH entries. -->
-    <Condition Message="MediaGit cannot be installed in a folder whose name contains a semicolon (;).">NOT (INSTALLDIR &gt;&lt; ";")</Condition>
+    <!-- A ';' in the install dir would split into two PATH entries. Checked in the execute sequence, not as a
+         launch condition: that runs after the folder dialog, so it sees a UI pick and a silent /qn INSTALLDIR=... alike.
+         Not on uninstall, so a folder an earlier build accepted can still be removed. -->
+    <CustomAction Id="MgRejectSemicolonDir" Error="MediaGit cannot be installed in a folder whose name contains a semicolon (;). Pick another folder." />
+    <InstallExecuteSequence>
+      <Custom Action="MgRejectSemicolonDir" After="CostFinalize">NOT (REMOVE="ALL") AND INSTALLDIR &gt;&lt; ";"</Custom>
+    </InstallExecuteSequence>
     <DirectoryRef Id="TARGETDIR">
       <Component Id="MediaGitUserPath" Guid="*">
         <RegistryValue Root="HKCU" Key="Software\MediaGit\Installer" Name="PathEntry" Type="integer" Value="1" KeyPath="yes" />

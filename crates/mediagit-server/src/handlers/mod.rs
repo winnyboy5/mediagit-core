@@ -869,22 +869,10 @@ async fn build_namespaced(
 
             // Resolve credentials_path: absolute, ~-prefixed, or relative to repo dir.
             // None means fall back to ADC (GOOGLE_APPLICATION_CREDENTIALS or metadata server).
-            let resolved_creds: Option<std::path::PathBuf> =
-                gcs_config.credentials_path.as_deref().map(|raw| {
-                    if let Some(rest) = raw.strip_prefix('~') {
-                        let home = std::env::var("HOME")
-                            .or_else(|_| std::env::var("USERPROFILE"))
-                            .unwrap_or_default();
-                        std::path::PathBuf::from(format!("{}{}", home, rest))
-                    } else {
-                        let p = std::path::Path::new(raw);
-                        if p.is_absolute() {
-                            p.to_path_buf()
-                        } else {
-                            repo_path.join(raw)
-                        }
-                    }
-                });
+            let resolved_creds: Option<std::path::PathBuf> = gcs_config
+                .credentials_path
+                .as_deref()
+                .map(|raw| expand_creds_path(raw, repo_path, home_from(|k| std::env::var_os(k))));
 
             // Thread the configured `prefix` through GcsConfig, same as the CLI
             // path (mediagit-cli/src/repo.rs) and the S3/Azure branches above —
@@ -1738,11 +1726,92 @@ async fn load_jsonl_index(
     Ok(())
 }
 
+/// GCS `credentials_path`: `~`-prefixed, absolute, or relative to the repo.
+/// `~` needs an absolute home (#157); without one the path is kept as written,
+/// so the error names the user's own path instead of a made-up `/k.json`.
+fn expand_creds_path(
+    raw: &str,
+    repo: &std::path::Path,
+    home: Option<std::path::PathBuf>,
+) -> std::path::PathBuf {
+    if let (Some(rest), Some(home)) = (raw.strip_prefix('~'), home) {
+        return home.join(rest.trim_start_matches(['/', '\\']));
+    }
+    let p = std::path::Path::new(raw);
+    if p.is_absolute() || raw.starts_with('~') {
+        p.to_path_buf()
+    } else {
+        repo.join(raw)
+    }
+}
+
+/// First absolute `HOME` / `USERPROFILE` value (a relative or empty one never counts).
+fn home_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std::path::PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(get)
+        .map(std::path::PathBuf::from)
+        .find(|p| p.is_absolute())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use mediagit_security::auth::middleware::AuthMethod;
+
+    /// #157: `~` needs an absolute home; without one the path stays as the user wrote it.
+    #[test]
+    fn gcs_tilde_path_needs_an_absolute_home() {
+        let repo = std::env::temp_dir().join("repo");
+        let home = std::env::temp_dir().join("home");
+        assert_eq!(
+            expand_creds_path("~/k.json", &repo, Some(home.clone())),
+            home.join("k.json")
+        );
+        assert_eq!(
+            expand_creds_path("~/k.json", &repo, None),
+            std::path::PathBuf::from("~/k.json")
+        );
+        assert_eq!(
+            expand_creds_path("k.json", &repo, None),
+            repo.join("k.json")
+        );
+        let abs = std::env::temp_dir().join("a.json");
+        assert_eq!(expand_creds_path(abs.to_str().unwrap(), &repo, None), abs);
+    }
+
+    /// #157: a relative or empty home variable is skipped.
+    #[test]
+    fn home_lookup_skips_relative_and_empty_values() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+        let abs = std::env::temp_dir();
+        let other = abs.join("other");
+        let home = |pairs: &[(&str, &std::path::Path)], rel: &[(&str, &str)]| {
+            let mut m: HashMap<String, OsString> = HashMap::new();
+            for (k, v) in pairs {
+                m.insert((*k).into(), (*v).into());
+            }
+            for (k, v) in rel {
+                m.insert((*k).into(), (*v).into());
+            }
+            home_from(|k| m.get(k).cloned())
+        };
+        assert_eq!(
+            home(&[("USERPROFILE", &abs)], &[("HOME", "rel")]),
+            Some(abs.clone())
+        );
+        assert_eq!(
+            home(&[("USERPROFILE", &abs)], &[("HOME", "")]),
+            Some(abs.clone())
+        );
+        assert_eq!(home(&[], &[]), None);
+        assert_eq!(
+            home(&[("HOME", &abs), ("USERPROFILE", &other)], &[]),
+            Some(abs)
+        );
+    }
 
     /// "connection string" contains "connect"; it must not read as a network failure.
     #[test]

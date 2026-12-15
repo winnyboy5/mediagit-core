@@ -27,6 +27,24 @@
   System::Call 'user32::SendMessageTimeoutW(i 0xffff, i 0x1A, i 0, w "Environment", i 2, i 5000, *i .R9)'
 !macroend
 
+; Runs before the install-dir registry key and the uninstaller are written, so a ';' folder leaves nothing behind
+; (a later MSI would otherwise find that remembered folder).
+!macro NSIS_HOOK_PREINSTALL
+  Push $R8
+  Push $R9
+  StrLen $R8 $INSTDIR
+  mg_semi_loop:
+    IntCmp $R8 0 mg_semi_ok
+    IntOp $R8 $R8 - 1
+    StrCpy $R9 $INSTDIR 1 $R8
+    StrCmp $R9 ";" 0 mg_semi_loop
+  MessageBox MB_ICONSTOP "MediaGit cannot be installed in a folder whose name contains a semicolon (;)." /SD IDOK
+  Abort
+  mg_semi_ok:
+  Pop $R9
+  Pop $R8
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   Push $R9
   !insertmacro MG_EDIT_PATH "add"

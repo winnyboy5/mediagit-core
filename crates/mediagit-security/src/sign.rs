@@ -42,11 +42,19 @@ pub fn default_key_path() -> Result<PathBuf> {
 }
 
 /// Minimal home-directory lookup (avoids pulling in the `dirs` crate for a
-/// single call): `$HOME` on Unix, `%USERPROFILE%` on Windows.
+/// single call): `$HOME`, then `%USERPROFILE%`. Only an absolute value counts:
+/// a relative or empty HOME must not decide which key is read (same rule as
+/// `mediagit_config::user_config_path`).
 fn dirs_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
+    home_from(|k| std::env::var_os(k))
+}
+
+fn home_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(get)
         .map(PathBuf::from)
+        .find(|p| p.is_absolute())
 }
 
 /// Sign `payload` with the ed25519 private key at `key_path` (OpenSSH
@@ -128,6 +136,38 @@ pub fn verify_embedded(payload: &[u8], signature: &[u8]) -> Result<Option<String
 mod tests {
     use super::*;
     use ssh_key::{Algorithm, rand_core::OsRng};
+
+    /// #157: a relative or empty HOME must never decide which key is read.
+    #[test]
+    fn home_lookup_skips_relative_and_empty_values() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+        let abs = std::env::temp_dir();
+        let other = abs.join("other");
+        let home = |pairs: &[(&str, &std::path::Path)], rel: &[(&str, &str)]| {
+            let mut m: HashMap<String, OsString> = HashMap::new();
+            for (k, v) in pairs {
+                m.insert((*k).into(), (*v).into());
+            }
+            for (k, v) in rel {
+                m.insert((*k).into(), (*v).into());
+            }
+            home_from(|k| m.get(k).cloned())
+        };
+        assert_eq!(
+            home(&[("USERPROFILE", &abs)], &[("HOME", "rel")]),
+            Some(abs.clone())
+        );
+        assert_eq!(
+            home(&[("USERPROFILE", &abs)], &[("HOME", "")]),
+            Some(abs.clone())
+        );
+        assert_eq!(home(&[], &[]), None);
+        assert_eq!(
+            home(&[("HOME", &abs), ("USERPROFILE", &other)], &[]),
+            Some(abs)
+        );
+    }
 
     fn write_test_key(dir: &Path, name: &str) -> PathBuf {
         let key = PrivateKey::random(&mut OsRng, Algorithm::Ed25519).expect("generate test key");

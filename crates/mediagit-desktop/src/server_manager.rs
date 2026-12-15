@@ -1226,10 +1226,18 @@ fn check_delete_folder(
     Ok(())
 }
 
+/// `%USERPROFILE%`, then `$HOME`. Only an absolute value counts, so a relative
+/// HOME can never make the "too broad to delete" guard compare against the wrong folder.
 fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
+    home_from(|k| std::env::var_os(k))
+}
+
+fn home_from(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    ["USERPROFILE", "HOME"]
+        .into_iter()
+        .filter_map(get)
         .map(PathBuf::from)
+        .find(|p| p.is_absolute())
 }
 
 /// Delete everything in `dir` except the lock files this app holds.
@@ -1573,7 +1581,39 @@ Error: The server could not start (Amazon S3): The storage server refused the ac
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod delete_check_tests {
-    use super::check_delete_folder;
+    use super::{check_delete_folder, home_from};
+
+    /// #157: a relative or empty home must never feed the "too broad" guard.
+    #[test]
+    fn home_lookup_skips_relative_and_empty_values() {
+        use std::collections::HashMap;
+        use std::ffi::OsString;
+        let abs = std::env::temp_dir();
+        let other = abs.join("other");
+        let home = |pairs: &[(&str, &std::path::Path)], rel: &[(&str, &str)]| {
+            let mut m: HashMap<String, OsString> = HashMap::new();
+            for (k, v) in pairs {
+                m.insert((*k).into(), (*v).into());
+            }
+            for (k, v) in rel {
+                m.insert((*k).into(), (*v).into());
+            }
+            home_from(|k| m.get(k).cloned())
+        };
+        assert_eq!(
+            home(&[("HOME", &abs)], &[("USERPROFILE", "rel")]),
+            Some(abs.clone())
+        );
+        assert_eq!(
+            home(&[("HOME", &abs)], &[("USERPROFILE", "")]),
+            Some(abs.clone())
+        );
+        assert_eq!(home(&[], &[]), None);
+        assert_eq!(
+            home(&[("USERPROFILE", &abs), ("HOME", &other)], &[]),
+            Some(abs)
+        );
+    }
 
     fn server_folder(p: &std::path::Path) {
         std::fs::create_dir_all(p).unwrap();

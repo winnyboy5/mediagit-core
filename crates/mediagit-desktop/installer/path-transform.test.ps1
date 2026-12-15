@@ -29,7 +29,8 @@ Check 'guard allows a normal dir'     (Guard 'C:\Program Files\MediaGit') 0
 # The NSIS hook must call the system powershell by full path, never a bare name.
 Check 'hook uses $SYSDIR powershell' ([bool]($nsh -match '"\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe"')) $true
 Check 'hook has no bare powershell.exe' ([bool]($nsh -match '(?m)^[^;]*[^\\]powershell\.exe -NoProfile')) $false
-# MSI: same refusal as a launch condition.
+# MSI: same refusal, as an execute-sequence error action (sees the folder picked in the UI).
 $wxs = Get-Content (Join-Path $PSScriptRoot '..\windows\path.wxs') -Raw
-Check 'wix refuses a semicolon dir'   ([bool]($wxs -match 'NOT \(INSTALLDIR &gt;&lt; ";"\)')) $true
+Check 'wix refuses a semicolon dir'   ([bool]($wxs -match '(?s)Error="[^"]*semicolon.*?After="CostFinalize">NOT \(REMOVE="ALL"\) AND INSTALLDIR &gt;&lt; ";"')) $true
+Check 'wix lets uninstall through'    ([bool]($wxs -match 'NOT \(REMOVE="ALL"\) AND INSTALLDIR')) $true
 if ($fail) { exit 1 }
