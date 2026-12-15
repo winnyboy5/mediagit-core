@@ -51,10 +51,10 @@ impl ProtocolClient {
     /// GET /admin/repos — list hosted repositories (admin only).
     pub async fn list_repos(&self) -> Result<Vec<RepoSummary>> {
         let url = format!("{}/admin/repos", self.base_url);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
+        let resp =
+            crate::client::send_control("GET /admin/repos", crate::client::Retry::Safe, || {
+                self.client.get(&url).send()
+            })
             .await
             .context("Failed to GET /admin/repos")?;
         if !resp.status().is_success() {
@@ -110,12 +110,13 @@ impl ProtocolClient {
     /// GET /auth/users/{id}/grants — a user's per-repo grants (admin only).
     pub async fn list_user_grants(&self, user_id: &str) -> Result<Vec<UserGrant>> {
         let url = format!("{}/auth/users/{}/grants", self.base_url, user_id);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .context("Failed to GET /auth/users/:id/grants")?;
+        let resp = crate::client::send_control(
+            "GET /auth/users/:id/grants",
+            crate::client::Retry::Safe,
+            || self.client.get(&url).send(),
+        )
+        .await
+        .context("Failed to GET /auth/users/:id/grants")?;
         if !resp.status().is_success() {
             return Err(crate::http_error::fail(
                 "GET",
@@ -130,12 +131,13 @@ impl ProtocolClient {
     /// GET /admin/repos/{name}/grants — who has access to a repo (admin only).
     pub async fn list_repo_grants(&self, name: &str) -> Result<Vec<RepoGrant>> {
         let url = format!("{}/admin/repos/{}/grants", self.base_url, name);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .context("Failed to GET /admin/repos/:name/grants")?;
+        let resp = crate::client::send_control(
+            "GET /admin/repos/:name/grants",
+            crate::client::Retry::Safe,
+            || self.client.get(&url).send(),
+        )
+        .await
+        .context("Failed to GET /admin/repos/:name/grants")?;
         if !resp.status().is_success() {
             return Err(crate::http_error::fail(
                 "GET",

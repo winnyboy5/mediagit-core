@@ -84,12 +84,11 @@ impl ProtocolClient {
         }
 
         let url = format!("{}/locks", self.base_url);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .context("Failed to GET /locks")?;
+        let resp = crate::client::send_control("GET /locks", crate::client::Retry::Safe, || {
+            self.client.get(&url).send()
+        })
+        .await
+        .context("Failed to GET /locks")?;
         if !resp.status().is_success() {
             return Err(crate::http_error::fail("GET", "/locks", resp).await);
         }

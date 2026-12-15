@@ -759,65 +759,72 @@ where
     Fut: std::future::Future<Output = reqwest::Result<reqwest::Response>>,
 {
     if secs == 0 {
-        return Ok(send_with_rate_limit_retry(make).await?);
+        return Ok(send_control(what, Retry::Never, make).await?);
     }
     let bounded_attempts = short_request_attempts();
     for attempt in 1..=bounded_attempts {
-        match tokio::time::timeout(
+        // Inner calls are `Never`: this loop is the only retry layer, so a
+        // server that resets every connection costs `bounded_attempts` quick
+        // tries, not a retry budget inside each deadline window.
+        let cause = match tokio::time::timeout(
             std::time::Duration::from_secs(secs),
-            send_with_rate_limit_retry(&make),
+            send_control(what, Retry::Never, &make),
         )
         .await
         {
-            Ok(res) => return Ok(res?),
-            Err(_) => {
-                // Runtime state at the moment of the stall. 20260901-ga38 pinned
-                // every retry to a server-side accept with second precision: the
-                // server ACCEPTS each fresh connection and the request never
-                // reaches its router, while the client sits at flat CPU with all
-                // threads in Wait. Two very different faults produce that, and
-                // nothing on record can tell them apart:
-                //
-                //   queue backed up / tasks piling up -> the runtime is starved or
-                //       deadlocked, and the connection future is simply never
-                //       polled (something is blocking an async worker)
-                //   queue empty, task count normal    -> the runtime is healthy and
-                //       the stall is inside the connection itself
-                //
-                // Logged only when a request has ALREADY missed its deadline, so
-                // this costs nothing on a healthy run. WARN, not info: main.rs
-                // pins the CLI filter to `warn` unless --verbose or MEDIAGIT_LOG is
-                // set, and an info line here would be invisible in exactly the
-                // campaign runs that catch this (the same trap that made
-                // pack_builder's retry logging useless until it was raised).
-                //
-                // Only the metrics stable without `tokio_unstable` are read.
-                let (workers, alive, queued) = match tokio::runtime::Handle::try_current() {
-                    Ok(h) => {
-                        let m = h.metrics();
-                        (
-                            m.num_workers() as i64,
-                            m.num_alive_tasks() as i64,
-                            m.global_queue_depth() as i64,
-                        )
-                    }
-                    Err(_) => (-1, -1, -1),
-                };
-                tracing::warn!(
-                    request = what,
-                    attempt,
-                    bounded_attempts,
-                    deadline_s = secs,
-                    rt_workers = workers,
-                    rt_alive_tasks = alive,
-                    rt_global_queue_depth = queued,
-                    "no response headers within deadline; abandoning this connection \
-                     and retrying on a fresh one (see MEDIAGIT_SHORT_REQUEST_DEADLINE_SECS)"
+            Ok(Ok(resp)) => return Ok(resp),
+            // A refused connect is a wrong URL or a down server; a fresh
+            // connection will not help. The last bounded attempt also ends here.
+            Ok(Err(e)) if e.is_connect() || attempt == bounded_attempts => return Err(e.into()),
+            Ok(Err(e)) => format!("transport error: {e}"),
+            Err(_) => "no response headers within deadline".to_string(),
+        };
+        // Runtime state at the moment of the stall. 20260901-ga38 pinned
+        // every retry to a server-side accept with second precision: the
+        // server ACCEPTS each fresh connection and the request never
+        // reaches its router, while the client sits at flat CPU with all
+        // threads in Wait. Two very different faults produce that, and
+        // nothing on record can tell them apart:
+        //
+        //   queue backed up / tasks piling up -> the runtime is starved or
+        //       deadlocked, and the connection future is simply never
+        //       polled (something is blocking an async worker)
+        //   queue empty, task count normal    -> the runtime is healthy and
+        //       the stall is inside the connection itself
+        //
+        // Logged only when a request has ALREADY missed its deadline, so
+        // this costs nothing on a healthy run. WARN, not info: main.rs
+        // pins the CLI filter to `warn` unless --verbose or MEDIAGIT_LOG is
+        // set, and an info line here would be invisible in exactly the
+        // campaign runs that catch this (the same trap that made
+        // pack_builder's retry logging useless until it was raised).
+        //
+        // Only the metrics stable without `tokio_unstable` are read.
+        let (workers, alive, queued) = match tokio::runtime::Handle::try_current() {
+            Ok(h) => {
+                let m = h.metrics();
+                (
+                    m.num_workers() as i64,
+                    m.num_alive_tasks() as i64,
+                    m.global_queue_depth() as i64,
                 )
             }
-        }
+            Err(_) => (-1, -1, -1),
+        };
+        tracing::warn!(
+            request = what,
+            attempt,
+            bounded_attempts,
+            deadline_s = secs,
+            rt_workers = workers,
+            rt_alive_tasks = alive,
+            rt_global_queue_depth = queued,
+            cause,
+            "abandoning this connection and retrying on a fresh one \
+             (see MEDIAGIT_SHORT_REQUEST_DEADLINE_SECS)"
+        )
     }
-    Ok(send_with_rate_limit_retry(&make).await?)
+    Ok(send_control(what, Retry::Never, &make).await?)
 }
 
 /// Send a control-plane request, waiting out HTTP 429 instead of failing.
@@ -939,6 +946,9 @@ where
             Err(e) => {
                 let wait = pack_put_backoff_ms(attempt);
                 if matches!(retry, Retry::Never)
+                    // ponytail: a refused connect is a wrong URL or a down server, not a
+                    // lost response; keep trying 10 s (one server restart), then fail fast.
+                    || (e.is_connect() && started.elapsed() >= std::time::Duration::from_secs(10))
                     || pack_put_should_give_up(
                         attempt,
                         started.elapsed(),
@@ -977,7 +987,7 @@ where
             continue;
         }
         if status == reqwest::StatusCode::SERVICE_UNAVAILABLE
-            && matches!(retry, Retry::Safe)
+            && !matches!(retry, Retry::Never)
             && let Some(ra) = resp.headers().get(reqwest::header::RETRY_AFTER)
         {
             let wait = rate_limit_backoff(attempt, Some(ra));
@@ -2786,6 +2796,69 @@ mod send_control_tests {
     }
 
     #[tokio::test]
+    async fn safe_gives_up_quickly_on_a_refused_connection() {
+        crate::ensure_crypto_provider();
+        // Bind, note the port, close: nothing listens there any more.
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            l.local_addr().expect("addr").port()
+        };
+        let url = format!("http://127.0.0.1:{port}/x");
+        let started = Instant::now();
+        let out = tokio::time::timeout(Duration::from_secs(30), get(&url, Retry::Safe))
+            .await
+            .expect("a refused connect must not burn the retry budget");
+        assert!(out.is_err());
+        eprintln!("safe refused elapsed {:?}", started.elapsed());
+        // 10 s cap plus one connect attempt and one backoff of slack.
+        assert!(started.elapsed() < Duration::from_secs(25));
+    }
+
+    /// The short-control wrapper is the only retry layer (#131): its total time
+    /// is bounded by attempts x (tiny), not attempts x the Safe retry budget.
+    async fn wrapped_get(url: &str) -> anyhow::Result<reqwest::Response> {
+        let client = reqwest::Client::new();
+        super::send_short_control_request_with_deadline("GET /x", 30, || client.get(url).send())
+            .await
+    }
+
+    #[tokio::test]
+    async fn short_control_fails_fast_on_a_refused_connection() {
+        crate::ensure_crypto_provider();
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            l.local_addr().expect("addr").port()
+        };
+        let url = format!("http://127.0.0.1:{port}/x");
+        let started = Instant::now();
+        let out = tokio::time::timeout(Duration::from_secs(60), wrapped_get(&url))
+            .await
+            .expect("must return");
+        assert!(out.is_err());
+        let took = started.elapsed();
+        eprintln!("refused wrapper elapsed {took:?}");
+        assert!(took < Duration::from_secs(5), "took {took:?}");
+    }
+
+    #[tokio::test]
+    async fn short_control_fails_fast_on_a_server_that_drops_every_connection() {
+        let (url, seen) = scripted(vec![Step::Drop]).await;
+        let started = Instant::now();
+        let out = tokio::time::timeout(Duration::from_secs(60), wrapped_get(&url))
+            .await
+            .expect("must return");
+        assert!(out.is_err());
+        let took = started.elapsed();
+        eprintln!("drop wrapper elapsed {took:?}");
+        // short_request_attempts() quick tries, no backoff: well under 5 s.
+        assert!(took < Duration::from_secs(5), "took {took:?}");
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            super::short_request_attempts() as usize
+        );
+    }
+
+    #[tokio::test]
     async fn send_control_never_sends_once_on_transport_error() {
         let (url, seen) = scripted(vec![Step::Drop]).await;
         assert!(get(&url, Retry::Never).await.is_err());
@@ -2846,5 +2919,103 @@ mod send_control_tests {
         ));
         // The attempt cap still binds.
         assert!(pack_put_should_give_up(23, Duration::ZERO, 0, budget, 24));
+    }
+}
+
+/// #131 pass 1: GET control calls survive a dropped connection.
+///
+/// Each test's server drops the first connection after reading the request,
+/// then answers properly; the call must succeed on the second attempt (the
+/// first retry is unconditional, so no multi-second backoff is waited out).
+#[cfg(test)]
+mod get_retry_tests {
+    use super::ProtocolClient;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Drops connection 1 unanswered; answers every later one `status` + `body`.
+    async fn drop_then(status: &'static str, body: &'static [u8]) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let base = format!("http://{}", listener.local_addr().expect("addr"));
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut tmp).await {
+                        Ok(n) if n > 0 => buf.extend_from_slice(&tmp[..n]),
+                        _ => break,
+                    }
+                }
+                if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                    drop(sock);
+                    continue;
+                }
+                let head = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(body).await;
+                let _ = sock.flush().await;
+            }
+        });
+        (base, seen)
+    }
+
+    #[tokio::test]
+    async fn get_refs_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("200 OK", br#"{"refs":[],"capabilities":[]}"#).await;
+        let refs = ProtocolClient::new(base).get_refs().await.expect("retried");
+        assert!(refs.refs.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn download_manifest_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("404 Not Found", b"").await;
+        let err = ProtocolClient::new(base)
+            .download_manifest(&mediagit_versioning::Oid::hash(b"m"))
+            .await
+            .expect_err("404 is the second attempt's answer");
+        assert!(!format!("{err:#}").contains("Failed to GET"), "{err:#}");
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn download_chunk_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("200 OK", b"chunk-bytes").await;
+        let got = ProtocolClient::new(base)
+            .download_chunk(&mediagit_versioning::Oid::hash(b"c"))
+            .await
+            .expect("retried");
+        assert_eq!(got, b"chunk-bytes");
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn list_locks_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("200 OK", br#"{"locks":[]}"#).await;
+        let locks = ProtocolClient::new(base)
+            .list_locks()
+            .await
+            .expect("retried");
+        assert!(locks.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn admin_list_repos_retries_a_dropped_connection() {
+        let (base, seen) = drop_then("200 OK", b"[]").await;
+        let repos = ProtocolClient::new(base)
+            .list_repos()
+            .await
+            .expect("retried");
+        assert!(repos.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
     }
 }

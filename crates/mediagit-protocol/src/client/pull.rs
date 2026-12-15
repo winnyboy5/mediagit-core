@@ -715,7 +715,10 @@ impl ProtocolClient {
     pub async fn download_manifest(&self, oid: &Oid) -> Result<ChunkManifest> {
         let url = format!("{}/manifests/{}", self.base_url, oid.to_hex());
 
-        let response = crate::client::send_with_rate_limit_retry(|| self.client.get(&url).send())
+        let response =
+            crate::client::send_control("GET /manifests", crate::client::Retry::Safe, || {
+                self.client.get(&url).send()
+            })
             .await
             .context(format!("Failed to GET /manifests/{}", oid))?;
 
@@ -733,7 +736,10 @@ impl ProtocolClient {
     pub async fn download_chunk(&self, chunk_id: &Oid) -> Result<Vec<u8>> {
         let url = format!("{}/chunks/{}", self.base_url, chunk_id.to_hex());
 
-        let response = crate::client::send_with_rate_limit_retry(|| self.client.get(&url).send())
+        let response =
+            crate::client::send_control("GET /chunks", crate::client::Retry::Safe, || {
+                self.client.get(&url).send()
+            })
             .await
             .context(format!("Failed to GET /chunks/{}", chunk_id))?;
 
@@ -869,9 +875,11 @@ impl ProtocolClient {
                         // manifest fetch was wrapped, so a clone still died on
                         // an unretried 429 here - one unwrapped site in a fan-out
                         // is enough to fail the whole clone.
-                        let resp = crate::client::send_with_rate_limit_retry(|| {
-                            http_client.get(&url).send()
-                        })
+                        let resp = crate::client::send_control(
+                            "GET /manifests",
+                            crate::client::Retry::Safe,
+                            || http_client.get(&url).send(),
+                        )
                         .await
                         .with_context(|| format!("Failed to GET /manifests/{}", oid))?;
                         if !resp.status().is_success() {
@@ -1239,7 +1247,9 @@ impl ProtocolClient {
                                     if let Ok(base_id) = Oid::from_hex(base_hex) {
                                         let delta_url =
                                             format!("{}/chunk-deltas/{}", base_url, hex);
-                                        match crate::client::send_with_rate_limit_retry(
+                                        match crate::client::send_control(
+                                            "GET /chunk-deltas",
+                                            crate::client::Retry::Safe,
                                             || client.get(&delta_url).send(),
                                         )
                                         .await
@@ -1346,9 +1356,11 @@ impl ProtocolClient {
                             async move {
                                 let url =
                                     format!("{}/chunk-deltas/{}", base_url, chunk_id.to_hex());
-                                let response = crate::client::send_with_rate_limit_retry(|| {
-                                    client.get(&url).send()
-                                })
+                                let response = crate::client::send_control(
+                                    "GET /chunk-deltas",
+                                    crate::client::Retry::Safe,
+                                    || client.get(&url).send(),
+                                )
                                 .await
                                 .map_err(|e| {
                                     anyhow::anyhow!(

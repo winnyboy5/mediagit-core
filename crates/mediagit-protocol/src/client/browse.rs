@@ -50,9 +50,11 @@ impl ProtocolClient {
 
         crate::client::with_pull_deadline("tree listing", async move {
             let response =
-                crate::client::send_with_rate_limit_retry(|| self.client.get(url.clone()).send())
-                    .await
-                    .context("Failed to GET tree")?;
+                crate::client::send_control("GET /tree", crate::client::Retry::Safe, || {
+                    self.client.get(url.clone()).send()
+                })
+                .await
+                .context("Failed to GET tree")?;
             let status = response.status();
             if status == reqwest::StatusCode::NOT_FOUND {
                 anyhow::bail!("Path '{}' not found at ref '{}'", dir_path, ref_name);
@@ -140,9 +142,11 @@ impl ProtocolClient {
             // `url` is cloned per attempt: the closure is `Fn` and is re-invoked
             // on a 429, and `reqwest::Url` is not `Copy`.
             let response =
-                crate::client::send_with_rate_limit_retry(|| self.client.get(url.clone()).send())
-                    .await
-                    .context("Failed to GET file")?;
+                crate::client::send_control("GET /file", crate::client::Retry::Safe, || {
+                    self.client.get(url.clone()).send()
+                })
+                .await
+                .context("Failed to GET file")?;
 
             if response.status() == reqwest::StatusCode::NOT_FOUND {
                 anyhow::bail!("File '{}' not found at ref '{}'", file_path, ref_name);
