@@ -7,7 +7,8 @@
 
 ; Pure part, unit-tested by installer/path-transform.test.ps1 ($$ is NSIS for a literal $):
 ; drops every segment equal to $d (ignoring case and a trailing backslash), then prepends $d when $m is 'add'.
-!define MG_PS_TRANSFORM "$$l=@($$p -split ';'|?{$$_ -and $$_.TrimEnd('\') -ne $$d});if($$m -eq 'add'){$$l=@($$d)+$$l};$$n=$$l -join ';'"
+; Every other segment stays as it was, empty ones included, so uninstall gives back the PATH byte for byte.
+!define MG_PS_TRANSFORM "$$l=@(if($$p){$$p -split ';'|?{$$_.TrimEnd('\') -ne $$d}});if($$m -eq 'add'){$$l=@($$d)+$$l};$$n=$$l -join ';'"
 ; A ';' in the install dir would be read as two PATH entries: refuse (exit 2) before touching anything.
 !define MG_PS_GUARD "if($$d.Contains(';')){exit 2}"
 !define MG_PS "$$d=$$env:MG_DIR.TrimEnd('\');${MG_PS_GUARD};$$m=$$env:MG_MODE;$$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$$true);$$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames);$$t=try{$$k.GetValueKind('Path')}catch{[Microsoft.Win32.RegistryValueKind]::ExpandString};${MG_PS_TRANSFORM};$$k.SetValue('Path',$$n,$$t);$$k.Close()"

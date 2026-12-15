@@ -16,6 +16,8 @@ Check 'add to empty'           (Run '' $d 'add')                                
 Check 'remove only our entry'   (Run "$d;C:\x;%SystemRoot%\system32;D:\y" $d 'remove') 'C:\x;%SystemRoot%\system32;D:\y'
 Check 'remove keeps look-alike' (Run "C:\x;$d-old" $d 'remove')                   "C:\x;$d-old"
 Check 'remove last entry'       (Run $d $d 'remove')                              ''
+Check 'add keeps empty entries' (Run 'C:\x;;D:\y;' $d 'add')                      "$d;C:\x;;D:\y;"
+Check 'remove keeps empty entries' (Run "$d;C:\x;" $d 'remove')                   'C:\x;'
 Check 'long path (1503+)'       ((Run (('C:\p{0};' -f 1) * 200 + $d) $d 'remove').Length) (('C:\p1;' * 200).TrimEnd(';')).Length
 
 # Guard: a ';' in the install dir exits 2 before any registry code; a normal dir runs on.
