@@ -390,7 +390,8 @@ impl ProtocolClient {
         }
 
         let url = format!("{}/chunks/locate", self.base_url);
-        let resp = send_with_rate_limit_retry(|| {
+        // idempotent: read-only.
+        let resp = send_control("POST /chunks/locate", Retry::Safe, || {
             self.client
                 .post(&url)
                 .json(&Req {
@@ -435,7 +436,8 @@ impl ProtocolClient {
         }
         let url = format!("{}/packs/presign-download-urls", self.base_url);
         let result = async {
-            let resp = send_with_rate_limit_retry(|| {
+            // idempotent: presign only (its background verify is de-duplicated, server transfer.rs:1215).
+            let resp = send_control("POST /packs/presign-download-urls", Retry::Safe, || {
                 self.client.post(&url).json(&Req { pack_ids }).send()
             })
             .await?;
@@ -991,7 +993,7 @@ async fn fetch_pack_slices_presigned(
         // naturally. That is a real limitation, recorded rather than hidden.
         //
         // Presigned direct-to-bucket GET — not routed through
-        // send_with_rate_limit_retry, which only applies to the server's own
+        // send_control, which only applies to the server's own
         // 429s and Retry-After semantics.
         let started = std::time::Instant::now();
         let budget = pack_range_get_retry_budget();
@@ -1136,7 +1138,8 @@ async fn fetch_pack_slices_batch(
         .collect();
 
     let url = format!("{}/packs/batch-get", base_url);
-    let resp = send_with_rate_limit_retry(|| {
+    // idempotent: read-only.
+    let resp = send_control("POST /packs/batch-get", Retry::Safe, || {
         client
             .post(&url)
             .json(&Req {
@@ -1210,6 +1213,19 @@ fn parse_batch_get_frames(body: &[u8], pack_oid: &str) -> Vec<(Oid, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #131 pass 3: `POST /chunks/locate` is read-only, so a lost reply is resent.
+    #[tokio::test]
+    async fn locate_chunks_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = crate::client::get_retry_tests::drop_then("200 OK", b"{}").await;
+        let located = ProtocolClient::new(base)
+            .locate_chunks_in_packs(&["a".to_string()], false)
+            .await
+            .expect("retried");
+        assert!(located.is_empty());
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
 
     fn frame(oid: &Oid, data: &[u8]) -> Vec<u8> {
         let mut buf = Vec::new();

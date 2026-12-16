@@ -827,33 +827,6 @@ where
     Ok(send_control(what, Retry::Never, &make).await?)
 }
 
-/// Send a control-plane request, waiting out HTTP 429 instead of failing.
-///
-/// A large push issues one control-plane request per chunk on the
-/// server-proxy path (`PUT /chunks/<id>`), plus two per chunk on the staged
-/// (MPU) path. That legitimately outruns a rate limiter, and without this the
-/// push simply fails — which invites the operator to re-run it by hand. That
-/// manual retry loop is what masked a real corruption bug in the 2026-07-22
-/// `psds` incident: the 429s aborted each attempt before push ever reached the
-/// chunk read that was actually broken.
-///
-/// Honours the server's `Retry-After` header (seconds) when present, since the
-/// limiter already emits it (`use_headers()`), and otherwise backs off
-/// exponentially. `make` is called afresh for each attempt because a request
-/// body is consumed by sending.
-///
-/// `Retry::Never` call sites (not yet classified, or never safe to repeat) use
-/// this; classified sites call [`send_control`] directly.
-pub(crate) async fn send_with_rate_limit_retry<F, Fut>(
-    make: F,
-) -> reqwest::Result<reqwest::Response>
-where
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = reqwest::Result<reqwest::Response>>,
-{
-    send_control("control request", Retry::Never, make).await
-}
-
 /// Whether a control call may be sent again after the server may have seen it.
 #[derive(Clone, Copy)]
 pub(crate) enum Retry {
@@ -1199,9 +1172,12 @@ impl ProtocolClient {
         let url = format!("{}/refs/update", self.base_url);
         tracing::debug!("POST {}", url);
 
-        let response = send_with_rate_limit_retry(|| self.client.post(&url).json(&request).send())
-            .await
-            .context("Failed to update refs")?;
+        // not retried: CAS: a repeat reports a false conflict and adds a second reflog entry.
+        let response = send_control("POST /refs/update", Retry::Never, || {
+            self.client.post(&url).json(&request).send()
+        })
+        .await
+        .context("Failed to update refs")?;
 
         if !response.status().is_success() {
             return Err(crate::http_error::fail("POST", "/refs/update", response).await);
@@ -1564,7 +1540,7 @@ pub(crate) async fn upload_object_mpu(
         part_number: i32,
         url: String,
     }
-    // `parts` is borrowed rather than owned: `send_with_rate_limit_retry`
+    // `parts` is borrowed rather than owned: `send_control`
     // re-invokes its closure per attempt, and an owned `Vec` moved into this
     // struct inside that closure would fail to compile (E0507, moving a
     // captured variable out of an `Fn` closure). A borrow is re-usable across
@@ -1596,7 +1572,8 @@ pub(crate) async fn upload_object_mpu(
 
     // --- Start MPU ---
     let start_url = format!("{}/{}/mpu/start", base_url, family);
-    let resp = match send_with_rate_limit_retry(|| {
+    // not retried: allocates an upload_id, a repeat leaks an MPU.
+    let resp = match send_control("POST mpu/start", Retry::Never, || {
         api_client
             .post(&start_url)
             .json(&StartReq {
@@ -1781,7 +1758,8 @@ pub(crate) async fn upload_object_mpu(
                                 status,
                                 "MPU part permanent error; aborting MPU"
                             );
-                            let _ = send_with_rate_limit_retry(|| {
+                            // not retried: best-effort.
+                            let _ = send_control("POST mpu/abort", Retry::Never, || {
                                 api_client
                                     .post(format!("{}/{}/mpu/abort", base_url, family))
                                     .json(&AbortReq {
@@ -1820,7 +1798,8 @@ pub(crate) async fn upload_object_mpu(
                     part = part.part_number,
                     "MPU part retry budget exhausted; aborting MPU"
                 );
-                let _ = send_with_rate_limit_retry(|| {
+                // not retried: best-effort.
+                let _ = send_control("POST mpu/abort", Retry::Never, || {
                     api_client
                         .post(format!("{}/{}/mpu/abort", base_url, family))
                         .json(&AbortReq {
@@ -1871,7 +1850,8 @@ pub(crate) async fn upload_object_mpu(
             let wait = ceiling / 2 + jitter_upto(ceiling / 2);
             tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
         }
-        match send_with_rate_limit_retry(|| {
+        // not retried: has its own 5-attempt loop.
+        match send_control("POST mpu/complete", Retry::Never, || {
             api_client
                 .post(&complete_url)
                 .json(&CompleteReq {
@@ -2120,7 +2100,7 @@ mod tests {
     async fn rate_limit_retry_waits_out_429_then_succeeds() {
         let calls = std::sync::Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
-        let out = send_with_rate_limit_retry(|| {
+        let out = send_control("test", Retry::Never, || {
             let c = c.clone();
             async move {
                 let n = c.fetch_add(1, Ordering::SeqCst);
@@ -2150,7 +2130,7 @@ mod tests {
         // the helper returns the 429 so the caller reports a real failure.
         let calls = std::sync::Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
-        let out = send_with_rate_limit_retry(|| {
+        let out = send_control("test", Retry::Never, || {
             let c = c.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
@@ -2172,7 +2152,7 @@ mod tests {
     async fn rate_limit_retry_does_not_retry_non_429() {
         let calls = std::sync::Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
-        let out = send_with_rate_limit_retry(|| {
+        let out = send_control("test", Retry::Never, || {
             let c = c.clone();
             async move {
                 c.fetch_add(1, Ordering::SeqCst);
@@ -3052,6 +3032,162 @@ mod get_retry_tests {
             .await
             .expect("retried");
         assert!(repos.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    // #131 pass 3: POSTs. "Not retried" pins: a dropped connection after the
+    // full request was read ("stored, reply lost") must surface as an error
+    // after exactly one request.
+
+    #[tokio::test]
+    async fn refs_update_is_not_retried_after_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        let req = crate::types::RefUpdateRequest {
+            updates: vec![],
+            force: false,
+            force_with_lease: false,
+        };
+        assert!(ProtocolClient::new(base).update_refs(req).await.is_err());
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn create_lock_is_not_retried_after_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        assert!(
+            ProtocolClient::new(base)
+                .create_lock("a.bin", None)
+                .await
+                .is_err()
+        );
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn delete_lock_is_not_retried_after_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        assert!(
+            ProtocolClient::new(base)
+                .delete_lock("id", false, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn mpu_start_is_not_retried_after_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        let c = reqwest::Client::new();
+        assert!(!super::upload_chunk_mpu(&c, &c, &base, "ab", b"data").await);
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn admin_create_repo_is_not_retried_after_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        assert!(ProtocolClient::new(base).create_repo("r").await.is_err());
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+    }
+
+    // Moved to `Retry::Safe`: a dropped first connection is retried.
+
+    #[tokio::test]
+    async fn check_chunks_exist_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"[]").await;
+        let missing = ProtocolClient::new(base)
+            .check_chunks_exist(&["a".to_string()])
+            .await
+            .expect("retried");
+        assert!(missing.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn strong_verify_chunks_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", br#"{"invalid":[]}"#).await;
+        let invalid = ProtocolClient::new(base)
+            .strong_verify_chunks(&["a".to_string()], false)
+            .await
+            .expect("retried");
+        assert!(invalid.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn verify_chunk_uploads_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", br#"{"missing":[]}"#).await;
+        let missing = ProtocolClient::new(base)
+            .verify_chunk_uploads(&["a".to_string()])
+            .await
+            .expect("retried");
+        assert!(missing.is_empty());
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    #[allow(deprecated)]
+    async fn objects_want_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        // The same body answers the follow-up GET /objects/pack, which is fine:
+        // 1 dropped want + 1 want + 1 pack GET.
+        let (base, seen) = drop_then("200 OK", br#"{"request_id":"r"}"#).await;
+        ProtocolClient::new(base)
+            .download_pack(vec!["w".to_string()], vec![])
+            .await
+            .expect("retried");
+        assert_eq!(seen.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn streaming_want_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let backend = Arc::new(
+            mediagit_storage::LocalBackend::new(tmp.path().to_str().unwrap())
+                .await
+                .unwrap(),
+        );
+        let odb = mediagit_versioning::ObjectDatabase::new(backend, 16);
+        // 1 dropped want + 1 want + 1 pack GET. The canned body is not a real
+        // pack, so the transfer itself may fail; only the want count matters.
+        let (base, seen) = drop_then("200 OK", br#"{"request_id":"r"}"#).await;
+        let _ = ProtocolClient::new(base)
+            .download_pack_streaming(&odb, vec!["w".to_string()], vec![])
+            .await;
+        assert_eq!(seen.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn upload_pack_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        ProtocolClient::new(base)
+            .upload_pack(vec![1, 2, 3])
+            .await
+            .expect("retried");
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn upload_pack_file_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.pack");
+        std::fs::write(&path, [1u8, 2, 3]).unwrap();
+        let (base, seen) = drop_then("200 OK", b"{}").await;
+        ProtocolClient::new(base)
+            .upload_pack_file(&path, 3)
+            .await
+            .expect("retried: the closure re-opens the file");
         assert_eq!(seen.load(Ordering::SeqCst), 2);
     }
 }

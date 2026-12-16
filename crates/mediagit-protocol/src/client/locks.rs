@@ -42,7 +42,8 @@ impl ProtocolClient {
         }
 
         let url = format!("{}/locks", self.base_url);
-        let resp = crate::client::send_with_rate_limit_retry(|| {
+        // not retried: allocates a lock_id, a repeat gets 409.
+        let resp = crate::client::send_control("POST /locks", crate::client::Retry::Never, || {
             // `owner` is cloned, not moved: the closure is `Fn` and gets
             // re-invoked per 429 retry, so moving it out compiles only once.
             self.client

@@ -106,16 +106,18 @@ impl ProtocolClient {
         let url = format!("{}/encryption-key", self.base_url);
         tracing::debug!("PUT {}", url);
 
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client
-                .put(&url)
-                .json(&RepoKeyPayload {
-                    key: hex::encode(key),
-                })
-                .send()
-        })
-        .await
-        .context("Failed to send PUT /encryption-key")?;
+        // idempotent: the same key returns 204 again; a different key gets 409 and changes nothing (server handlers/escrow.rs:76).
+        let response =
+            crate::client::send_control("PUT /encryption-key", crate::client::Retry::Safe, || {
+                self.client
+                    .put(&url)
+                    .json(&RepoKeyPayload {
+                        key: hex::encode(key),
+                    })
+                    .send()
+            })
+            .await
+            .context("Failed to send PUT /encryption-key")?;
 
         match response.status().as_u16() {
             200 | 201 | 204 => Ok(()),

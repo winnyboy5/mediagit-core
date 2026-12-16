@@ -227,7 +227,7 @@ pub async fn upload_and_register(
         let mut put_url = purl["url"].as_str().unwrap_or("").to_string();
         let mut purl_val: serde_json::Value = purl.clone();
         // Presigned direct-to-bucket PUT — not server-bound, so not routed
-        // through send_with_rate_limit_retry: a 429 here comes from the BUCKET,
+        // through send_control: a 429 here comes from the BUCKET,
         // not the server's limiter, and needs backend-specific classification.
         //
         // This comment used to claim the 429 was "handled by the caller's own
@@ -399,7 +399,7 @@ pub async fn upload_and_register(
                         let refreshed: Option<serde_json::Value> = async {
                             let r = send_control(
                                 "POST /packs/upload-urls (refresh)",
-                                Retry::Safe,
+                                Retry::Never,
                                 || http_client.post(&presign_url).json(&presign_body).send(),
                             )
                             .await
@@ -425,7 +425,9 @@ pub async fn upload_and_register(
                             }
                             // Fall through and retry the old URL: the refresh
                             // itself failing is usually the control plane being
-                            // briefly unreachable, and the budget still bounds us.
+                            // briefly unreachable. The refresh is Retry::Never
+                            // because this loop is the retry layer, so the
+                            // budget still bounds us.
                             None => tracing::warn!(
                                 pack = %pack_oid_hex,
                                 attempt = attempt + 1,
@@ -538,8 +540,8 @@ mod pack_control_transport_retry_tests {
 
     /// A server that DROPS the first `fail_first` connections without answering,
     /// then serves 200s. Dropping mid-request is what a reset link looks like to
-    /// reqwest: a transport error, which `send_with_rate_limit_retry` propagates
-    /// on the first occurrence because it only ever waited out HTTP 429.
+    /// reqwest: a transport error, which `send_control` retries
+    /// for `Retry::Safe` calls.
     async fn flaky_server(fail_first: usize) -> (String, Arc<AtomicUsize>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -575,7 +577,7 @@ mod pack_control_transport_retry_tests {
     /// An end-to-end sanity check that the wrapper does not BREAK anything.
     ///
     /// HONEST LIMIT, stated so nobody mistakes this for justification: it passes
-    /// with `send_with_rate_limit_retry` too. reqwest/hyper already retries a
+    /// with or without send_control's retry. reqwest/hyper already retries a
     /// connection that closes without answering, so this shape never reached our
     /// code either way. Checked both ways -- dropping at accept time, and
     /// consuming the request first -- and neither discriminates.

@@ -14,10 +14,12 @@ impl ProtocolClient {
             "Checking chunk existence on remote"
         );
 
-        let response =
-            send_with_rate_limit_retry(|| self.client.post(&url).json(&chunk_ids).send())
-                .await
-                .context("Failed to POST /chunks/check")?;
+        // idempotent: read-only.
+        let response = send_control("POST /chunks/check", Retry::Safe, || {
+            self.client.post(&url).json(&chunk_ids).send()
+        })
+        .await
+        .context("Failed to POST /chunks/check")?;
 
         if !response.status().is_success() {
             return Err(crate::http_error::fail("POST", "/chunks/check", response).await);
@@ -48,7 +50,8 @@ impl ProtocolClient {
 
         let url = format!("{}/chunks/upload-urls", self.base_url);
         let result = async {
-            let resp = send_with_rate_limit_retry(|| {
+            // idempotent: presign only.
+            let resp = send_control("POST /chunks/upload-urls", Retry::Safe, || {
                 self.client
                     .post(&url)
                     .json(&Req { chunk_ids, sizes })
@@ -110,7 +113,8 @@ impl ProtocolClient {
             .map(|batch| async move {
                 let url = format!("{}/chunks/download-urls", base_url);
                 let result = async {
-                    let resp = send_with_rate_limit_retry(|| {
+                    // not retried: on any error the caller falls back to proxy GET; retrying would turn its 20 s timeout into minutes.
+                    let resp = send_control("POST /chunks/download-urls", Retry::Never, || {
                         client
                             .post(&url)
                             .json(&Req { chunks: batch })
@@ -158,9 +162,11 @@ impl ProtocolClient {
         }
 
         let url = format!("{}/chunks/complete", self.base_url);
-        let resp =
-            send_with_rate_limit_retry(|| self.client.post(&url).json(&Req { chunk_ids }).send())
-                .await?;
+        // idempotent: the server only reads and verifies.
+        let resp = send_control("POST /chunks/complete", Retry::Safe, || {
+            self.client.post(&url).json(&Req { chunk_ids }).send()
+        })
+        .await?;
         if !resp.status().is_success() {
             return Err(crate::http_error::fail("POST", "/chunks/complete", resp).await);
         }
@@ -201,7 +207,8 @@ impl ProtocolClient {
         let url = format!("{}/chunks/verify-integrity", self.base_url);
         let mut invalid = Vec::new();
         for batch in chunk_ids.chunks(BATCH_SIZE) {
-            let resp = send_with_rate_limit_retry(|| {
+            // idempotent: read-only or idempotent eviction.
+            let resp = send_control("POST /chunks/verify-integrity", Retry::Safe, || {
                 self.client
                     .post(&url)
                     .json(&Req {
@@ -251,7 +258,8 @@ impl ProtocolClient {
         let url = format!("{}/objects/verify-integrity", self.base_url);
         let mut invalid = Vec::new();
         for batch in oids.chunks(BATCH_SIZE) {
-            let resp = send_with_rate_limit_retry(|| {
+            // idempotent: read-only or idempotent eviction.
+            let resp = send_control("POST /objects/verify-integrity", Retry::Safe, || {
                 self.client
                     .post(&url)
                     .json(&Req {
@@ -317,7 +325,8 @@ impl ProtocolClient {
         let url = format!("{}/chunk-deltas/check", self.base_url);
         let payload: Vec<String> = chunk_ids.iter().map(|o| o.to_hex()).collect();
 
-        let response = match send_with_rate_limit_retry(|| {
+        // idempotent: read-only.
+        let response = match send_control("POST /chunk-deltas/check", Retry::Safe, || {
             self.client.post(&url).json(&payload).send()
         })
         .await

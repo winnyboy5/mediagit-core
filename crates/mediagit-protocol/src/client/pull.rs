@@ -424,11 +424,14 @@ impl ProtocolClient {
 
         let want_req = WantRequest { want, have };
 
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client.post(&want_url).json(&want_req).send()
-        })
-        .await
-        .context("Failed to send want request")?;
+        // idempotent: a repeat mints a fresh request_id and orphans a want entry; until a later
+        // insert sweeps it, admin delete_repo answers 409 repo_busy (server state.rs mentions_repo has no expiry check).
+        let response =
+            crate::client::send_control("POST /objects/want", crate::client::Retry::Safe, || {
+                self.client.post(&want_url).json(&want_req).send()
+            })
+            .await
+            .context("Failed to send want request")?;
 
         if !response.status().is_success() {
             return Err(crate::http_error::fail("POST", "/objects/want", response).await);
@@ -454,16 +457,18 @@ impl ProtocolClient {
         // exchange, so an unretried 429 here kills the clone outright before a
         // single byte moves ("GET /objects/pack failed (429 Too Many Requests):
         // Wait for 0s", observed against a 2 rps server, dead in 2.3s).
-        // Retrying is safe: the wrapper only re-sends on 429, which the limiter
-        // returns before the handler runs, so no body has been consumed.
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client
-                .get(&pack_url)
-                .header("X-Request-ID", &want_response.request_id)
-                .send()
-        })
-        .await
-        .context("Failed to download pack file")?;
+        // `Retry::Never` re-sends only on 429, which the limiter returns before
+        // the handler runs, so no body has been consumed.
+        // not retried: consumes the want-cache entry, so a repeat gets 400.
+        let response =
+            crate::client::send_control("GET /objects/pack", crate::client::Retry::Never, || {
+                self.client
+                    .get(&pack_url)
+                    .header("X-Request-ID", &want_response.request_id)
+                    .send()
+            })
+            .await
+            .context("Failed to download pack file")?;
 
         if !response.status().is_success() {
             // The body carries the server's reason (an incomplete-closure
@@ -536,11 +541,14 @@ impl ProtocolClient {
         let declared_have: std::collections::HashSet<String> = have.iter().cloned().collect();
         let want_req = WantRequest { want, have };
 
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client.post(&want_url).json(&want_req).send()
-        })
-        .await
-        .context("Failed to send want request")?;
+        // idempotent: a repeat mints a fresh request_id and orphans a want entry; until a later
+        // insert sweeps it, admin delete_repo answers 409 repo_busy (server state.rs mentions_repo has no expiry check).
+        let response =
+            crate::client::send_control("POST /objects/want", crate::client::Retry::Safe, || {
+                self.client.post(&want_url).json(&want_req).send()
+            })
+            .await
+            .context("Failed to send want request")?;
 
         if !response.status().is_success() {
             return Err(crate::http_error::fail("POST", "/objects/want", response).await);
@@ -565,16 +573,18 @@ impl ProtocolClient {
         // exchange, so an unretried 429 here kills the clone outright before a
         // single byte moves ("GET /objects/pack failed (429 Too Many Requests):
         // Wait for 0s", observed against a 2 rps server, dead in 2.3s).
-        // Retrying is safe: the wrapper only re-sends on 429, which the limiter
-        // returns before the handler runs, so no body has been consumed.
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client
-                .get(&pack_url)
-                .header("X-Request-ID", &want_response.request_id)
-                .send()
-        })
-        .await
-        .context("Failed to download pack file")?;
+        // `Retry::Never` re-sends only on 429, which the limiter returns before
+        // the handler runs, so no body has been consumed.
+        // not retried: consumes the want-cache entry, so a repeat gets 400.
+        let response =
+            crate::client::send_control("GET /objects/pack", crate::client::Retry::Never, || {
+                self.client
+                    .get(&pack_url)
+                    .header("X-Request-ID", &want_response.request_id)
+                    .send()
+            })
+            .await
+            .context("Failed to download pack file")?;
 
         if !response.status().is_success() {
             // The body carries the server's reason (an incomplete-closure

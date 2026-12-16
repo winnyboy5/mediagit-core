@@ -385,15 +385,17 @@ impl ProtocolClient {
         // Bytes so the retry closure below clones a refcount bump, not the
         // buffer, matching the B5 pattern in pack_builder.rs.
         let pack_data: bytes::Bytes = pack_data.into();
-        let response = crate::client::send_with_rate_limit_retry(|| {
-            self.client
-                .post(&url)
-                .header("Content-Type", "application/octet-stream")
-                .body(pack_data.clone())
-                .send()
-        })
-        .await
-        .context("Failed to upload pack file")?;
+        // idempotent: server writes through odb write-once, idempotent.
+        let response =
+            crate::client::send_control("POST /objects/pack", crate::client::Retry::Safe, || {
+                self.client
+                    .post(&url)
+                    .header("Content-Type", "application/octet-stream")
+                    .body(pack_data.clone())
+                    .send()
+            })
+            .await
+            .context("Failed to upload pack file")?;
 
         handle_pack_upload_response(response).await
     }
@@ -405,35 +407,40 @@ impl ProtocolClient {
     /// it in RAM. `generate_pack` writes it to `pack_path` via
     /// `StreamingPackWriter`; this streams it back off disk instead.
     ///
-    /// A streamed body cannot be replayed, so `send_with_rate_limit_retry`
-    /// re-opening the file inside its closure (called fresh on every 429
-    /// retry) is what makes retries safe here.
+    /// A streamed body cannot be replayed, so `send_control` re-opening the
+    /// file inside its closure (called fresh on every retry) is what makes
+    /// retries safe here.
     pub(crate) async fn upload_pack_file(&self, pack_path: &Path, byte_len: u64) -> Result<()> {
         let url = format!("{}/objects/pack", self.base_url);
         tracing::debug!("POST {} ({} bytes, streamed)", url, byte_len);
 
-        let response = crate::client::send_with_rate_limit_retry(|| async {
-            use futures::stream::TryStreamExt;
+        // idempotent: server writes through odb write-once; the closure re-opens the file per attempt.
+        let response = crate::client::send_control(
+            "POST /objects/pack",
+            crate::client::Retry::Safe,
+            || async {
+                use futures::stream::TryStreamExt;
 
-            let path = pack_path.to_path_buf();
-            // File is opened lazily inside the stream so a failed open
-            // surfaces as a body error on `send()` rather than needing its
-            // own `reqwest::Result` conversion here.
-            let stream = futures::stream::once(async move {
-                tokio::fs::File::open(path)
+                let path = pack_path.to_path_buf();
+                // File is opened lazily inside the stream so a failed open
+                // surfaces as a body error on `send()` rather than needing its
+                // own `reqwest::Result` conversion here.
+                let stream = futures::stream::once(async move {
+                    tokio::fs::File::open(path)
+                        .await
+                        .map(tokio_util::io::ReaderStream::new)
+                })
+                .try_flatten();
+
+                self.client
+                    .post(&url)
+                    .header("Content-Type", "application/octet-stream")
+                    .header("Content-Length", byte_len)
+                    .body(reqwest::Body::wrap_stream(stream))
+                    .send()
                     .await
-                    .map(tokio_util::io::ReaderStream::new)
-            })
-            .try_flatten();
-
-            self.client
-                .post(&url)
-                .header("Content-Type", "application/octet-stream")
-                .header("Content-Length", byte_len)
-                .body(reqwest::Body::wrap_stream(stream))
-                .send()
-                .await
-        })
+            },
+        )
         .await
         .context("Failed to upload pack file")?;
 
@@ -2734,8 +2741,8 @@ mod tests {
     }
 }
 
-/// #131 pass 2: content-addressed PUTs survive a dropped connection; the
-/// escrow PUT (not idempotent) does not get resent.
+/// #131 pass 2: content-addressed PUTs and the (idempotent) escrow PUT survive
+/// a dropped connection.
 #[cfg(test)]
 mod put_retry_tests {
     use super::ProtocolClient;
@@ -2782,12 +2789,13 @@ mod put_retry_tests {
     }
 
     #[tokio::test]
-    async fn encryption_key_put_is_not_retried_after_a_dropped_connection() {
-        let (base, seen) = drop_then("200 OK", b"").await;
-        let out = ProtocolClient::new(base)
+    async fn encryption_key_put_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("204 No Content", b"").await;
+        ProtocolClient::new(base)
             .put_encryption_key(&[7u8; 32])
-            .await;
-        assert!(out.is_err(), "a dropped connection must surface");
-        assert_eq!(seen.load(Ordering::SeqCst), 1, "escrow must not be resent");
+            .await
+            .expect("retried");
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
     }
 }
