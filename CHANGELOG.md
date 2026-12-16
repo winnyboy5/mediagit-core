@@ -32,6 +32,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--machine` envelope field `gc_due` (present only when true).
 
 ### Changed
+- **`commit -e` uses `$VISUAL` first, then `$EDITOR`** (#141); before, `$EDITOR` came first. The value
+  may carry arguments and quotes. On Windows a backslash is a literal path character. CI now
+  also runs clippy on macOS and Windows.
+- **One `gc` per repository** (#134). `gc` takes `.mediagit/gc.lock`. A manual `gc` waits
+  about 10 s for another one, then fails with the `--machine` error code `gc_running`.
+  `gc --auto` skips quietly.
+- **`HOME` / `USERPROFILE` count only when absolute** (#157): signing key, desktop app and
+  the GCS `~` credentials path. The MSI and NSIS installers refuse an install folder
+  whose name contains `;`.
+- **Content-addressed uploads are write-once** (#138): chunks, packs, chunk deltas and loose
+  objects on S3-compatible storage, Azure and GCS. An object that already exists answers 412 or
+  AlreadyThere, and that counts as success.
+- **Control calls retry** (#131): idempotent calls retry transport errors, and a 503 that
+  carries `Retry-After`, within `MEDIAGIT_RETRY_BUDGET_SECS`. Ref updates, locks and
+  multipart start, complete and abort stay single-shot. The server sends `Retry-After: 5`
+  on transient storage 503s.
 - **`MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS` is now `MEDIAGIT_RETRY_BUDGET_SECS`** (#131); the
   old name is no longer read.
 - **`fetch` lists branches made on the server after the clone** as tracking refs

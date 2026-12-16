@@ -32,8 +32,8 @@ After a squash merge, a plain `commit` (no `-m`, `-F`) uses the saved merge mess
 ### `-F, --file <FILE>`
 Read commit message from file instead of command line.
 
-Open commit message in the default text editor. The editor is `$VISUAL`, then `$EDITOR` (arguments allowed, e.g. `code --wait`), else notepad on Windows and vi elsewhere.
-Open commit message in the default text editor.
+### `-e, --edit`
+Open commit message in the default text editor. The editor is `$VISUAL`, then `$EDITOR` (arguments allowed, e.g. `code --wait`; on Windows write `code.cmd --wait`), else notepad on Windows and vi elsewhere.
 
 ### `--allow-empty`
 Allow creating a commit with no changes.
