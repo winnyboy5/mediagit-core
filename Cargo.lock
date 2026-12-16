@@ -4413,6 +4413,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "shell-words",
  "similar",
  "ssh-key",
  "tempfile",

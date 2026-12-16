@@ -54,6 +54,7 @@ hex.workspace = true  # DC-7: wrapped-key and salt encoding in .mediagit/encrypt
 
 # Additional dependencies
 dialoguer = "0.12"
+shell-words = "1.1"
 futures = "0.3"
 glob = "0.3"
 dunce = "1.0"  # Cross-platform path canonicalization (handles Windows \\?\ prefix)

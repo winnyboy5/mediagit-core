@@ -511,21 +511,42 @@ impl CommitCmd {
     }
 }
 
-/// Open an editor (`$EDITOR`/`%EDITOR%`, else `notepad` on Windows or `vi`
+/// The editor command: `VISUAL`, then `EDITOR` (git's order; blank counts as
+/// unset), else notepad / vi. A value naming an existing file runs as-is, so an
+/// unquoted Windows path (`C:\Program Files\x.exe`) works; anything else is split
+/// like a shell would (`code --wait`). On Windows a backslash is a literal path
+/// character, never an escape.
+fn editor_argv(visual: Option<String>, editor: Option<String>) -> Result<Vec<String>> {
+    let Some(raw) = [visual, editor]
+        .into_iter()
+        .flatten()
+        .find(|v| !v.trim().is_empty())
+    else {
+        return Ok(vec![
+            if cfg!(windows) { "notepad" } else { "vi" }.to_string(),
+        ]);
+    };
+    if std::path::Path::new(raw.trim()).is_file() {
+        return Ok(vec![raw.trim().to_string()]);
+    }
+    let escaped = if cfg!(windows) {
+        raw.replace('\\', "\\\\")
+    } else {
+        raw.clone()
+    };
+    let argv = shell_words::split(&escaped)
+        .with_context(|| format!("Cannot parse the editor command: {raw}"))?;
+    anyhow::ensure!(!argv.is_empty(), "The editor command is empty");
+    Ok(argv)
+}
+
+/// Open an editor (`$VISUAL`, then `$EDITOR`, else `notepad` on Windows or `vi`
 /// elsewhere) on a temp file seeded with a commented status hint, matching
 /// git's `-e` / no-message-source commit flow. Comment lines (starting with
 /// `#`) are stripped from the result; emptiness is validated by the caller.
 fn edit_commit_message() -> Result<String> {
     crate::output::ensure_interactive("commit message")?;
-    let editor = std::env::var("EDITOR")
-        .or_else(|_| std::env::var("VISUAL"))
-        .unwrap_or_else(|_| {
-            if cfg!(windows) {
-                "notepad".to_string()
-            } else {
-                "vi".to_string()
-            }
-        });
+    let argv = editor_argv(std::env::var("VISUAL").ok(), std::env::var("EDITOR").ok())?;
 
     let tmp_path = std::env::temp_dir().join(
         // Lowercase prefix on purpose: an all-caps `MEDIAGIT_...` token in source
@@ -541,10 +562,11 @@ fn edit_commit_message() -> Result<String> {
     )
     .context("Failed to create commit message temp file")?;
 
-    let status = std::process::Command::new(&editor)
+    let status = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
         .arg(&tmp_path)
         .status()
-        .with_context(|| format!("Failed to launch editor: {}", editor));
+        .with_context(|| format!("Failed to launch editor: {}", argv.join(" ")));
     let status = match status {
         Ok(s) => s,
         Err(e) => {
@@ -569,4 +591,68 @@ fn edit_commit_message() -> Result<String> {
         .join("\n");
 
     Ok(message.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::editor_argv;
+    fn s(v: &str) -> Option<String> {
+        Some(v.to_string())
+    }
+
+    #[test]
+    fn visual_wins_over_editor() {
+        assert_eq!(editor_argv(s("vis"), s("ed")).unwrap(), ["vis"]);
+    }
+    #[test]
+    fn empty_visual_falls_back_to_editor() {
+        assert_eq!(editor_argv(s(" "), s("ed")).unwrap(), ["ed"]);
+    }
+    #[test]
+    fn arguments_are_split() {
+        assert_eq!(
+            editor_argv(None, s("code --wait")).unwrap(),
+            ["code", "--wait"]
+        );
+    }
+    #[test]
+    fn quoted_program_with_space() {
+        assert_eq!(
+            editor_argv(None, s("\"/opt/my ed/ed\" -w")).unwrap(),
+            ["/opt/my ed/ed", "-w"]
+        );
+    }
+    #[test]
+    fn existing_file_path_is_one_arg() {
+        // Unquoted path with spaces (and backslashes on Windows): shell-words would mangle it.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("my editor.exe");
+        std::fs::write(&exe, "").unwrap();
+        let raw = exe.display().to_string();
+        assert_eq!(editor_argv(None, Some(raw.clone())).unwrap(), [raw]);
+    }
+    #[test]
+    fn default_when_unset() {
+        #[cfg(windows)]
+        let want = "notepad";
+        #[cfg(not(windows))]
+        let want = "vi";
+        assert_eq!(editor_argv(None, None).unwrap(), [want]);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn windows_backslashes_are_literal() {
+        assert_eq!(
+            editor_argv(None, s(r"C:\tools\ed.exe --wait")).unwrap(),
+            [r"C:\tools\ed.exe", "--wait"]
+        );
+        assert_eq!(
+            editor_argv(None, s(r#""C:\Program Files\ed.exe" -w"#)).unwrap(),
+            [r"C:\Program Files\ed.exe", "-w"]
+        );
+    }
+    #[test]
+    fn unbalanced_quote_is_an_error() {
+        assert!(editor_argv(None, s("\"code --wait")).is_err());
+    }
 }
