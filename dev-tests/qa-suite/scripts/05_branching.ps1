@@ -14,8 +14,8 @@ param(
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "05_branching"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "branching_results.tsv"
 $script:AllPass = $true
@@ -475,7 +475,7 @@ function Check-18-FsckDetectsPackCorruption {
   $repo = New-SandboxRepo "c18-fsck-pack-corrupt" $Phase
   1..3 | ForEach-Object { New-QaCommit $repo "f$_.bin" "c$_" 1 (1800 + $_) }
   Invoke-MG $repo @("gc", "--repack", "-y") $Phase | Out-Null
-  $pack = Get-ChildItem (Join-Path $repo ".mediagit") -Recurse -File -Include "*.pack" -ErrorAction SilentlyContinue | Select-Object -First 1
+  $pack = Get-ChildItem (Join-Path $repo ".takewhale") -Recurse -File -Include "*.pack" -ErrorAction SilentlyContinue | Select-Object -First 1
   if (-not $pack) {
     Rec $id "fsck (corrupted pack)" "SKIP" "no .pack file produced by gc --repack"
     return
@@ -699,7 +699,7 @@ function Check-25-StatusAfterSoftReset {
 # Honest scope: a binary WITHOUT the cache (pre-fix) hashes every file, so this passes there too; its
 # value is regression protection for the cache. A cache keyed on size+mtime only would fail the rename case.
 # Documented limit (NOT asserted): an in-place rewrite keeping size AND mtime hits the cache; that probe is
-# reported in the detail only, as evidence the cache is consulted, and is compared with MEDIAGIT_STAT_CACHE=0.
+# reported in the detail only, as evidence the cache is consulted, and is compared with TAKEWHALE_STAT_CACHE=0.
 function Check-26-StatusStatCacheSeesEdits {
   $id = "CHK26-status-statcache-sees-edits"
   if (-not (ShouldRun $id)) { return }
@@ -710,13 +710,13 @@ function Check-26-StatusStatCacheSeesEdits {
   $old = (Get-Date).ToUniversalTime().AddHours(-1)
   foreach ($n in @("a", "b", "c")) { (Get-Item (Join-Path $repo "$n.bin")).LastWriteTimeUtc = $old }
   $st = { param($off)
-    $saved = $env:MEDIAGIT_STAT_CACHE
-    try { if ($off) { $env:MEDIAGIT_STAT_CACHE = "0" } else { Remove-Item Env:\MEDIAGIT_STAT_CACHE -EA SilentlyContinue }
+    $saved = $env:TAKEWHALE_STAT_CACHE
+    try { if ($off) { $env:TAKEWHALE_STAT_CACHE = "0" } else { Remove-Item Env:\TAKEWHALE_STAT_CACHE -EA SilentlyContinue }
       return (Invoke-MG $repo @("status", "--porcelain") $Phase).Out.Trim()
-    } finally { if ($null -ne $saved) { $env:MEDIAGIT_STAT_CACHE = $saved } else { Remove-Item Env:\MEDIAGIT_STAT_CACHE -EA SilentlyContinue } }
+    } finally { if ($null -ne $saved) { $env:TAKEWHALE_STAT_CACHE = $saved } else { Remove-Item Env:\TAKEWHALE_STAT_CACHE -EA SilentlyContinue } }
   }
   $w1 = & $st $false; $w2 = & $st $false        # warm the cache, second run served from it
-  $cacheFile = Test-Path (Join-Path $repo ".mediagit\stat-cache")
+  $cacheFile = Test-Path (Join-Path $repo ".takewhale\stat-cache")
   $warmClean = ($w1 -eq "") -and ($w2 -eq "")
   # (1) same-size edit, new mtime
   New-QaBinaryFixture (Join-Path $repo "a.bin") 1 2691
@@ -876,7 +876,7 @@ function Check-29-PullConflictStopsLikeMerge {
     Invoke-MG $a @("add", "notes.txt") $Phase | Out-Null
     Invoke-MG $a @("commit", "-m", "ana") $Phase | Out-Null
     $pl = Invoke-MG $a @("pull", "origin", "main") $Phase
-    $stopped = Test-Path (Join-Path $a ".mediagit\MERGE_HEAD")
+    $stopped = Test-Path (Join-Path $a ".takewhale\MERGE_HEAD")
     $notes = if (Test-Path (Join-Path $a "notes.txt")) { [IO.File]::ReadAllText((Join-Path $a "notes.txt")) } else { "" }
     $markers = ($notes -match "<<<<<<<") -and ($notes -match "ANA") -and ($notes -match "BEN")
     $ab = Invoke-MG $a @("merge", "--abort") $Phase
@@ -1237,7 +1237,7 @@ function Check-38-ShowOutputAtomicCreatesFolders {
   $id = "CHK38-show-output-atomic-creates-folders"
   if (-not (ShouldRun $id)) { return }
   $repo = New-SandboxRepo "c38-show-output" $Phase
-  $objs = Join-Path $repo ".mediagit\objects"
+  $objs = Join-Path $repo ".takewhale\objects"
   [IO.File]::WriteAllText((Join-Path $repo "a.txt"), "saved version`n")
   $before = @(Get-ChildItem -Path $objs -Recurse -File -Force -EA SilentlyContinue | ForEach-Object { $_.FullName })
   Invoke-MG $repo @("add", "a.txt") $Phase | Out-Null

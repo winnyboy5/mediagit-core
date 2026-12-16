@@ -1,7 +1,7 @@
 # Stop/start the NATIVE Silo process serving the QA S3 endpoint.
 #
 # WHY THIS EXISTS. 07_abuse's A7 drill proves the product survives a backend
-# outage mid-push. It used to `docker stop mediagit-minio`; when the S3 backend
+# outage mid-push. It used to `docker stop takewhale-minio`; when the S3 backend
 # moved to a native Silo process there was no container, so the drill SKIPped --
 # and a SKIP reads as green. 2406ce0 turned that into a FAIL with a message
 # naming this script, but the script was never written, so ga32 failed

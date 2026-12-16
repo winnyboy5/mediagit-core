@@ -8,7 +8,7 @@ import { Recorder, closeTerm } from './rec'
 import { dialogText, flat, go, openRepo, toWelcome, visibleErrors } from './gui'
 
 // App pass on gaps left by the first run: BUG-041 through "Include all", and the Account card (S-15).
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const RAW = /os error|panicked|exit code|stderr|\bErr\(|protocol|unexpected output|status code|HTTP \d{3}|\b40[0-9]\b|\b50[0-9]\b|deserialize/i
 const fresh = (name: string) => { const d = join(WORK, name); rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); return d }
 const alerts = async (page: Page) => flat((await visibleErrors(page)).join(' || ')).slice(0, 400)
@@ -65,7 +65,7 @@ test('S-15 Account card: create account, sign in, change password, sign out', as
   writeFileSync(join(sdir, 'server.toml'), `port = ${port}\nhost = "127.0.0.1"\nrepos_dir = "${fwd(join(sdir, 'repos'))}"\nenable_auth = true\nallow_open_registration = true\njwt_secret = "${randomBytes(32).toString('hex')}"\n`)
   const out = openSync(join(sdir, 'server.log'), 'a')
   const sp = spawn(SERVER, ['--config', join(sdir, 'server.toml')], { cwd: sdir, env: { ...process.env }, stdio: ['ignore', out, out], windowsHide: true })
-  if (sp.pid) trackPid(sp.pid, 'mediagit-server')
+  if (sp.pid) trackPid(sp.pid, 'takewhale-server')
   const base = `http://127.0.0.1:${port}`
   const upOk = await waitFor('auth server health', 30_000, async () => (await fetch(`${base}/health`)).ok).then(() => true).catch(() => false)
   rec.check(upOk, 'setup: an auth-enabled server with open sign-up starts', base)

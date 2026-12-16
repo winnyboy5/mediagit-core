@@ -225,9 +225,9 @@ describe('unlock dialog', () => {
 })
 
 describe('wordmark', () => {
-  it('is announced as MediaGit and sizes both logos', () => {
+  it('is announced as Takewhale and sizes both logos', () => {
     const w = mount(Wordmark, { props: { height: 20 } })
-    expect(w.attributes('aria-label')).toBe('MediaGit')
+    expect(w.attributes('aria-label')).toBe('Takewhale')
     expect(w.findAll('img').map((i) => i.attributes('height'))).toEqual(['20', '20'])
   })
 })

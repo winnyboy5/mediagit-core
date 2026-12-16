@@ -1,6 +1,6 @@
-# MediaGit Cloud Architecture Reference
+# Takewhale Cloud Architecture Reference
 
-> **Production deployment guide for cloud-native MediaGit infrastructure**
+> **Production deployment guide for cloud-native Takewhale infrastructure**
 
 ---
 
@@ -9,8 +9,8 @@
 ```mermaid
 flowchart TB
     subgraph Clients["🖥️ Clients"]
-        CLI1[mediagit CLI]
-        CLI2[mediagit CLI]
+        CLI1[takewhale CLI]
+        CLI2[takewhale CLI]
         CI[CI/CD Pipeline]
     end
     
@@ -18,10 +18,10 @@ flowchart TB
         LB[NGINX / ALB / Cloud LB]
     end
     
-    subgraph Servers["🌐 MediaGit Servers"]
-        S1[mediagit-server:3000]
-        S2[mediagit-server:3000]
-        S3[mediagit-server:3000]
+    subgraph Servers["🌐 Takewhale Servers"]
+        S1[takewhale-server:3000]
+        S2[takewhale-server:3000]
+        S3[takewhale-server:3000]
     end
     
     subgraph Storage["💾 Primary Storage"]
@@ -72,24 +72,24 @@ flowchart LR
 |---------|---------|-------------|
 | `bucket` | Required | S3 bucket name |
 | `region` | Required | AWS region |
-| `access_key_id` / `secret_access_key` | Required | From the repo's `config.toml`; `mediagit-server` also reads `MEDIAGIT_S3_ACCESS_KEY_ID` / `MEDIAGIT_S3_SECRET_ACCESS_KEY`, which win. No AWS credential chain or IAM role. |
+| `access_key_id` / `secret_access_key` | Required | From the repo's `config.toml`; `takewhale-server` also reads `TAKEWHALE_S3_ACCESS_KEY_ID` / `TAKEWHALE_S3_SECRET_ACCESS_KEY`, which win. No AWS credential chain or IAM role. |
 | `endpoint` | AWS S3 | Custom endpoint for S3-compatible services |
 | `prefix` | `""` | Object key prefix |
 
 `part_size`, concurrency, and retry counts are not `[storage]` config
 fields — see [Performance Tuning](#performance-tuning) below for how those
 are actually controlled. Server-side encryption (SSE-S3/SSE-KMS/SSE-C) is
-not implemented by the S3 backend (`crates/mediagit-storage/src/minio.rs`,
+not implemented by the S3 backend (`crates/takewhale-storage/src/minio.rs`,
 which serves both AWS and MinIO);
 see [Security Architecture](#security-architecture) for what encryption the
 project actually provides.
 
 **Credential Chain:** there isn't one. S3 credentials come from
 `access_key_id` / `secret_access_key` in the repository's own
-`.mediagit/config.toml` or, on the server, the two `MEDIAGIT_S3_*` variables —
+`.takewhale/config.toml` or, on the server, the two `TAKEWHALE_S3_*` variables —
 no IAM role, no `~/.aws/credentials`. The chain above was documented for years
 and is dead code: see *Storage credentials* below, and
-note the module doc in `crates/mediagit-storage/src/b2_spaces_driver.rs` still describes
+note the module doc in `crates/takewhale-storage/src/b2_spaces_driver.rs` still describes
 the same non-existent chain -- though that file is the B2/Spaces driver and is not on the AWS path at all (it carried an S3 name until 2026-09-18).
 
 ---
@@ -202,7 +202,7 @@ flowchart TB
 flowchart LR
     subgraph Studio["On-Premise"]
         LOCAL[(Local Storage<br/>Fast Access)]
-        SERVER[mediagit-server]
+        SERVER[takewhale-server]
     end
     
     subgraph Cloud["Cloud"]
@@ -241,7 +241,7 @@ flowchart LR
 | **Authentication** | JWT / API Keys | Access control |
 | **Key Derivation** | Argon2 | Password-based keys |
 | **Rate Limiting** | tower_governor | DDoS protection |
-| **Password hashing** | bcrypt (`MEDIAGIT_BCRYPT_COST`) | Account passwords |
+| **Password hashing** | bcrypt (`TAKEWHALE_BCRYPT_COST`) | Account passwords |
 | **Audit Logging** | Built-in | Structured security-event logs |
 
 ---
@@ -318,7 +318,7 @@ sequenceDiagram
 
 ## Cloud Packs
 
-MediaGit bundles chunks into **cloud pack objects** before uploading (Phase-3 Track F). Instead of storing thousands of individual chunk objects, the client packs up to 1,024 chunks (≤ 64 MiB) into a single object with an embedded index. This dramatically cuts API request count and cost, and speeds clones on small-chunk repos.
+Takewhale bundles chunks into **cloud pack objects** before uploading (Phase-3 Track F). Instead of storing thousands of individual chunk objects, the client packs up to 1,024 chunks (≤ 64 MiB) into a single object with an embedded index. This dramatically cuts API request count and cost, and speeds clones on small-chunk repos.
 
 - **Object count reduction**: ~10,000 individual chunk objects → hundreds of pack objects (deep tests: 463–467 chunked + 35 delta objects per backend)
 - **Clone path**: pack-locate via embedded index → Range-GET to fetch only needed slices
@@ -353,7 +353,7 @@ it, to confirm the bytes stored intact. On a 16 GB push that is **10.03 GB pulle
 back out** — roughly 60% extra load on the same link the push just used.
 
 Where the storage provider has **already validated a checksum of the assembled
-object at upload time**, that read-back proves nothing new, and MediaGit skips it.
+object at upload time**, that read-back proves nothing new, and Takewhale skips it.
 
 ### What attestation does and does not prove
 
@@ -374,12 +374,12 @@ read rather than eagerly at push.
 | **AWS S3** | Full-object CRC64NVME | Presence is sufficient — the checksum exists only because we asked for it and S3 validated it at `CompleteMultipartUpload` | **Skipped** |
 | **GCS** | crc32c | **Compared**, not merely observed. GCS stores a crc32c for *every* object, so a presence check would answer "attested" for every upload ever made. The server folds the client's per-part digests and compares against GCS's own value | **Skipped** |
 | **Azure Blob** | none usable | No validated whole-blob digest exists: `x-ms-blob-content-md5` is client-set and never validated, and per-block `x-ms-content-crc64` cannot ride a presigned URL | **Always runs** |
-| **MinIO / B2 / Spaces** | not attested | Gated on an `amazonaws.com` endpoint; `MEDIAGIT_S3_ATTEST` overrides | **Always runs** |
+| **MinIO / B2 / Spaces** | not attested | Gated on an `amazonaws.com` endpoint; `TAKEWHALE_S3_ATTEST` overrides | **Always runs** |
 
 **Fail-closed throughout.** A non-attesting backend, a missing checksum, a HEAD
 error or a permission gap all yield "not attested", and the read-back runs exactly
 as before. Only a positive answer from the provider skips it.
-`MEDIAGIT_PACK_ATTEST_SKIP_READBACK=0` forces the old behaviour everywhere.
+`TAKEWHALE_PACK_ATTEST_SKIP_READBACK=0` forces the old behaviour everywhere.
 
 ### What this means when choosing a backend
 
@@ -391,7 +391,7 @@ are identical, and arguably verified more eagerly. But if push time or egress co
 on large repositories is the deciding factor, S3 and GCS have a structural advantage
 here that Azure cannot currently match.
 
-This is a property of the Azure Blob API, not of MediaGit's Azure backend. If Azure
+This is a property of the Azure Blob API, not of Takewhale's Azure backend. If Azure
 ships a service-validated whole-blob digest, the same mechanism applies and the
 read-back goes away — a live test asserts Azure still reports "not attested", so
 that change would be detected rather than assumed.
@@ -426,7 +426,7 @@ that change would be detected rather than assumed.
 
 ### Server topology
 
-**Supported: one `mediagit-server` process per `repos_dir` (and per
+**Supported: one `takewhale-server` process per `repos_dir` (and per
 `auth_store_dir`).** The server takes an exclusive lock on both at startup and
 refuses to start if another process holds one. The lock lives on an open file
 handle, so the OS releases it on any exit — a crashed server does not block its
@@ -453,7 +453,7 @@ and shard repositories across them at the load balancer. True horizontal scale �
 several instances over one shared store — needs the state above moved to a
 shared store (Postgres/Redis) and is **not implemented**.
 
-`MEDIAGIT_ALLOW_MULTI_INSTANCE=1` downgrades the refusal to a warning. It exists
+`TAKEWHALE_ALLOW_MULTI_INSTANCE=1` downgrades the refusal to a warning. It exists
 for an operator who has genuinely separated every directory and is only tripping
 over a lock file on a shared mount. It does not make the sharing safe.
 
@@ -473,7 +473,7 @@ over a lock file on a shared mount. It does not make the sharing safe.
 
 ```mermaid
 flowchart LR
-    subgraph Servers["MediaGit Servers"]
+    subgraph Servers["Takewhale Servers"]
         S1["Server :9090/metrics"]
         S2["Server :9090/metrics"]
     end
@@ -487,11 +487,11 @@ flowchart LR
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `mediagit_operation_total` | Counter | Total operations |
-| `mediagit_operation_duration_seconds` | Histogram | Operation latency |
-| `mediagit_dedup_ratio` | Gauge | Deduplication ratio |
-| `mediagit_compression_ratio` | Gauge | Compression ratio |
-| `mediagit_backend_latency_seconds` | Histogram | Storage backend latency |
+| `takewhale_operation_total` | Counter | Total operations |
+| `takewhale_operation_duration_seconds` | Histogram | Operation latency |
+| `takewhale_dedup_ratio` | Gauge | Deduplication ratio |
+| `takewhale_compression_ratio` | Gauge | Compression ratio |
+| `takewhale_backend_latency_seconds` | Histogram | Storage backend latency |
 
 ---
 
@@ -505,7 +505,7 @@ flowchart LR
 | **Compression** | type-aware |
 | **Delta Encoding** | versioning |
 
-Savings depend on the content; see BENCHMARKS.md for measured figures. Storage tiering (hot/cool/archive) is a bucket lifecycle setting you manage yourself; MediaGit has no tiering code.
+Savings depend on the content; see BENCHMARKS.md for measured figures. Storage tiering (hot/cool/archive) is a bucket lifecycle setting you manage yourself; Takewhale has no tiering code.
 
 ### Egress Optimization
 
@@ -520,38 +520,38 @@ Savings depend on the content; see BENCHMARKS.md for measured figures. Storage t
 
 ## Configuration Examples
 
-### AWS S3 (mediagit.toml)
+### AWS S3 (takewhale.toml)
 
 All storage backend fields go directly in `[storage]` alongside the `backend` key:
 
 ```toml
 [storage]
 backend = "s3"
-bucket = "my-mediagit-repo"
+bucket = "my-takewhale-repo"
 region = "us-east-1"
 access_key_id = "..."
 secret_access_key = "..."
-# Credentials are required: set them here or, for mediagit-server, in MEDIAGIT_S3_ACCESS_KEY_ID / MEDIAGIT_S3_SECRET_ACCESS_KEY
+# Credentials are required: set them here or, for takewhale-server, in TAKEWHALE_S3_ACCESS_KEY_ID / TAKEWHALE_S3_SECRET_ACCESS_KEY
 # Optional: custom endpoint for S3-compatible services
 # endpoint = "https://s3.us-east-1.amazonaws.com"
 ```
 
-### Azure Blob (mediagit.toml)
+### Azure Blob (takewhale.toml)
 
 ```toml
 [storage]
 backend = "azure"
 container = "repos"
-auth = { type = "account_key", account_name = "mediagitstorage", account_key = "..." }
+auth = { type = "account_key", account_name = "takewhalestorage", account_key = "..." }
 # variants: connection_string { value }, sas { account_name, token }, emulator {}
 ```
 
-### MinIO (mediagit.toml)
+### MinIO (takewhale.toml)
 
 ```toml
 [storage]
 backend = "s3"
-bucket = "mediagit"
+bucket = "takewhale"
 endpoint = "http://minio.internal:9000"
 access_key_id = "minioadmin"        # field: access_key_id
 secret_access_key = "minioadmin"    # field: secret_access_key
@@ -567,19 +567,19 @@ region = "us-east-1"                # any value; MinIO ignores region
 ## Server Configuration
 
 The server's own settings — bind address, TLS, repo directory — come from
-`mediagit-server.toml` and a few CLI flags. They are **not** environment
-variables: `MEDIAGIT_PORT`, `MEDIAGIT_HOST`, `MEDIAGIT_TLS_CERT`,
-`MEDIAGIT_TLS_KEY` and `MEDIAGIT_API_KEY_ENABLED` appeared in earlier
+`takewhale-server.toml` and a few CLI flags. They are **not** environment
+variables: `TAKEWHALE_PORT`, `TAKEWHALE_HOST`, `TAKEWHALE_TLS_CERT`,
+`TAKEWHALE_TLS_KEY` and `TAKEWHALE_API_KEY_ENABLED` appeared in earlier
 revisions of this document and have never been read by anything. Because
 `ServerConfig` is `deny_unknown_fields`, a mistyped *config key* fails loudly
 at startup — but a mistyped env var just does nothing, which is why the list
 below is worth being exact about.
 
 ```toml
-# mediagit-server.toml
+# takewhale-server.toml
 port = 3000
 host = "0.0.0.0"
-repos_dir = "/var/lib/mediagit/repos"
+repos_dir = "/var/lib/takewhale/repos"
 
 enable_tls = true
 tls_port = 3443
@@ -595,47 +595,47 @@ These are the server-side variables that are actually read:
 
 ```bash
 # Auth
-MEDIAGIT_JWT_SECRET=your-secret-key
-MEDIAGIT_ADMIN_PASSWORD=...            # initial admin, setup only
-MEDIAGIT_GRANTS_ENFORCE=strict         # 0 | strict | unset (per repo)
+TAKEWHALE_JWT_SECRET=your-secret-key
+TAKEWHALE_ADMIN_PASSWORD=...            # initial admin, setup only
+TAKEWHALE_GRANTS_ENFORCE=strict         # 0 | strict | unset (per repo)
 
 # Locking
-MEDIAGIT_LOCKS_ENFORCE=1
-MEDIAGIT_LOCKS_MAX_COMMITS=1000
+TAKEWHALE_LOCKS_ENFORCE=1
+TAKEWHALE_LOCKS_MAX_COMMITS=1000
 
 # Metrics
-MEDIAGIT_METRICS_ADDR=0.0.0.0:9091     # binds the Prometheus endpoint
+TAKEWHALE_METRICS_ADDR=0.0.0.0:9091     # binds the Prometheus endpoint
 
 # S3 credentials (server)
-MEDIAGIT_S3_ACCESS_KEY_ID=...
-MEDIAGIT_S3_SECRET_ACCESS_KEY=...
+TAKEWHALE_S3_ACCESS_KEY_ID=...
+TAKEWHALE_S3_SECRET_ACCESS_KEY=...
 
 # GCS only - Application Default Credentials; the project comes from
 # project_id in the repo's config
-GOOGLE_APPLICATION_CREDENTIALS=/etc/mediagit/gcs-sa.json
+GOOGLE_APPLICATION_CREDENTIALS=/etc/takewhale/gcs-sa.json
 ```
 
 **Storage credentials.** Server S3 credentials come from
-`MEDIAGIT_S3_ACCESS_KEY_ID` / `MEDIAGIT_S3_SECRET_ACCESS_KEY` first, then
+`TAKEWHALE_S3_ACCESS_KEY_ID` / `TAKEWHALE_S3_SECRET_ACCESS_KEY` first, then
 `access_key_id` / `secret_access_key` in the repository's `config.toml`; a
 missing credential is an error naming both options. Azure credentials are
-config-file only. `AWS_ACCESS_KEY_ID` and friends are read by no MediaGit path.
+config-file only. `AWS_ACCESS_KEY_ID` and friends are read by no Takewhale path.
 GCS resolves Application Default Credentials from the environment.
 
 ### Docker Compose Example
 
 ```yaml
 services:
-  mediagit:
-    image: ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1
-    entrypoint: mediagit-server
+  takewhale:
+    image: ghcr.io/winnyboy5/takewhale-core:0.8.0-rc.1
+    entrypoint: takewhale-server
     ports:
       - "3000:3000"
       - "9090:9090"
     environment:
-      - MEDIAGIT_METRICS_ADDR=0.0.0.0:9090
+      - TAKEWHALE_METRICS_ADDR=0.0.0.0:9090
     volumes:
-      - ./config:/etc/mediagit
+      - ./config:/etc/takewhale
 
   prometheus:
     image: prom/prometheus
@@ -659,10 +659,10 @@ These are env-var knobs, not `[storage]` TOML settings — full reference in
 
 | Knob | Default | Impact |
 |------|---------|--------|
-| `MEDIAGIT_UPLOAD_CONCURRENCY` | 32 | Max concurrent chunk PUT requests |
-| `MEDIAGIT_PACK_UPLOAD_CONCURRENCY` | 8 | Concurrent pack uploads from the client pack builder |
-| `MEDIAGIT_PACK_WORKERS` | 8 | Concurrent ODB writes while unpacking an incoming push pack server-side |
-| `MEDIAGIT_CONTROL_READ_TIMEOUT_SECS` | 300 | Read (inter-byte) timeout on control-plane requests, not a total-request timeout — a slow-but-progressing transfer keeps resetting it |
+| `TAKEWHALE_UPLOAD_CONCURRENCY` | 32 | Max concurrent chunk PUT requests |
+| `TAKEWHALE_PACK_UPLOAD_CONCURRENCY` | 8 | Concurrent pack uploads from the client pack builder |
+| `TAKEWHALE_PACK_WORKERS` | 8 | Concurrent ODB writes while unpacking an incoming push pack server-side |
+| `TAKEWHALE_CONTROL_READ_TIMEOUT_SECS` | 300 | Read (inter-byte) timeout on control-plane requests, not a total-request timeout — a slow-but-progressing transfer keeps resetting it |
 
 ---
 

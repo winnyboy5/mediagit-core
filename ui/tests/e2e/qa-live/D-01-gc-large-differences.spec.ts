@@ -14,9 +14,9 @@ const out = (r: { stdout: string; stderr: string }) => `${r.stdout}\n${r.stderr}
 const data = (stdout: string): Record<string, unknown> => {
   try { return (JSON.parse(stdout) as { data: Record<string, unknown> }).data } catch { return {} }
 }
-/** Files in `<repo>/.mediagit/objects/<store>/<sub>`. */
+/** Files in `<repo>/.takewhale/objects/<store>/<sub>`. */
 const count = (repo: string, sub: string) => {
-  const root = join(repo, '.mediagit', 'objects')
+  const root = join(repo, '.takewhale', 'objects')
   const store = readdirSync(root, { withFileTypes: true }).find((e) => e.isDirectory() && !e.name.startsWith('.')) // not .staging
   try { return store ? readdirSync(join(root, store.name, sub)).length : -1 } catch { return 0 }
 }
@@ -75,7 +75,7 @@ test('D-01 gc --repack: large files stored as differences, freed after grace, re
 
   // Past the grace period the next gc frees the chunks the conversion left loose,
   // and the figure for large files says how much.
-  age(join(repo, '.mediagit', 'objects'))
+  age(join(repo, '.takewhale', 'objects'))
   const later2 = data((await sh(['--machine', 'gc', '--repack', '--yes'])).stdout)
   rec.check(Number(later2.chunks_deleted) > 0 && Number(later2.large_bytes_freed) > 0, 'after the grace period the next gc frees the unused chunks and reports it', JSON.stringify(later2).slice(0, 300))
 
@@ -106,7 +106,7 @@ test('D-01 gc --repack: large files stored as differences, freed after grace, re
     await sh2(['add', 'clip.bin'])
     await sh2(['commit', '-m', `v${i + 1}`])
   }
-  const quick = data((await sh2(['--machine', 'gc', '--repack', '--yes'], { MEDIAGIT_GC_GRACE_SECS: '0' })).stdout)
+  const quick = data((await sh2(['--machine', 'gc', '--repack', '--yes'], { TAKEWHALE_GC_GRACE_SECS: '0' })).stdout)
   rec.check(quick.large_stored_as_differences === 2 && Number(quick.large_bytes_freed) > 0, 'grace 0: 2 converted and bytes freed from large files', JSON.stringify(quick).slice(0, 300))
   const fsck2 = await sh2(['fsck', '--full'])
   rec.check(fsck2.code === 0, 'fsck is clean after a conversion that freed bytes', out(fsck2).slice(-160))

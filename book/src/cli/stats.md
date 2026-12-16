@@ -1,11 +1,11 @@
-# mediagit stats
+# takewhale stats
 
 Display repository statistics and metrics.
 
 ## Synopsis
 
 ```bash
-mediagit stats [OPTIONS]
+takewhale stats [OPTIONS]
 ```
 
 ## Description
@@ -54,7 +54,7 @@ With no scope flag, all sections are shown. Passing one or more scope flags
 ### Basic statistics
 
 ```bash
-$ mediagit stats
+$ takewhale stats
 📊 Repository Statistics
 
 Recent Operations:
@@ -102,7 +102,7 @@ Repository is operational
 ### Single scope
 
 ```bash
-$ mediagit stats --storage
+$ takewhale stats --storage
 Storage:
   Total objects: 156 (89 loose, 62 chunks, 5 deltas)
   Original size: 3.20 GiB
@@ -116,7 +116,7 @@ Storage:
 bucket (a fanout diagnostic), and this session's cache counters:
 
 ```bash
-$ mediagit stats --storage -v
+$ takewhale stats --storage -v
 Storage:
   Total objects: 156 (89 loose, 62 chunks, 5 deltas)
   Original size: 3.20 GiB
@@ -134,7 +134,7 @@ Storage:
 ### JSON output
 
 ```bash
-$ mediagit stats --json
+$ takewhale stats --json
 {
   "storage": {
     "total_bytes": 508936192,
@@ -179,22 +179,22 @@ $ mediagit stats --json
 ### Prometheus output
 
 ```bash
-$ mediagit stats --prometheus
-# HELP mediagit_storage_bytes_total Total storage bytes
-# TYPE mediagit_storage_bytes_total gauge
-mediagit_storage_bytes_total 508936192
-# HELP mediagit_objects_total Total objects stored
-# TYPE mediagit_objects_total gauge
-mediagit_objects_total 151
-# HELP mediagit_commits_total Total commits
-# TYPE mediagit_commits_total gauge
-mediagit_commits_total 42
-# HELP mediagit_packs_total Pack files
-# TYPE mediagit_packs_total gauge
-mediagit_packs_total 0
-# HELP mediagit_chunks_total Chunks stored
-# TYPE mediagit_chunks_total gauge
-mediagit_chunks_total 62
+$ takewhale stats --prometheus
+# HELP takewhale_storage_bytes_total Total storage bytes
+# TYPE takewhale_storage_bytes_total gauge
+takewhale_storage_bytes_total 508936192
+# HELP takewhale_objects_total Total objects stored
+# TYPE takewhale_objects_total gauge
+takewhale_objects_total 151
+# HELP takewhale_commits_total Total commits
+# TYPE takewhale_commits_total gauge
+takewhale_commits_total 42
+# HELP takewhale_packs_total Pack files
+# TYPE takewhale_packs_total gauge
+takewhale_packs_total 0
+# HELP takewhale_chunks_total Chunks stored
+# TYPE takewhale_chunks_total gauge
+takewhale_chunks_total 62
 ```
 
 ## Exit Status
@@ -204,5 +204,5 @@ mediagit_chunks_total 62
 
 ## See Also
 
-- [mediagit gc](./gc.md) - Optimize repository
-- [mediagit fsck](./fsck.md) - Verify integrity
+- [takewhale gc](./gc.md) - Optimize repository
+- [takewhale fsck](./fsck.md) - Verify integrity

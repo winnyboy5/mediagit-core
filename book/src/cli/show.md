@@ -1,11 +1,11 @@
-# mediagit show
+# takewhale show
 
 Show commit details and contents.
 
 ## Synopsis
 
 ```bash
-mediagit show [OPTIONS] [<object>|<rev>:<path>]
+takewhale show [OPTIONS] [<object>|<rev>:<path>]
 ```
 
 ## Description
@@ -36,7 +36,7 @@ Suppress all output (useful in scripts).
 ### Show HEAD commit
 
 ```bash
-$ mediagit show
+$ takewhale show
 commit a3c8f9d2e1b4f6a8c5d7e9f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1
 Author: Alice Developer <alice@example.com>
 Date:   2024-01-15 14:30:22
@@ -53,7 +53,7 @@ Date:   2024-01-15 14:30:22
 ### Show specific commit
 
 ```bash
-$ mediagit show b4d7e1a
+$ takewhale show b4d7e1a
 commit b4d7e1a9f2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9
 Author: Bob Designer <bob@example.com>
 Date:   2024-01-14 09:15:47
@@ -69,7 +69,7 @@ Date:   2024-01-14 09:15:47
 ### Show with verbose detail (tree OID, parents)
 
 ```bash
-$ mediagit show -v HEAD
+$ takewhale show -v HEAD
 commit a3c8f9d2e1b4f6a8c5d7e9f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1
 Author: Alice Developer <alice@example.com>
 Date:   2024-01-15 14:30:22
@@ -88,24 +88,24 @@ Parents:
 ### Show parent commit
 
 ```bash
-$ mediagit show HEAD~1
-$ mediagit show HEAD^
+$ takewhale show HEAD~1
+$ takewhale show HEAD^
 ```
 
 ### Show a branch tip
 
 ```bash
-$ mediagit show feature/new-assets
+$ takewhale show feature/new-assets
 ```
 
 ## Revision Syntax
 
 ```bash
-mediagit show HEAD          # current commit
-mediagit show HEAD~1        # one commit back
-mediagit show HEAD^         # first parent
-mediagit show a3c8f9d       # abbreviated BLAKE3 OID
-mediagit show main          # branch tip
+takewhale show HEAD          # current commit
+takewhale show HEAD~1        # one commit back
+takewhale show HEAD^         # first parent
+takewhale show a3c8f9d       # abbreviated BLAKE3 OID
+takewhale show main          # branch tip
 ```
 
 ## Exit Status
@@ -117,7 +117,7 @@ mediagit show main          # branch tip
 
 ### Object Addressing
 
-MediaGit uses BLAKE3 for all objects. Full OIDs are 64 hexadecimal characters;
+Takewhale uses BLAKE3 for all objects. Full OIDs are 64 hexadecimal characters;
 abbreviated forms (first 7+ chars) are accepted wherever an OID is expected.
 
 
@@ -133,6 +133,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit log](./log.md) - Show commit history
-- [mediagit diff](./diff.md) - Show changes between commits
-- [mediagit verify](./verify.md) - Verify object integrity
+- [takewhale log](./log.md) - Show commit history
+- [takewhale diff](./diff.md) - Show changes between commits
+- [takewhale verify](./verify.md) - Verify object integrity

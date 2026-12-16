@@ -5,7 +5,7 @@
 #
 #   powershell -NoProfile -File .\17_desktop_killsafety.ps1
 #
-# WHY. The desktop app's Cancel button kills the `mediagit` child process (there is no
+# WHY. The desktop app's Cancel button kills the `takewhale` child process (there is no
 # in-band cancel). That is only safe if a transfer killed at ANY point leaves both repos
 # consistent and the same operation, retried, completes with byte-exact results. The CLI
 # already promises this for Ctrl-C (exit 130); this phase proves it for a hard kill.
@@ -31,7 +31,7 @@
 #                                Unselected ops record SKIP "not selected (MG_QA_DESKTOP_KILL_OPS)".
 # RED-PROOF: point $env:MG at a binary that corrupts on interrupt, or set
 #   MG_QA_DESKTOP_KILL_INJECT=1 (test-only): after each kill, delete one random object file
-#   under the reader's .mediagit/objects so fsck must go red.
+#   under the reader's .takewhale/objects so fsck must go red.
 
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
@@ -46,7 +46,7 @@ $ops = (_Env "MG_QA_DESKTOP_KILL_OPS" "push,fetch,pull,clone") -split "," | ForE
 foreach ($o in @("push", "fetch", "pull", "clone")) {
   if ($ops -notcontains $o) { Write-QaGate $Phase "desktop_kill_$o" "SKIP" "not selected (MG_QA_DESKTOP_KILL_OPS)" }
 }
-if (-not $env:MEDIAGIT_CDC_SEED) { $env:MEDIAGIT_CDC_SEED = "20260716" }
+if (-not $env:TAKEWHALE_CDC_SEED) { $env:TAKEWHALE_CDC_SEED = "20260716" }
 
 # Deterministic incompressible-ish payload so every iteration has real bytes to move.
 function New-KillPayload([string]$Path, [int]$SizeMB, [int]$Seed) {
@@ -58,7 +58,7 @@ function New-KillPayload([string]$Path, [int]$SizeMB, [int]$Seed) {
   try { for ($i = 0; $i -lt $SizeMB; $i++) { $r.NextBytes($buf); $fs.Write($buf, 0, $buf.Length) } } finally { $fs.Close() }
 }
 
-# Start `mediagit <args>` in $Cwd, kill it after $DelayMs. Returns $true if the kill landed
+# Start `takewhale <args>` in $Cwd, kill it after $DelayMs. Returns $true if the kill landed
 # on a live process (the transfer had not finished yet).
 function Invoke-KilledMG([string]$Cwd, [string[]]$MgArgs, [int]$DelayMs) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -87,7 +87,7 @@ function Test-FsckClean([string]$Repo) {
 }
 
 function Remove-RandomObject([string]$Repo) {
-  $objs = @(Get-ChildItem (Join-Path $Repo ".mediagit\objects") -Recurse -File -EA SilentlyContinue)
+  $objs = @(Get-ChildItem (Join-Path $Repo ".takewhale\objects") -Recurse -File -EA SilentlyContinue)
   if ($objs.Count -gt 0) { Remove-Item -Force $objs[$rng.Next($objs.Count)].FullName }
 }
 

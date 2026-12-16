@@ -17,9 +17,9 @@ const local = (over: Partial<LocalServer> = {}): LocalServer => ({
 
 describe('originOf', () => {
   it('keeps http(s) origins, drops paths and credentials', () => {
-    expect(originOf('https://mediagit.studio.example/hero-film')).toBe('https://mediagit.studio.example')
+    expect(originOf('https://takewhale.studio.example/hero-film')).toBe('https://takewhale.studio.example')
     expect(originOf('http://10.0.0.5:3000/x/y')).toBe('http://10.0.0.5:3000')
-    expect(originOf('https://bob:secret@mediagit.studio.example/x')).toBe('https://mediagit.studio.example')
+    expect(originOf('https://bob:secret@takewhale.studio.example/x')).toBe('https://takewhale.studio.example')
     expect(originOf('/repos/local')).toBeNull()
     expect(originOf('ssh://host/x')).toBeNull()
     expect(originOf('')).toBeNull()
@@ -45,7 +45,7 @@ describe('matchServer', () => {
     expect(matchServer('http://127.0.0.1:4100/x', [local({ url: 'http://127.0.0.1:4200', port: 4200 })], []).kind).toBe('unlisted')
   })
   it('external, folder, none', () => {
-    expect(matchServer('https://mediagit.studio.example/x', [local()], [])).toMatchObject({ kind: 'external', origin: 'https://mediagit.studio.example' })
+    expect(matchServer('https://takewhale.studio.example/x', [local()], [])).toMatchObject({ kind: 'external', origin: 'https://takewhale.studio.example' })
     expect(matchServer('D:\\repos\\remote', [], []).kind).toBe('folder')
     expect(matchServer('/srv/remote', [], []).kind).toBe('folder')
     expect(matchServer(null, [], []).kind).toBe('none')

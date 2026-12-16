@@ -1,21 +1,21 @@
-# mediagit diff
+# takewhale diff
 
 Show changes between commits, working tree, and staging area.
 
 ## Synopsis
 
 ```bash
-mediagit diff [OPTIONS] [<revision1>] [<revision2>] [--] [<path>...]
+takewhale diff [OPTIONS] [<revision1>] [<revision2>] [--] [<path>...]
 ```
 
 ## Description
 
-Shows differences between various states in MediaGit:
+Shows differences between various states in Takewhale:
 
 - Working tree vs staging area (default, no arguments)
 - Staging area vs last commit (`--cached`)
-- Working tree vs a specific commit (`mediagit diff <revision>`)
-- Between two commits (`mediagit diff <revision1> <revision2>`)
+- Working tree vs a specific commit (`takewhale diff <revision>`)
+- Between two commits (`takewhale diff <revision1> <revision2>`)
 
 For media/binary files, the diff reports content-level change (changed
 chunks and sizes) rather than attempting a textual diff.
@@ -36,50 +36,50 @@ chunks and sizes) rather than attempting a textual diff.
 ### Working tree vs staging area
 
 ```bash
-$ mediagit diff
+$ takewhale diff
 ```
 
 ### Staged changes
 
 ```bash
-$ mediagit diff --cached
+$ takewhale diff --cached
 ```
 
 ### Working tree vs a commit
 
 ```bash
-$ mediagit diff HEAD
-$ mediagit diff HEAD~2
+$ takewhale diff HEAD
+$ takewhale diff HEAD~2
 ```
 
 ### Compare two commits
 
 ```bash
-$ mediagit diff HEAD~1 HEAD
-$ mediagit diff main feature/optimize
+$ takewhale diff HEAD~1 HEAD
+$ takewhale diff main feature/optimize
 ```
 
 ### Stat summary
 
 ```bash
-$ mediagit diff --stat
+$ takewhale diff --stat
 ```
 
 ### Limit to specific paths
 
 ```bash
-$ mediagit diff -- video.mp4
-$ mediagit diff HEAD -- assets/
+$ takewhale diff -- video.mp4
+$ takewhale diff HEAD -- assets/
 ```
 
 ## Comparing Specific States
 
 | Command | Compares |
 |---------|----------|
-| `mediagit diff` | Working tree vs staging area |
-| `mediagit diff --cached` | Staging area vs HEAD |
-| `mediagit diff HEAD` | Working tree + staging vs HEAD |
-| `mediagit diff <rev1> <rev2>` | Two committed states |
+| `takewhale diff` | Working tree vs staging area |
+| `takewhale diff --cached` | Staging area vs HEAD |
+| `takewhale diff HEAD` | Working tree + staging vs HEAD |
+| `takewhale diff <rev1> <rev2>` | Two committed states |
 
 ## Exit Status
 
@@ -100,6 +100,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit status](./status.md)
-- [mediagit log](./log.md)
-- [mediagit show](./show.md)
+- [takewhale status](./status.md)
+- [takewhale log](./log.md)
+- [takewhale show](./show.md)

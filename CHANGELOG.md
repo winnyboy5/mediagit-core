@@ -1,24 +1,24 @@
 # Changelog
 
-All notable changes to MediaGit will be documented in this file.
+All notable changes to Takewhale will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 ### Added
-- **User-wide author identity (#128).** `mediagit config set|get|list|unset --global`
-  stores `author.name` and `author.email` in `~/.mediagitconfig` (a single TOML file; home is `HOME`,
+- **User-wide author identity (#128).** `takewhale config set|get|list|unset --global`
+  stores `author.name` and `author.email` in `~/.takewhaleconfig` (a single TOML file; home is `HOME`,
   then `USERPROFILE`); other keys are refused. Precedence: `--author` flag >
-  `MEDIAGIT_AUTHOR_NAME`/`MEDIAGIT_AUTHOR_EMAIL` > repository config > user config.
+  `TAKEWHALE_AUTHOR_NAME`/`TAKEWHALE_AUTHOR_EMAIL` > repository config > user config.
   The desktop app asks once when an identity is missing during save, merge or tag,
   stores it user-wide, and retries. Settings shows the user-wide identity.
-- **`mediagit` on your PATH after installing the desktop app (#127).** The Windows NSIS
+- **`takewhale` on your PATH after installing the desktop app (#127).** The Windows NSIS
   and MSI installers prepend the install folder to the user PATH (uninstall removes only
-  that entry). The `.deb` installs `/usr/bin/mediagit`. For the dmg and AppImage, Settings
-  has **Add mediagit to PATH** (macOS needs the app in `/Applications` first, then links `/usr/local/bin/mediagit` after an admin
-  prompt; the AppImage copies the CLI to `~/.local/share/mediagit/bin` and links
-  `~/.local/bin/mediagit`, with **Update** when the version drifts).
+  that entry). The `.deb` installs `/usr/bin/takewhale`. For the dmg and AppImage, Settings
+  has **Add takewhale to PATH** (macOS needs the app in `/Applications` first, then links `/usr/local/bin/takewhale` after an admin
+  prompt; the AppImage copies the CLI to `~/.local/share/takewhale/bin` and links
+  `~/.local/bin/takewhale`, with **Update** when the version drifts).
 - **Several local servers in the desktop app (up to 5).** Server list has
   **New local server…**, **Add server folder…**, **Find servers on this computer**
   (127.0.0.1, ports 3000-3099 and 8080-8099) and **Remove server…**. "Remove from
@@ -32,10 +32,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--machine` envelope field `gc_due` (present only when true).
 
 ### Changed
+- **MediaGit is now Takewhale.** Everything that carried the old name was renamed, with no
+  fallback: the `takewhale` command (and `takewhale-server`, `takewhale-desktop`), the
+  `.takewhale/` repository folder, `.takewhaleignore`, `~/.takewhaleconfig`, `TAKEWHALE_*`
+  environment variables, `X-Takewhale-*` headers, the `takewhale_*` crates, the desktop app id
+  `com.takewhale.desktop` and the takewhale.com domain. Repositories, settings and saved logins
+  made by MediaGit are not read. Entries for v0.8.0-rc.1 and earlier keep the old name.
 - **`commit -e` uses `$VISUAL` first, then `$EDITOR`** (#141); before, `$EDITOR` came first. The value
   may carry arguments and quotes. On Windows a backslash is a literal path character. CI now
   also runs clippy on macOS and Windows.
-- **One `gc` per repository** (#134). `gc` takes `.mediagit/gc.lock`. A manual `gc` waits
+- **One `gc` per repository** (#134). `gc` takes `.takewhale/gc.lock`. A manual `gc` waits
   about 10 s for another one, then fails with the `--machine` error code `gc_running`.
   `gc --auto` skips quietly.
 - **`HOME` / `USERPROFILE` count only when absolute** (#157): signing key, desktop app and
@@ -45,10 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   objects on S3-compatible storage, Azure and GCS. An object that already exists answers 412 or
   AlreadyThere, and that counts as success.
 - **Control calls retry** (#131): idempotent calls retry transport errors, and a 503 that
-  carries `Retry-After`, within `MEDIAGIT_RETRY_BUDGET_SECS`. Ref updates, locks and
+  carries `Retry-After`, within `TAKEWHALE_RETRY_BUDGET_SECS`. Ref updates, locks and
   multipart start, complete and abort stay single-shot. The server sends `Retry-After: 5`
   on transient storage 503s.
-- **`MEDIAGIT_PACK_PUT_RETRY_BUDGET_SECS` is now `MEDIAGIT_RETRY_BUDGET_SECS`** (#131); the
+- **`TAKEWHALE_PACK_PUT_RETRY_BUDGET_SECS` is now `TAKEWHALE_RETRY_BUDGET_SECS`** (#131); the
   old name is no longer read.
 - **`fetch` lists branches made on the server after the clone** as tracking refs
   (`+ New branch on server: <name>`), without downloading them. `branch switch`
@@ -74,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   manifest is deleted last. Chains are at most 4 deep, a difference is kept
   only if it is smaller than the chunks only that version uses, and with
   remotes configured only a version that every remote has is converted. The
-  freed chunks wait out `MEDIAGIT_GC_GRACE_SECS` (default 3600) and a later
+  freed chunks wait out `TAKEWHALE_GC_GRACE_SECS` (default 3600) and a later
   `gc` deletes them. `push` sends a converted version as chunks, so a remote
   never stores differences. `gc` prints "Large files stored as differences",
   "Freed from large files" and the "Large files kept: ..." lines, and

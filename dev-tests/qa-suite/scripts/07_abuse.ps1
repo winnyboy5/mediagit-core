@@ -8,7 +8,7 @@
 #   A4 corrupt chunk at rest -> fsck DETECT, recover via re-clone from intact remote
 #   A5 read-only file in worktree
 #   A6 path with spaces + unicode filename
-#   A7 backend outage mid-push (docker stop/start mediagit-minio) -> clean fail, retry ok
+#   A7 backend outage mid-push (docker stop/start takewhale-minio) -> clean fail, retry ok
 #   A8 disk-full (capability-gated: needs admin for a small VHD volume) -> clean fail, recover
 #   A9 server-enforced lock e2e (push rejected/force-unlock/retry) + no-auth force-required variant
 #   A10 batch-get-disabled fallback -> clone still succeeds via per-chunk path
@@ -22,8 +22,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_abuse"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "abuse_results.tsv"
 $script:AllPass = $true
@@ -50,7 +50,7 @@ function Test-QaFsckClean([string]$Repo) {
   return -not (($r.Out -match "(?i)corrupt|missing|error|failed") -or ($r.Exit -ne 0))
 }
 
-# A32-byte MEDIAGIT_ENCRYPTION_KEYFILE master key. Raw bytes, not hex text - one of
+# A32-byte TAKEWHALE_ENCRYPTION_KEYFILE master key. Raw bytes, not hex text - one of
 # the two shapes encryption.rs's keyfile_master() accepts (the other is 64 hex chars).
 function New-QaEncryptionKeyfile([string]$Path) {
   $dir = Split-Path $Path -Parent
@@ -60,13 +60,13 @@ function New-QaEncryptionKeyfile([string]$Path) {
   [IO.File]::WriteAllBytes($Path, $bytes)
 }
 
-# Every regular file under .mediagit/objects, examined for the MGEN envelope magic
-# (mediagit-security/src/envelope.rs). Mirrors cli_encryption_test.rs's own
+# Every regular file under .takewhale/objects, examined for the MGEN envelope magic
+# (takewhale-security/src/envelope.rs). Mirrors cli_encryption_test.rs's own
 # object_files()/any_object_is_sealed() helpers - same question, asked from the
 # outside: does the ODB actually contain sealed bytes, not just an unlocked repo.
 function Get-QaEncryptionSealStats([string]$Repo) {
   $stats = @{ Examined = 0; Sealed = 0 }
-  $objRoot = Join-Path $Repo ".mediagit\objects"
+  $objRoot = Join-Path $Repo ".takewhale\objects"
   if (-not (Test-Path $objRoot)) { return $stats }
   Get-ChildItem $objRoot -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
     $head = New-Object byte[] 4
@@ -144,7 +144,7 @@ function Test-QaAdminRights {
 }
 
 # ---------------------------------------------------------------------------
-# A1: kill mediagit mid-add on a large file; repo must not be corrupted and a
+# A1: kill takewhale mid-add on a large file; repo must not be corrupted and a
 # retried add + commit must succeed with the file hash-exact.
 # ---------------------------------------------------------------------------
 function Drill-A1-KillMidAdd {
@@ -191,7 +191,7 @@ function Drill-A1-KillMidAdd {
 }
 
 # ---------------------------------------------------------------------------
-# A2: kill mediagit mid-push (MinIO); local repo must stay clean, a re-push must
+# A2: kill takewhale mid-push (MinIO); local repo must stay clean, a re-push must
 # succeed, and a fresh clone must be hash-exact.
 # ---------------------------------------------------------------------------
 function Drill-A2-KillMidPush {
@@ -289,7 +289,7 @@ function Drill-A3-ConcurrentDoublePush {
 }
 
 # ---------------------------------------------------------------------------
-# A4: corrupt one chunk file at rest in local .mediagit. fsck must DETECT it;
+# A4: corrupt one chunk file at rest in local .takewhale. fsck must DETECT it;
 # recovery = re-clone from the intact remote must be hash-exact and fsck-clean.
 # Silent corruption (fsck clean + hash mismatch) = hard fail.
 # ---------------------------------------------------------------------------
@@ -321,8 +321,8 @@ function Drill-A4-CorruptChunkAtRest {
     Rec "A4-push-completes-without-stalling" (($a4push.Exit -eq 0) -and ($a4push.Sec -lt 120)) `
       ("exit={0} sec={1} sizeMB=8 stallBoundSec=120" -f $a4push.Exit, $a4push.Sec)
 
-    # flip a byte in the largest object under .mediagit (chunk or pack)
-    $obj = Get-ChildItem (Join-Path $repo ".mediagit") -Recurse -File -ErrorAction SilentlyContinue |
+    # flip a byte in the largest object under .takewhale (chunk or pack)
+    $obj = Get-ChildItem (Join-Path $repo ".takewhale") -Recurse -File -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -notmatch "\.(toml|json|log|lock)$" } |
       Sort-Object Length -Descending | Select-Object -First 1
     if (-not $obj) { Rec $drill $false "no object file found to corrupt"; return }
@@ -411,12 +411,12 @@ function Drill-A6-SpacesAndUnicodePaths {
 #
 # The backend here is whatever serves the QA S3 endpoint. On this host that is a
 # NATIVE Silo process, cycled through silo_native.ps1 via
-# MG_QA_BACKEND_STOP_CMD/_START_CMD; `docker stop mediagit-minio` is the
+# MG_QA_BACKEND_STOP_CMD/_START_CMD; `docker stop takewhale-minio` is the
 # fallback when a container is actually present. The drill does not care which -
 # it stops a real backend during a real upload either way.
 #
 # NOT skip-gated on the container any more. It used to SKIP when
-# "mediagit-minio" was unreachable, which is how it silently stopped testing
+# "takewhale-minio" was unreachable, which is how it silently stopped testing
 # anything the day the backend moved off Docker: a SKIP reads as green. It now
 # FAILS when something local is serving the endpoint but no stop/start command
 # was configured, because that is misconfiguration rather than a missing
@@ -424,11 +424,11 @@ function Drill-A6-SpacesAndUnicodePaths {
 # ---------------------------------------------------------------------------
 function Drill-A7-BackendOutage {
   $drill = "A7-backend-outage"
-  $container = "mediagit-minio"
+  $container = "takewhale-minio"
 
   # How this drill takes the backend down and brings it back.
   #
-  # It used to `docker stop mediagit-minio` unconditionally. When the S3 backend
+  # It used to `docker stop takewhale-minio` unconditionally. When the S3 backend
   # moved to a NATIVE Silo process on 2026-08-21 there was no container, so the
   # capability check below SKIPped - and a SKIP reads as green. The one drill
   # that proves the product survives a mid-push backend outage silently stopped
@@ -496,7 +496,7 @@ function Drill-A7-BackendOutage {
     # Bound the client push so a mid-transfer backend outage fails fast with a
     # clear error instead of hanging on retries. 60s >> a normal localhost push
     # (~seconds) but well inside the 120s WaitForExit window below.
-    $env:MEDIAGIT_PUSH_DEADLINE_SECS = "60"
+    $env:TAKEWHALE_PUSH_DEADLINE_SECS = "60"
 
     # THROTTLE THE UPLOAD so the transfer window is WIDE and the stop below
     # lands inside it deterministically.
@@ -524,12 +524,12 @@ function Drill-A7-BackendOutage {
     # Saved and restored: this phase shares one process across seventeen drills,
     # and leaking a concurrency of 1 into A8+ would quietly slow every drill after
     # this one and be near-impossible to attribute.
-    $a7SavedUpload = $env:MEDIAGIT_UPLOAD_CONCURRENCY
-    $a7SavedPack   = $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY
-    $a7SavedObject = $env:MEDIAGIT_PUSH_OBJECT_CONCURRENCY
-    $env:MEDIAGIT_UPLOAD_CONCURRENCY      = "1"
-    $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY = "1"
-    $env:MEDIAGIT_PUSH_OBJECT_CONCURRENCY = "1"
+    $a7SavedUpload = $env:TAKEWHALE_UPLOAD_CONCURRENCY
+    $a7SavedPack   = $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY
+    $a7SavedObject = $env:TAKEWHALE_PUSH_OBJECT_CONCURRENCY
+    $env:TAKEWHALE_UPLOAD_CONCURRENCY      = "1"
+    $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY = "1"
+    $env:TAKEWHALE_PUSH_OBJECT_CONCURRENCY = "1"
 
     # ARM THE KILL BEFORE THE PUSH STARTS.
     #
@@ -634,9 +634,9 @@ function Drill-A7-BackendOutage {
     $a7PushEnd = Get-Date
     # Concurrency restored the moment the throttled push is done. The retry and
     # clone below assert recovery and must not inherit the throttle.
-    $env:MEDIAGIT_UPLOAD_CONCURRENCY      = $a7SavedUpload
-    $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY = $a7SavedPack
-    $env:MEDIAGIT_PUSH_OBJECT_CONCURRENCY = $a7SavedObject
+    $env:TAKEWHALE_UPLOAD_CONCURRENCY      = $a7SavedUpload
+    $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY = $a7SavedPack
+    $env:TAKEWHALE_PUSH_OBJECT_CONCURRENCY = $a7SavedObject
     # Read the code only once the process has really gone, and record whether it
     # could be read at all. "we could not read the exit code" must FAIL, not be
     # silently promoted into evidence of a clean refusal.
@@ -647,7 +647,7 @@ function Drill-A7-BackendOutage {
       try { $exitCode = $p.ExitCode; $exitRead = ($exitCode -is [int]) } catch { $exitRead = $false }
     }
     Write-QaLog $Phase "A7: client exited=$exited exit=$exitCode read=$exitRead"
-    Remove-Item Env:\MEDIAGIT_PUSH_DEADLINE_SECS -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_PUSH_DEADLINE_SECS -ErrorAction SilentlyContinue
     if (-not $exited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
     $outText = "" + (Get-Content (Join-Path $QA.Logs "a7-push.out") -Raw -ErrorAction SilentlyContinue) `
                    + (Get-Content (Join-Path $QA.Logs "a7-push.err") -Raw -ErrorAction SilentlyContinue)
@@ -764,13 +764,13 @@ assign letter=$driveLetter
     #
     # Correctness of the assertion: `fsckAfterClear` below is what proves the
     # failed add left no partial state behind, and on a repo with zero commits
-    # it cannot prove that. `mediagit init` leaves HEAD pointing at
+    # it cannot prove that. `takewhale init` leaves HEAD pointing at
     # refs/heads/main before that ref exists, so fsck -- while exiting 0 and
     # reporting "integrity: OK" -- emits "Symbolic reference HEAD points to
     # missing ref refs/heads/main". Test-QaFsckClean substring-matches
     # "missing", so the check read FALSE on the drill's first-ever real run
     # against a repo that was in fact perfectly intact. Verified against a
-    # bare `mediagit init` + `fsck` outside the harness: same warning, same
+    # bare `takewhale init` + `fsck` outside the harness: same warning, same
     # exit 0, no disk-full involved.
     #
     # Strength: recovering an EMPTY repo from ENOSPC is the easy case. With a
@@ -789,14 +789,14 @@ assign letter=$driveLetter
     # Size the fixture so it FITS on the tiny volume but its ODB copy does not.
     #
     # This was 150MB against a 100MB volume, which cannot work: Copy-Item below
-    # runs out of space before `mediagit add` is ever invoked, so the drill
+    # runs out of space before `takewhale add` is ever invoked, so the drill
     # failed in its own setup and never exercised the ENOSPC path inside add --
     # the entire thing it exists to test. Never caught because A8 has never run
     # (it needs elevation, and every campaign has skipped it).
     #
     # Arithmetic, for the next person who changes these numbers: a 100MB NTFS
     # volume has roughly 90MB usable after format overhead. The working-tree
-    # copy costs $fixtureMB, and `add` then writes chunks into .mediagit on the
+    # copy costs $fixtureMB, and `add` then writes chunks into .takewhale on the
     # SAME volume costing roughly another $fixtureMB, because the fixture is
     # $rnd.NextBytes and therefore incompressible -- SmartCompressor stores it
     # rather than shrinking it. So the invariant is:
@@ -922,7 +922,7 @@ function Drill-A9-LockE2E {
 
 # ---------------------------------------------------------------------------
 # A10: batch-get-disabled fallback. Server started with
-# MEDIAGIT_DISABLE_BATCH_GET=1 (POST /packs/batch-get always 404s - see the
+# TAKEWHALE_DISABLE_BATCH_GET=1 (POST /packs/batch-get always 404s - see the
 # "Drill/compat knob ... QA A10" comment in chunks.rs); a clone of a
 # pack-bearing repo must still succeed by falling back to the per-chunk path,
 # hash-exact. The "server saw fewer batch requests" angle is logged as an
@@ -933,9 +933,9 @@ function Drill-A9-LockE2E {
 function Drill-A10-BatchGetFallback {
   $drill = "A10-batch-get-fallback"
   $srv = $null
-  $prevDisable = $env:MEDIAGIT_DISABLE_BATCH_GET
+  $prevDisable = $env:TAKEWHALE_DISABLE_BATCH_GET
   try {
-    $env:MEDIAGIT_DISABLE_BATCH_GET = "1"
+    $env:TAKEWHALE_DISABLE_BATCH_GET = "1"
     $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A10"
     $repo = New-SandboxRepo "a10-src" $Phase
     # Several files across several commits so a push-side pack actually forms.
@@ -979,7 +979,7 @@ function Drill-A10-BatchGetFallback {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
     Stop-QaServer $srv
-    $env:MEDIAGIT_DISABLE_BATCH_GET = $prevDisable
+    $env:TAKEWHALE_DISABLE_BATCH_GET = $prevDisable
   }
 }
 
@@ -1095,7 +1095,7 @@ function Drill-A12-DeltaChainCycle {
     # vacuously.
     $deltaDir = Get-QaChunkDeltaDir $repo
     if (-not $deltaDir) {
-      $ns = Get-ChildItem (Join-Path $repo ".mediagit\objects") -Directory | Select-Object -First 1
+      $ns = Get-ChildItem (Join-Path $repo ".takewhale\objects") -Directory | Select-Object -First 1
       $deltaDir = Join-Path $ns.FullName "chunk-deltas"
     }
     New-Item -ItemType Directory -Path $deltaDir -Force | Out-Null
@@ -1148,13 +1148,13 @@ function Drill-A12-DeltaChainCycle {
 function Drill-A13-PerChunkFallbackNoRateLimit {
   $drill = "A13-per-chunk-fallback-no-429"
   $srv = $null
-  # MEDIAGIT_CLOUD_PACKS is the knob the PUSH path actually reads
+  # TAKEWHALE_CLOUD_PACKS is the knob the PUSH path actually reads
   # (push.rs: unwrap_or("1")). The earlier version of this drill set
-  # MEDIAGIT_PACK_ENABLED, which the push path never reads — so packs stayed
+  # TAKEWHALE_PACK_ENABLED, which the push path never reads — so packs stayed
   # on and the per-chunk fallback was never exercised (a vacuous pass).
-  $prevPack = $env:MEDIAGIT_CLOUD_PACKS
+  $prevPack = $env:TAKEWHALE_CLOUD_PACKS
   try {
-    $env:MEDIAGIT_CLOUD_PACKS = "0"
+    $env:TAKEWHALE_CLOUD_PACKS = "0"
     # Distinct phase tag: sharing the bare $Phase reuses a repo namespace an
     # earlier drill already claimed in the bucket, and the server's collision
     # guard then refuses to start.
@@ -1215,12 +1215,12 @@ function Drill-A13-PerChunkFallbackNoRateLimit {
     $pass = ($push.Exit -eq 0) -and (-not $rateLimited) -and $tookFallback
     Rec $drill $pass ("push=$($push.Exit) rate-limited=$rateLimited " +
       "pack-hits=$packHits chunk-url-mints=$chunkUrlMints chunk-proxy-puts=$chunkProxyPuts " +
-      "took-fallback=$tookFallback (packs off via MEDIAGIT_CLOUD_PACKS, default limits)")
+      "took-fallback=$tookFallback (packs off via TAKEWHALE_CLOUD_PACKS, default limits)")
   } catch {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
     Stop-QaServer $srv
-    $env:MEDIAGIT_CLOUD_PACKS = $prevPack
+    $env:TAKEWHALE_CLOUD_PACKS = $prevPack
   }
 }
 
@@ -1284,9 +1284,9 @@ if (_Want "A11") { Drill-A11-DeltaChainDepth }
 function Drill-A14-UnboundPresignedPut {
   $drill = "A14-unbound-presigned-put"
   $srv = $null
-  $prevPack = $env:MEDIAGIT_CLOUD_PACKS
+  $prevPack = $env:TAKEWHALE_CLOUD_PACKS
   try {
-    $env:MEDIAGIT_CLOUD_PACKS = "0"
+    $env:TAKEWHALE_CLOUD_PACKS = "0"
     $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A14"
     $repo = New-SandboxRepo "a14-unbound" $Phase
 
@@ -1353,7 +1353,7 @@ function Drill-A14-UnboundPresignedPut {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
     Stop-QaServer $srv
-    $env:MEDIAGIT_CLOUD_PACKS = $prevPack
+    $env:TAKEWHALE_CLOUD_PACKS = $prevPack
   }
 }
 
@@ -1368,8 +1368,8 @@ function Drill-A15-SecondInstanceRefused {
   # second instance STARTS, and this drill would report PASS while proving the
   # exact opposite of what it exists to prove. Found by red-verifying: with the
   # var set, the drill passed.
-  $prevAllowOuter = $env:MEDIAGIT_ALLOW_MULTI_INSTANCE
-  Remove-Item Env:MEDIAGIT_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
+  $prevAllowOuter = $env:TAKEWHALE_ALLOW_MULTI_INSTANCE
+  Remove-Item Env:TAKEWHALE_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
   try {
     $srv = Start-QaServer -Backend "local" -Phase "$Phase-A15"
 
@@ -1413,7 +1413,7 @@ function Drill-A15-SecondInstanceRefused {
     # 'already owns'. Matching on it therefore reported a refusal for a server
     # that had started perfectly happily. Only the refusal says "refusing to
     # start"; the warning cannot.
-    $refusedForLock = ($text -match 'refusing to start') -and ($text -notmatch 'MEDIAGIT_ALLOW_MULTI_INSTANCE=1:')
+    $refusedForLock = ($text -match 'refusing to start') -and ($text -notmatch 'TAKEWHALE_ALLOW_MULTI_INSTANCE=1:')
     # Normalise separators on BOTH sides before comparing. The server writes
     # repos_dir into server.toml with forward slashes and echoes it back that
     # way, while Split-Path hands back backslashes - so an exact match is
@@ -1452,9 +1452,9 @@ function Drill-A15-SecondInstanceRefused {
 
     # The escape hatch must actually let the operator through, or it is not an
     # escape hatch and the only way past a false positive is a code change.
-    $prevAllow = $env:MEDIAGIT_ALLOW_MULTI_INSTANCE
+    $prevAllow = $env:TAKEWHALE_ALLOW_MULTI_INSTANCE
     try {
-      $env:MEDIAGIT_ALLOW_MULTI_INSTANCE = "1"
+      $env:TAKEWHALE_ALLOW_MULTI_INSTANCE = "1"
       $port3 = Get-QaFreePort
       $out3 = Join-Path $QA.Logs "a15-override.out.log"
       $err3 = Join-Path $QA.Logs "a15-override.err.log"
@@ -1475,7 +1475,7 @@ function Drill-A15-SecondInstanceRefused {
       foreach ($f in @($out3, $err3)) {
         if (Test-Path $f) {
           $t3 = ((Get-Content $f -Raw -EA SilentlyContinue) -replace '\x1b\[[0-9;]*m', '')
-          if ($t3 -match 'MEDIAGIT_ALLOW_MULTI_INSTANCE=1') { $warned = $true }
+          if ($t3 -match 'TAKEWHALE_ALLOW_MULTI_INSTANCE=1') { $warned = $true }
         }
       }
       # Starting is not enough: an override that starts SILENTLY is worse than
@@ -1483,9 +1483,9 @@ function Drill-A15-SecondInstanceRefused {
       Rec "$drill-override" ($up3 -and $warned) "started=$up3 warned-loudly=$warned port3=$port3"
     } finally {
       if ($null -eq $prevAllow) {
-        Remove-Item Env:MEDIAGIT_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
+        Remove-Item Env:TAKEWHALE_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
       } else {
-        $env:MEDIAGIT_ALLOW_MULTI_INSTANCE = $prevAllow
+        $env:TAKEWHALE_ALLOW_MULTI_INSTANCE = $prevAllow
       }
     }
   } catch {
@@ -1495,9 +1495,9 @@ function Drill-A15-SecondInstanceRefused {
     # Put back whatever the campaign had before this drill cleared it, so a
     # later phase sees the environment it expects.
     if ($null -eq $prevAllowOuter) {
-      Remove-Item Env:MEDIAGIT_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
+      Remove-Item Env:TAKEWHALE_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
     } else {
-      $env:MEDIAGIT_ALLOW_MULTI_INSTANCE = $prevAllowOuter
+      $env:TAKEWHALE_ALLOW_MULTI_INSTANCE = $prevAllowOuter
     }
   }
 }
@@ -1506,10 +1506,10 @@ function Drill-A15-SecondInstanceRefused {
 # A16: at-rest encryption (DC-7/D2+D3) lifecycle - status off, init, sealed
 # objects, round-trip with the key, fail-closed without it, push refused
 # (D4 escrow does not exist yet), re-init refused. Shipped today with hand
-# verification only (crates/mediagit-cli/tests/cli_encryption_test.rs) and
+# verification only (crates/takewhale-cli/tests/cli_encryption_test.rs) and
 # zero campaign coverage.
 #
-# MEDIAGIT_ENCRYPTION_KEYFILE is the only non-interactive master-key source
+# TAKEWHALE_ENCRYPTION_KEYFILE is the only non-interactive master-key source
 # (keychain and passphrase both prompt); cli_encryption_test.rs pins the same
 # variable for the same reason - a keyfile is the one source this harness can
 # drive without a TTY, and without it `key init` would write a real secret
@@ -1517,8 +1517,8 @@ function Drill-A15-SecondInstanceRefused {
 # ---------------------------------------------------------------------------
 function Drill-A16-EncryptionLifecycle {
   $drill = "A16-encryption-lifecycle"
-  $prevKeyfileEnv = $env:MEDIAGIT_ENCRYPTION_KEYFILE
-  Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
+  $prevKeyfileEnv = $env:TAKEWHALE_ENCRYPTION_KEYFILE
+  Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
   try {
     $repo = New-SandboxRepo "a16-encryption" $Phase
 
@@ -1528,7 +1528,7 @@ function Drill-A16-EncryptionLifecycle {
 
     $keyfile = Join-Path $QA.Work "a16-master.key"
     New-QaEncryptionKeyfile $keyfile
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile
 
     # 2. init succeeds and prints a one-time recovery code. Captured into a
     # variable only - never Write-QaLog'd, never put in a Rec detail string.
@@ -1566,9 +1566,9 @@ function Drill-A16-EncryptionLifecycle {
     # nonzero exit alone would also be "true" for a run that failed AFTER
     # quietly writing the plaintext back out; the file must simply not be there.
     Remove-Item $asset -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
+    Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
     $reset2 = Invoke-MG $repo @("reset", "--hard", "HEAD") $Phase
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile
     $nokeyFailed = ($reset2.Exit -ne 0)
     $nokeyNotRestored = -not (Test-Path $asset)
 
@@ -1597,8 +1597,8 @@ function Drill-A16-EncryptionLifecycle {
   } catch {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
-    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
-    else { $env:MEDIAGIT_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
+    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
+    else { $env:TAKEWHALE_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
   }
 }
 
@@ -1611,13 +1611,13 @@ function Drill-A16-EncryptionLifecycle {
 # ---------------------------------------------------------------------------
 function Drill-A17-EncryptionRecovery {
   $drill = "A17-encryption-recovery"
-  $prevKeyfileEnv = $env:MEDIAGIT_ENCRYPTION_KEYFILE
-  Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
+  $prevKeyfileEnv = $env:TAKEWHALE_ENCRYPTION_KEYFILE
+  Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
   try {
     $repo = New-SandboxRepo "a17-recovery" $Phase
     $keyfile1 = Join-Path $QA.Work "a17-master1.key"
     New-QaEncryptionKeyfile $keyfile1
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile1
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile1
 
     $init = Invoke-MG $repo @("key", "init") $Phase
     $recoveryCode = $null
@@ -1642,7 +1642,7 @@ function Drill-A17-EncryptionRecovery {
     # 8b. recover against a brand new keyfile.
     $keyfile2 = Join-Path $QA.Work "a17-master2.key"
     New-QaEncryptionKeyfile $keyfile2
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile2
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile2
     $recover = Invoke-MG $repo @("key", "recover", $recoveryCode) $Phase
     $recoverOk = ($recover.Exit -eq 0) -and ($recover.Out -match "(?i)Repository unlocked")
 
@@ -1654,7 +1654,7 @@ function Drill-A17-EncryptionRecovery {
     $recoveredHashOk = ($resetAfter.Exit -eq 0) -and (Test-Path $asset) -and ((Get-QaHash $asset) -eq $origHash)
 
     # 9. a WRONG recovery code must be refused and must change nothing on disk.
-    $keyFilePath = Join-Path $repo ".mediagit\encryption-key"
+    $keyFilePath = Join-Path $repo ".takewhale\encryption-key"
     $beforeWrongBytes = Get-QaHash $keyFilePath
     $wrongCode = $recoveryCode.Substring(0, $recoveryCode.Length - 1) +
       $(if ($recoveryCode.Substring($recoveryCode.Length - 1) -eq "0") { "1" } else { "0" })
@@ -1670,8 +1670,8 @@ function Drill-A17-EncryptionRecovery {
   } catch {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
-    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
-    else { $env:MEDIAGIT_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
+    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
+    else { $env:TAKEWHALE_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
   }
 }
 
@@ -1731,7 +1731,7 @@ function Drill-A18-CloneResumeAfterKill {
     # appearance is the earliest correct moment to kill. If the clone exits
     # before the marker ever appears there is genuinely nothing to interrupt,
     # `killed` stays false, and the drill still refuses to pass.
-    $markerWatch = Join-Path $clone ".mediagit\CLONE_IN_PROGRESS"
+    $markerWatch = Join-Path $clone ".takewhale\CLONE_IN_PROGRESS"
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline -and -not $p.HasExited -and -not (Test-Path $markerWatch)) {
       Start-Sleep -Milliseconds 25
@@ -1744,7 +1744,7 @@ function Drill-A18-CloneResumeAfterKill {
     # carries the marker that makes it adoptable. Before C5 the first of these
     # was false after a failure and the second did not exist.
     $dirSurvived = Test-Path $clone
-    $markerPath  = Join-Path $clone ".mediagit\CLONE_IN_PROGRESS"
+    $markerPath  = Join-Path $clone ".takewhale\CLONE_IN_PROGRESS"
     $markerKept  = Test-Path $markerPath
 
     # Re-running the SAME command is the whole resume interface - there is no

@@ -94,7 +94,7 @@ function Run-D1 {
     $status = if ($r2.Exit -eq 0) { "PASS" } else { "FAIL" }
     $hash = Get-CommitHash $r2.Out
     $hashes += $hash
-    $odbMB = Get-DirMB (Join-Path $repo ".mediagit")
+    $odbMB = Get-DirMB (Join-Path $repo ".takewhale")
     Add-Row $id "commit-v$v" "add+commit" "exit 0" $r2.Exit $status $r2.Sec "odb_mb=$odbMB hash=$hash"
   }
 
@@ -158,9 +158,9 @@ function Run-D2 {
   # The expect column says "shows conflict"; until now nothing checked that, so
   # a status command that printed nothing about the conflict still passed.
   #
-  # Matched against MediaGit's actual wording, not git's. The first version of
+  # Matched against Takewhale's actual wording, not git's. The first version of
   # this assertion looked for "conflict"/"unmerged"/"both modified" and failed a
-  # perfectly correct status: MediaGit says "Merge in progress" and lists
+  # perfectly correct status: Takewhale says "Merge in progress" and lists
   # "Unresolved path(s)". Both halves are required, so a status that mentions
   # the merge but forgets to name the unresolved files still fails.
   $stShowsConflict = ($st.Out -match "(?i)merge in progress") -and `
@@ -270,11 +270,11 @@ function Run-D5 {
   Invoke-MG $repo @("add", $dest) $Phase | Out-Null
   Invoke-MG $repo @("commit", "-m", "release payload") $Phase | Out-Null
 
-  $env:MEDIAGIT_SIGN = "1"
-  $env:MEDIAGIT_SIGN_KEY = $keyPath
+  $env:TAKEWHALE_SIGN = "1"
+  $env:TAKEWHALE_SIGN_KEY = $keyPath
   try {
     $tc = Invoke-MG $repo @("tag", "create", "-a", "-m", "release v1.0", "v1.0") $Phase
-    Add-Row $id "tag-create" "tag create -a -m ... v1.0 (MEDIAGIT_SIGN=1)" "exit 0" $tc.Exit $(if ($tc.Exit -eq 0) { "PASS" } else { "FAIL" }) $tc.Sec ""
+    Add-Row $id "tag-create" "tag create -a -m ... v1.0 (TAKEWHALE_SIGN=1)" "exit 0" $tc.Exit $(if ($tc.Exit -eq 0) { "PASS" } else { "FAIL" }) $tc.Sec ""
 
     $tv = Invoke-MG $repo @("tag", "verify", "v1.0") $Phase
     $tvPass = ($tv.Exit -eq 0) -and ($tv.Out -match "valid signature")
@@ -313,8 +313,8 @@ function Run-D5 {
       Add-Row $id "clone" "clone (fresh)" "exit 0" 0 "SKIP" 0 "no server"
     }
   } finally {
-    Remove-Item Env:\MEDIAGIT_SIGN -EA SilentlyContinue
-    Remove-Item Env:\MEDIAGIT_SIGN_KEY -EA SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_SIGN -EA SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_SIGN_KEY -EA SilentlyContinue
   }
 
   Test-FsckGate $id $repo | Out-Null

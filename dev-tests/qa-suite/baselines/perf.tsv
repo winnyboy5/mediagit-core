@@ -14,7 +14,7 @@ sizeMB	op	field	value	baseline
 1	add	files	1	none
 1	add	hash_mbs	77.67	none
 1	add	hash_ms	0.0	none
-1	add	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-1	none
+1	add	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-1	none
 1	add	oid_ms	0.0	none
 1	add	send_block_ms	0.0	none
 1	add	total_bytes	1048576	none
@@ -22,7 +22,7 @@ sizeMB	op	field	value	baseline
 1	add	write_ms	0.0	none
 1	commit	bench_schema_version	4	none
 1	commit	files	1	none
-1	commit	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-1	none
+1	commit	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-1	none
 1	commit	wall	0.02s	none
 10	add	autogc_ms	0.3	none
 10	add	bench_schema_version	4	none
@@ -39,7 +39,7 @@ sizeMB	op	field	value	baseline
 10	add	files	1	none
 10	add	hash_mbs	262.21	none
 10	add	hash_ms	2.7	none
-10	add	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-10	none
+10	add	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-10	none
 10	add	oid_ms	3.3	none
 10	add	send_block_ms	0.0	none
 10	add	total_bytes	10485760	none
@@ -47,7 +47,7 @@ sizeMB	op	field	value	baseline
 10	add	write_ms	60.5	none
 10	commit	bench_schema_version	4	none
 10	commit	files	1	none
-10	commit	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-10	none
+10	commit	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-10	none
 10	commit	wall	0.02s	none
 100	add	autogc_ms	0.2	none
 100	add	bench_schema_version	4	none
@@ -64,7 +64,7 @@ sizeMB	op	field	value	baseline
 100	add	files	1	none
 100	add	hash_mbs	447.81	none
 100	add	hash_ms	34.2	none
-100	add	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-100	none
+100	add	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-100	none
 100	add	oid_ms	20.3	none
 100	add	send_block_ms	0.4	none
 100	add	total_bytes	104857600	none
@@ -72,7 +72,7 @@ sizeMB	op	field	value	baseline
 100	add	write_ms	426.9	none
 100	commit	bench_schema_version	4	none
 100	commit	files	1	none
-100	commit	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-100	none
+100	commit	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-100	none
 100	commit	wall	0.02s	none
 341	add-psd	autogc_ms	0.2	none
 341	add-psd	bench_schema_version	4	none
@@ -89,7 +89,7 @@ sizeMB	op	field	value	baseline
 341	add-psd	files	1	none
 341	add-psd	hash_mbs	4.27	none
 341	add-psd	hash_ms	86.3	none
-341	add-psd	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-psd-341	none
+341	add-psd	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-psd-341	none
 341	add-psd	oid_ms	66.1	none
 341	add-psd	send_block_ms	22807.5	none
 341	add-psd	total_bytes	357174147	none
@@ -97,7 +97,7 @@ sizeMB	op	field	value	baseline
 341	add-psd	write_ms	17812.2	none
 341	commit	bench_schema_version	4	none
 341	commit	files	1	none
-341	commit	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-psd-341	none
+341	commit	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-psd-341	none
 341	commit	wall	0.02s	none
 500	add	autogc_ms	0.3	none
 500	add	bench_schema_version	4	none
@@ -114,7 +114,7 @@ sizeMB	op	field	value	baseline
 500	add	files	1	none
 500	add	hash_mbs	570.82	none
 500	add	hash_ms	150.1	none
-500	add	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-500	none
+500	add	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-500	none
 500	add	oid_ms	86.5	none
 500	add	send_block_ms	1.2	none
 500	add	total_bytes	524288000	none
@@ -122,5 +122,5 @@ sizeMB	op	field	value	baseline
 500	add	write_ms	1644.9	none
 500	commit	bench_schema_version	4	none
 500	commit	files	1	none
-500	commit	knobs	MEDIAGIT_AUTHOR_EMAIL=qa-suite@mediagit.local,MEDIAGIT_AUTHOR_NAME=QA-Suite,MEDIAGIT_BENCH=1,MEDIAGIT_REPO=D:\own\saas\mediagit-core\dev-tests\qa-suite\work\perf-add-500	none
+500	commit	knobs	TAKEWHALE_AUTHOR_EMAIL=qa-suite@takewhale.local,TAKEWHALE_AUTHOR_NAME=QA-Suite,TAKEWHALE_BENCH=1,TAKEWHALE_REPO=D:\own\saas\takewhale-core\dev-tests\qa-suite\work\perf-add-500	none
 500	commit	wall	0.02s	none

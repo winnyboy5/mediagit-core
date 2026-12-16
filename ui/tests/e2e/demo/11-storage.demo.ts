@@ -93,7 +93,7 @@ test('11 Store on S3 or any cloud', async () => {
 
     await open('Amazon S3 or MinIO')
     await fill(['Access key ID'], {
-      Bucket: 'mediagit-qa-suite', Region: 'us-east-1', Endpoint: 'http://127.0.0.1:9000', 'Folder inside the bucket': SILO_PREFIX,
+      Bucket: 'takewhale-qa-suite', Region: 'us-east-1', Endpoint: 'http://127.0.0.1:9000', 'Folder inside the bucket': SILO_PREFIX,
       'Access key ID': env('MG_DEMO_SILO_KEY'), 'Secret key': env('MG_DEMO_SILO_SECRET'),
     })
     await ch.caption('Prefer your own hardware? Any S3-compatible storage in your building works too', 3500)

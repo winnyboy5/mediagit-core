@@ -1,11 +1,11 @@
-# mediagit push
+# takewhale push
 
 Update remote references and send the objects needed to satisfy them.
 
 ## Synopsis
 
 ```bash
-mediagit push [OPTIONS] [REMOTE] [REFSPEC]...
+takewhale push [OPTIONS] [REMOTE] [REFSPEC]...
 ```
 
 ## Description
@@ -24,7 +24,7 @@ the remote before the first object is uploaded.
 Pushing a new, non-default branch (i.e. not `main`/`master`) without
 `-u`/`--set-upstream` or `--no-track` is refused with a suggestion to rerun
 with `-u`. The message is "Branch 'x' is not on the server yet." followed by
-`mediagit push -u <remote> <branch>`. Under `--machine` the error code is
+`takewhale push -u <remote> <branch>`. Under `--machine` the error code is
 `no_upstream`.
 
 If the remote is not set up, `push` fails with the machine error code
@@ -56,52 +56,52 @@ If the remote is not set up, `push` fails with the machine error code
 ### Push the current branch
 
 ```bash
-mediagit push
+takewhale push
 ```
 
 ### Push a new branch and track it
 
 ```bash
-mediagit push -u origin feature/video-optimization
+takewhale push -u origin feature/video-optimization
 ```
 
 ### Push every branch
 
 ```bash
-mediagit push --all
+takewhale push --all
 ```
 
 ### Push tags reachable from what's being pushed
 
 ```bash
-mediagit push --follow-tags
+takewhale push --follow-tags
 ```
 
 ### Force-push safely
 
 ```bash
-mediagit push --force-with-lease
+takewhale push --force-with-lease
 ```
 
 If someone pushed since your last fetch, the push is refused and nothing on the
-server changes. Run `mediagit fetch`, look at their work, then try again.
+server changes. Run `takewhale fetch`, look at their work, then try again.
 
 ### Delete a remote branch
 
 ```bash
-mediagit push origin --delete feature/old-branch
+takewhale push origin --delete feature/old-branch
 ```
 
 ### Preview without sending
 
 ```bash
-mediagit push --dry-run
+takewhale push --dry-run
 ```
 
 ### Re-verify and repair remote chunks
 
 ```bash
-mediagit push --repair
+takewhale push --repair
 ```
 
 Use this after a remote is suspected to hold a corrupted chunk (e.g. from an
@@ -110,7 +110,7 @@ up to date, which ordinary push dedup would otherwise skip.
 
 ## See Also
 
-- [mediagit pull](./pull.md) - Fetch and merge from remote
-- [mediagit fetch](./fetch.md) - Download from remote
-- [mediagit remote](./remote.md) - Manage remote repositories
-- [mediagit branch](./branch.md) - Manage branches
+- [takewhale pull](./pull.md) - Fetch and merge from remote
+- [takewhale fetch](./fetch.md) - Download from remote
+- [takewhale remote](./remote.md) - Manage remote repositories
+- [takewhale branch](./branch.md) - Manage branches

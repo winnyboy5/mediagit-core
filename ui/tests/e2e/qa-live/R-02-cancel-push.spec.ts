@@ -9,7 +9,7 @@ import { intCheck, sha256, walk } from './integrity'
 import { startServer } from './server'
 
 // R-02: cancel a 9.4 GB push half-way from the app, then send again. Uses the saved big repository (work/big).
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const alerts = async (page: Page) => JSON.stringify(await visibleErrors(page)).slice(0, 500)
 
 test('R-02 Cancel mid-push, then retry', async () => {
@@ -28,20 +28,20 @@ test('R-02 Cancel mid-push, then retry', async () => {
   const t0 = Date.now()
   await rec.step('Send, wait until about 3 GB is on the server, then Cancel', async () => {
     await send.click()
-    for (let i = 0; i < 400; i++) { await page.waitForTimeout(250); const txt = flat(await prog.innerText().catch(() => '')).slice(0, 110); if (txt && samples.length < 60) samples.push(`${Date.now() - t0}ms ${txt}`); if (srvBytes() > 3e9) break; if (i > 40 && !txt && !pidsOf('mediagit.exe').length) break }
+    for (let i = 0; i < 400; i++) { await page.waitForTimeout(250); const txt = flat(await prog.innerText().catch(() => '')).slice(0, 110); if (txt && samples.length < 60) samples.push(`${Date.now() - t0}ms ${txt}`); if (srvBytes() > 3e9) break; if (i > 40 && !txt && !pidsOf('takewhale.exe').length) break }
     await rec.shot('about to cancel')
     rec.note(`at cancel: server holds ${(srvBytes() / 1e9).toFixed(2)} GB after ${Date.now() - t0} ms | progress samples: ${samples.filter((_, i) => i % 4 === 0).slice(0, 8).join(' || ')}`)
     const t1 = Date.now()
     await prog.getByRole('button', { name: 'Cancel' }).click({ timeout: 5000 }).catch(() => rec.note('no Cancel button in the transfer panel'))
-    for (let i = 0; i < 150 && pidsOf('mediagit.exe').length; i++) await page.waitForTimeout(100)
-    rec.note(`after Cancel the CLI process ended in ${Date.now() - t1} ms; still running: ${pidsOf('mediagit.exe').length}`)
+    for (let i = 0; i < 150 && pidsOf('takewhale.exe').length; i++) await page.waitForTimeout(100)
+    rec.note(`after Cancel the CLI process ended in ${Date.now() - t1} ms; still running: ${pidsOf('takewhale.exe').length}`)
     await page.waitForTimeout(2500)
   })
   const al = await alerts(page)
   const mid = srvBytes()
   rec.note(`after cancel: ${al} | server holds ${(mid / 1e9).toFixed(2)} GB`)
   rec.check(mid > 1e9 && mid < 9e9, 'the push was really cancelled part-way', `${(mid / 1e9).toFixed(2)} GB on the server`)
-  rec.check(pidsOf('mediagit.exe').length === 0, 'no CLI process keeps running after Cancel')
+  rec.check(pidsOf('takewhale.exe').length === 0, 'no CLI process keeps running after Cancel')
   rec.check(/cancel/i.test(al) && !/os error|panicked|protocol|failed with status/i.test(al), 'the app says the send was cancelled, in plain words', al)
   rec.check(await send.isEnabled(), 'Send is usable again')
   const half = join(WORK, 'R-02-half'); rmSync(half, { recursive: true, force: true })
@@ -52,7 +52,7 @@ test('R-02 Cancel mid-push, then retry', async () => {
   rmSync(half, { recursive: true, force: true })
   await page.getByRole('button', { name: 'Dismiss' }).click().catch(() => {})
   const t2 = Date.now()
-  await rec.step('Send again and let it finish', async () => { await send.click(); await page.waitForTimeout(2000); for (let i = 0; i < 1200 && pidsOf('mediagit.exe').length; i++) await page.waitForTimeout(250); await page.waitForTimeout(3000) })
+  await rec.step('Send again and let it finish', async () => { await send.click(); await page.waitForTimeout(2000); for (let i = 0; i < 1200 && pidsOf('takewhale.exe').length; i++) await page.waitForTimeout(250); await page.waitForTimeout(3000) })
   rec.note(`retry: ${Date.now() - t2} ms | ${await alerts(page)} | server now ${(srvBytes() / 1e9).toFixed(2)} GB (a cancelled attempt must not leave a second copy)`)
   const full = join(WORK, 'R-02-full'); rmSync(full, { recursive: true, force: true })
   const c2 = await rec.cli(WORK, ['clone', s.url('big'), full], { env: NOKEY })

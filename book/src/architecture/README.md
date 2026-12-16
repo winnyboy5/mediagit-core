@@ -1,12 +1,12 @@
 # Architecture Overview
 
-MediaGit-Core is designed as a modular, extensible version control system optimized for large media files. The architecture follows a layered approach with clear separation of concerns.
+Takewhale-Core is designed as a modular, extensible version control system optimized for large media files. The architecture follows a layered approach with clear separation of concerns.
 
 ## System Architecture
 
 ```mermaid
 graph TD
-    subgraph CLI["mediagit-cli (36 commands)"]
+    subgraph CLI["takewhale-cli (36 commands)"]
         ADD["add"]
         COMMIT["commit"]
         PUSH["push"]
@@ -16,25 +16,25 @@ graph TD
     end
 
     subgraph Core["Core Libraries"]
-        VER["mediagit-versioning<br/>ODB · Index · Refs<br/>Chunks · Delta · Cloud Packs"]
-        COMP["mediagit-compression<br/>Zstd · Brotli · Zlib<br/>SmartCompressor"]
-        MEDIA["mediagit-media<br/>Image · PSD · Video<br/>Audio · 3D · VFX"]
+        VER["takewhale-versioning<br/>ODB · Index · Refs<br/>Chunks · Delta · Cloud Packs"]
+        COMP["takewhale-compression<br/>Zstd · Brotli · Zlib<br/>SmartCompressor"]
+        MEDIA["takewhale-media<br/>Image · PSD · Video<br/>Audio · 3D · VFX"]
     end
 
     subgraph Infra["Infrastructure"]
-        STORE["mediagit-storage<br/>Local · S3 · Azure<br/>GCS · B2 · MinIO"]
-        SEC["mediagit-security<br/>XAES-256-GCM · JWT<br/>TLS · Audit · KDF"]
-        PROTO["mediagit-protocol<br/>Client · Packs<br/>Chunk Transfer"]
+        STORE["takewhale-storage<br/>Local · S3 · Azure<br/>GCS · B2 · MinIO"]
+        SEC["takewhale-security<br/>XAES-256-GCM · JWT<br/>TLS · Audit · KDF"]
+        PROTO["takewhale-protocol<br/>Client · Packs<br/>Chunk Transfer"]
     end
 
     subgraph Support["Support"]
-        CFG["mediagit-config"]
-        OBS["mediagit-observability"]
-        MET["mediagit-metrics"]
-        TEST["mediagit-test-utils"]
+        CFG["takewhale-config"]
+        OBS["takewhale-observability"]
+        MET["takewhale-metrics"]
+        TEST["takewhale-test-utils"]
     end
 
-    subgraph Server["mediagit-server"]
+    subgraph Server["takewhale-server"]
         AXUM["Axum REST API<br/>Auth · Rate Limit<br/>Security Middleware"]
     end
 
@@ -52,25 +52,25 @@ graph TD
 ### 1. CLI Layer
 - **Technology**: Clap derive macros for type-safe command parsing
 - **Responsibility**: User interface, command validation, help system
-- **Location**: `crates/mediagit-cli/`
+- **Location**: `crates/takewhale-cli/`
 
 ### 2. Core Logic
 - **Object Database (ODB)**: Content-addressable storage with BLAKE3 hashing
 - **Versioning Engine**: Branch management, merge strategies, LCA algorithms
 - **Media Intelligence**: Format-aware parsing and merging for PSD, video, audio
-- **Location**: `crates/mediagit-versioning/`, `crates/mediagit-media/`
+- **Location**: `crates/takewhale-versioning/`, `crates/takewhale-media/`
 
 ### 3. Storage Abstraction
 - **Design**: Trait-based abstraction (`StorageBackend` trait)
 - **Implementations**: 7 storage backends (local, S3, Azure, GCS, B2, MinIO, Spaces)
 - **Benefits**: Easy backend switching, testability, cloud-agnostic design
-- **Location**: `crates/mediagit-storage/`
+- **Location**: `crates/takewhale-storage/`
 
 ### 4. Compression Layer
 - **Algorithms**: zstd (default), brotli, delta (zstd dictionary)
 - **Strategy**: Automatic algorithm selection based on file type
 - **Performance**: Async compression with tokio runtime
-- **Location**: `crates/mediagit-compression/`
+- **Location**: `crates/takewhale-compression/`
 
 ## Data Flow
 
@@ -82,7 +82,7 @@ sequenceDiagram
     participant Compression
     participant Storage
 
-    User->>CLI: mediagit add large-file.psd
+    User->>CLI: takewhale add large-file.psd
     CLI->>ODB: Store object
     ODB->>ODB: Calculate BLAKE3 hash
     ODB->>ODB: Chunk (FastCDC / media-aware)
@@ -91,7 +91,7 @@ sequenceDiagram
     Compression->>Storage: Write to backend
     Storage-->>User: ✓ Object stored
 
-    User->>CLI: mediagit commit -m "Update"
+    User->>CLI: takewhale commit -m "Update"
     CLI->>ODB: Create commit object
     ODB->>ODB: Link to tree & parent
     ODB->>Storage: Store commit metadata
@@ -135,18 +135,18 @@ The times below are illustrative and unmeasured. Measured figures live in BENCHM
 
 ### Authentication (to storage backends)
 - Local: File system permissions
-- S3 (and MinIO/B2/Spaces, all built through the S3-compatible path): config-file `access_key_id`/`secret_access_key` only — no IAM role or instance-profile path, and no client-side environment-variable path (the server alone reads `MEDIAGIT_S3_ACCESS_KEY_ID` and `MEDIAGIT_S3_SECRET_ACCESS_KEY`, which win over the file)
+- S3 (and MinIO/B2/Spaces, all built through the S3-compatible path): config-file `access_key_id`/`secret_access_key` only — no IAM role or instance-profile path, and no client-side environment-variable path (the server alone reads `TAKEWHALE_S3_ACCESS_KEY_ID` and `TAKEWHALE_S3_SECRET_ACCESS_KEY`, which win over the file)
 - Azure: a tagged `auth` credential in `config.toml` (`account_key`, `connection_string`, `sas`, or `emulator`) — no service-principal or environment-variable path
 - GCS: the only backend with a real out-of-config path — falls back to Application Default Credentials (service account key file, `gcloud` login, or workload identity) when `credentials_path` is unset
 
 ### Integrity
 - BLAKE3 content verification on all read operations
 - Cryptographic hashing prevents data tampering
-- `mediagit verify` for repository health checks
+- `takewhale verify` for repository health checks
 
 ### Encryption
-- At-rest, MediaGit's own: **implemented and enabled per repository.** The `MGEN` v2
-  object envelope (XAES-256-GCM) is wired into `SmartCompressor`, and `mediagit key init`
+- At-rest, Takewhale's own: **implemented and enabled per repository.** The `MGEN` v2
+  object envelope (XAES-256-GCM) is wired into `SmartCompressor`, and `takewhale key init`
   turns it on -- on an *empty* repository only, since sealing what is already there would
   mean rewriting every object. Key escrow delivers the key to the client on the
   presigned-upload path, so encrypted `push` and `clone` both work. With no key
@@ -156,8 +156,8 @@ The times below are illustrative and unmeasured. Measured figures live in BENCHM
   `encryption_algorithm` are not fields on `S3Storage` at all, and unknown keys are
   silently discarded rather than rejected — so setting them looks fine and does
   nothing. No request sets an SSE header. (Bucket-level encryption configured
-  outside MediaGit still applies; it just isn't these keys.)
-- In-transit: TLS 1.3 by default when the server's TLS listener is enabled; `tls_min_version = "1.2"` in `mediagit-server.toml` is an escape hatch for TLS 1.2-only clients/proxies. mTLS is not wired.
+  outside Takewhale still applies; it just isn't these keys.)
+- In-transit: TLS 1.3 by default when the server's TLS listener is enabled; `tls_min_version = "1.2"` in `takewhale-server.toml` is an escape hatch for TLS 1.2-only clients/proxies. mTLS is not wired.
 
 ## Scalability
 
@@ -179,19 +179,19 @@ The times below are illustrative and unmeasured. Measured figures live in BENCHM
 ## Monitoring and Observability
 
 ### Metrics
-- **Crate**: `mediagit-metrics`
+- **Crate**: `takewhale-metrics`
 - **Export**: Prometheus format
 - **Metrics**: Operation latency, object size, cache hit rate, error rate
 
 ### Logging
-- **Crate**: `mediagit-observability`, used by both binaries
+- **Crate**: `takewhale-observability`, used by both binaries
 - **Levels**: ERROR, WARN, INFO, DEBUG, TRACE
 - **Formats**: `full` (the server default), `pretty` (the CLI default),
   `compact`, `json`
-- **Selecting one**: `log_format` in `mediagit-server.toml`, or
-  `mediagit --log-format json`, or `MEDIAGIT_LOG_FORMAT` for either.
+- **Selecting one**: `log_format` in `takewhale-server.toml`, or
+  `takewhale --log-format json`, or `TAKEWHALE_LOG_FORMAT` for either.
   An unrecognised value is an error, not a silent fallback.
-- **Filter**: `RUST_LOG` on the server, `MEDIAGIT_LOG` (then `RUST_LOG`)
+- **Filter**: `RUST_LOG` on the server, `TAKEWHALE_LOG` (then `RUST_LOG`)
   on the CLI. The filter and the format are separate settings.
 
 > Until 2026-09-18 this said "Structured JSON logging for production" and
@@ -200,15 +200,15 @@ The times below are illustrative and unmeasured. Measured figures live in BENCHM
 > unreachable. It is now selectable in both.
 
 ### Health Checks
-- `mediagit fsck`: Repository integrity verification
-- `mediagit verify`: Cryptographic object verification
-- `mediagit stats`: Repository statistics and health metrics
+- `takewhale fsck`: Repository integrity verification
+- `takewhale verify`: Cryptographic object verification
+- `takewhale stats`: Repository statistics and health metrics
 
 ## Extension Points
 
 ### Merge Strategies
 
-`MergeStrategy` (`crates/mediagit-versioning/src/merge.rs`) is a closed enum
+`MergeStrategy` (`crates/takewhale-versioning/src/merge.rs`) is a closed enum
 — `Recursive` (default), `Ours`, `Theirs` — not a trait, so there is no
 pluggable/third-party merge-strategy mechanism today. Adding a new strategy
 means adding a variant and teaching `MergeEngine` to handle it, not

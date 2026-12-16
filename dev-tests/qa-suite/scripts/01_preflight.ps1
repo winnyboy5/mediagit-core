@@ -2,7 +2,7 @@
 # Generalized from standalone-deep-v11/scripts/{preflight-validation.ps1, cloud-smoke.ps1, verify_auth.ps1}
 # (originals untouched; patterns only). ASCII-only, PS 5.1 compatible.
 #
-# QA_REQUIRE_DESKTOP=1: a missing mediagit-desktop.exe makes gate version-desktop False instead of SKIP
+# QA_REQUIRE_DESKTOP=1: a missing takewhale-desktop.exe makes gate version-desktop False instead of SKIP
 # (set it for release campaigns, where the desktop app ships).
 #
 # Fixture generators (gen_chain_fixtures.py, gen_ml_fixtures.py, gen_vfx_fixtures.py) import,
@@ -34,22 +34,22 @@ function Row([string]$Check, [string]$Status, [string]$Detail = "") {
 if (Test-Path $QA.MG) {
   $verOut = & $QA.MG version 2>&1 | Out-String
   if ($LASTEXITCODE -eq 0) {
-    Row "mediagit.exe" "OK" ($verOut.Trim() -replace "`r?`n", " | ")
+    Row "takewhale.exe" "OK" ($verOut.Trim() -replace "`r?`n", " | ")
   } else {
-    Row "mediagit.exe" "FAIL" "version exited $LASTEXITCODE"
+    Row "takewhale.exe" "FAIL" "version exited $LASTEXITCODE"
     $hardFail = $true
   }
 } else {
-  Row "mediagit.exe" "FAIL" "not found at $($QA.MG)"
+  Row "takewhale.exe" "FAIL" "not found at $($QA.MG)"
   $hardFail = $true
 }
 
 if (Test-Path $QA.MGServer) {
-  Row "mediagit-server.exe" "OK" $QA.MGServer
+  Row "takewhale-server.exe" "OK" $QA.MGServer
 } else {
   # Hard fail: without the server binary every remote/auth/scale drill degrades to a
   # skip, and the campaign reports green having tested no networked path at all.
-  Row "mediagit-server.exe" "FAIL" "not found at $($QA.MGServer)"
+  Row "takewhale-server.exe" "FAIL" "not found at $($QA.MGServer)"
   $hardFail = $true
 }
 
@@ -279,8 +279,8 @@ function Get-QaVersionLine([string]$Exe) {
 }
 $cargoText = [IO.File]::ReadAllText((Join-Path $QA.RepoRoot "Cargo.toml"))
 $wantVer = if ($cargoText -match '(?ms)^\[workspace\.package\]\s*\r?\n(?:(?!^\[).)*?^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "" }
-$desktopExe = Join-Path (Split-Path -Parent $QA.MGServer) "mediagit-desktop.exe"
-foreach ($bin in @(@{ n = "server"; exe = $QA.MGServer; name = "mediagit-server" }, @{ n = "desktop"; exe = $desktopExe; name = "mediagit-desktop" })) {
+$desktopExe = Join-Path (Split-Path -Parent $QA.MGServer) "takewhale-desktop.exe"
+foreach ($bin in @(@{ n = "server"; exe = $QA.MGServer; name = "takewhale-server" }, @{ n = "desktop"; exe = $desktopExe; name = "takewhale-desktop" })) {
   if (-not $wantVer) { Write-QaGate $Phase "version-$($bin.n)" $false "could not read workspace version from Cargo.toml"; continue }
   if (-not (Test-Path $bin.exe)) {
     # server absence is already a hard fail above; the desktop app is not part of every campaign

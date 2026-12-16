@@ -43,7 +43,7 @@ function New-SyntheticFile([string]$Path, [int]$SizeMB) {
 
 function Parse-BenchLines([string]$Text) {
   # [bench] goes to stderr; Invoke-MG's 2>&1 wraps it in PS NativeCommandError rendering:
-  # prefixed "mediagit.exe : ", wrapped at console width, followed by "At line..."/"+ ..." decoration.
+  # prefixed "takewhale.exe : ", wrapped at console width, followed by "At line..."/"+ ..." decoration.
   # Slice from each [bench] marker to the next decoration line, unwrap, then parse key=value pairs.
   $records = @()
   $chunks = $Text -split '\[bench\]'
@@ -114,7 +114,7 @@ $REGRESSION_PCT = 10.0
 # server bind ordering, auth timeouts, clone debug markers, a server heartbeat,
 # and doc/QA edits). What changed is the tail, not the centre.
 #
-# Ruled out by measurement, not assumed: MEDIAGIT_LOG, which these campaigns set
+# Ruled out by measurement, not assumed: TAKEWHALE_LOG, which these campaigns set
 # and the baseline campaigns did not, costs 2.0% across those sixteen runs -
 # indistinguishable from noise.
 #
@@ -233,12 +233,12 @@ foreach ($case in $cases) {
   $assetPath = Join-Path $sb $case.name
   if ($case.src) { Copy-Item $case.src $assetPath -Force } else { New-SyntheticFile $assetPath $sizeMB }
 
-  $env:MEDIAGIT_BENCH = "1"
+  $env:TAKEWHALE_BENCH = "1"
   try {
     $addRes = Invoke-MG $sb @("add", $case.name) $Phase -TimeoutSec 1800
     $commitRes = Invoke-MG $sb @("commit", "-m", "perf-$sizeMB") $Phase -TimeoutSec 1800
   } finally {
-    Remove-Item Env:\MEDIAGIT_BENCH -EA SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_BENCH -EA SilentlyContinue
   }
 
   Write-QaRow $TIMING_OUT $TIMING_HEADER @($sizeMB, "add", $addRes.Sec)

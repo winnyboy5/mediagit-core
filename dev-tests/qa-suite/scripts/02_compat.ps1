@@ -13,7 +13,7 @@ $Phase = "02_compat"
 $fixture = Join-Path $QA.RepoRoot "dev-tests\compat-fixture\repo"
 Write-QaLog $Phase ("compat fixture = {0}" -f $fixture)
 
-if (-not (Test-Path (Join-Path $fixture ".mediagit"))) {
+if (-not (Test-Path (Join-Path $fixture ".takewhale"))) {
   Write-QaGate $Phase "compat-fixture-present" $false "missing frozen fixture at $fixture"
   exit 1
 }
@@ -26,7 +26,7 @@ Copy-Item -Recurse -Force (Join-Path $fixture "*") $work
 
 # The freeze only means anything if the frozen bytes actually contain each
 # persisted format. Assert their presence before trusting a green fsck.
-$odb = Join-Path $work ".mediagit\objects\repo"
+$odb = Join-Path $work ".takewhale\objects\repo"
 $have = [ordered]@{
   "LAYOUT-marker" = (Test-Path (Join-Path $odb "LAYOUT"))
   "pack-v3"       = @(Get-ChildItem -Recurse -File -Path (Join-Path $odb "packs") -Filter *.pack -EA SilentlyContinue).Count -gt 0
@@ -53,7 +53,7 @@ Write-QaGate $Phase "compat-fixture-fsck-clean" $fsckOk ("exit=$($r.Exit)")
 # Retired protection keys (977e17a4): every protected branch an older binary saved carries
 # require_reviews / prevent_force_push. Such a config must still load, and the next save
 # must not write the keys back. Edited in the WORK COPY only; the committed fixture is never touched.
-$cfgPath = Join-Path $work ".mediagit\config.toml"
+$cfgPath = Join-Path $work ".takewhale\config.toml"
 $cfgText = [IO.File]::ReadAllText($cfgPath)
 $legacyBlock = "[protected_branches]`n[protected_branches.legacy]`nprevent_deletion = true`nrequire_reviews = true`nprevent_force_push = true`n"
 $cfgNew = [regex]::Replace($cfgText, '(?m)^\[protected_branches\][ \t]*\r?\n', $legacyBlock, 1)

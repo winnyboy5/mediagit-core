@@ -19,7 +19,7 @@ const status = (state: string, extra: Record<string, unknown> = {}) => ({
   url: state === 'not_set_up' ? null : URL_,
   port: state === 'not_set_up' ? null : 4100,
   pid: state === 'running' ? 4242 : null,
-  data_dir: 'C:\\Users\\mira\\AppData\\Roaming\\dev.mediagit.desktop\\server',
+  data_dir: 'C:\\Users\\mira\\AppData\\Roaming\\com.takewhale.desktop\\server',
   log_path: 'server.log',
   lan: false,
   ...extra,
@@ -34,7 +34,7 @@ const me = (role: string | null) => ({
   removed: null,
 })
 const op = (extra: Record<string, unknown> = {}) => ({ action: 'x', server: URL_, id: null, name: null, role: null, repo: null, level: null, key: null, permissions: [], keys: [], users: [], note: null, ...extra })
-const LOG = `2026-11-04T09:12:01Z INFO mediagit_server: listening on 127.0.0.1:4100\n2026-11-04T09:12:01Z INFO mediagit_server: authentication enabled\n2026-11-04T09:14:22Z INFO request: GET /healthz 200`
+const LOG = `2026-11-04T09:12:01Z INFO takewhale_server: listening on 127.0.0.1:4100\n2026-11-04T09:12:01Z INFO takewhale_server: authentication enabled\n2026-11-04T09:14:22Z INFO request: GET /healthz 200`
 const RUN = {
   server_local_list: [status('running')],
   server_local_log: LOG,
@@ -72,7 +72,7 @@ const PICKED = {
   server_user_grants: op({ grants: [{ repo: 'trailer-cut', level: 'read' }, { repo: 'hero-film', level: 'write' }] }),
   server_repo_access: op({ access: [{ user_id: 'u2', username: 'ana', level: 'write' }, { user_id: 'u3', username: 'omar', level: 'read' }] }),
 }
-const REMOTE = { 'mg.servers': JSON.stringify(['https://mediagit.studio.example']), 'mg.server.target': JSON.stringify('https://mediagit.studio.example') }
+const REMOTE = { 'mg.servers': JSON.stringify(['https://takewhale.studio.example']), 'mg.server.target': JSON.stringify('https://takewhale.studio.example') }
 
 for (const { w, h } of SIZES) {
   test.describe(`${w}`, () => {

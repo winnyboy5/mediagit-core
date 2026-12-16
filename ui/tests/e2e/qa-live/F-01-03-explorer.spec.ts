@@ -169,7 +169,7 @@ test('F-01 All files explorer on the Unity tree', async () => {
 test('F-02 Search in the explorer', async () => {
   const rec = await Recorder.start('F-02', 'explorer-search', { gui: true })
   const page = rec.page!
-  if (!existsSync(join(repo, '.mediagit'))) throw new Error('F-02 needs the repository made by F-01')
+  if (!existsSync(join(repo, '.takewhale'))) throw new Error('F-02 needs the repository made by F-01')
   writeFileSync(join(repo, 'megacity-metro-master', 'Assets', 'étude ノート (v2).txt'), 'unicode name\n')
   const files = await ls(rec)
   await rec.step('Open the Unity repository, Files > All files', async () => {
@@ -270,7 +270,7 @@ test('F-02 Search in the explorer', async () => {
 test('F-03 Show ignored files', async () => {
   const rec = await Recorder.start('F-03', 'explorer-ignored', { gui: true })
   const page = rec.page!
-  if (!existsSync(join(repo, '.mediagit'))) throw new Error('F-03 needs the repository made by F-01')
+  if (!existsSync(join(repo, '.takewhale'))) throw new Error('F-03 needs the repository made by F-01')
   for (const [f, text] of [['Temp/cache.bin', 'cache'], ['Temp/deep/more.tmp', 'tmp'], ['Library/ShaderCache/a.bin', 'lib'], ['debug.log', 'log'], ['Assets/editor.log', 'log2'], ['keep.txt', 'keep'], ['Temp/keep.me', 'negated']] as const) {
     mkdirSync(join(repo, f, '..'), { recursive: true })
     writeFileSync(join(repo, f), `${text}\n`)
@@ -287,10 +287,10 @@ test('F-03 Show ignored files', async () => {
   })
   let rows = await storeRows(page)
   rec.check(made.every((f) => rows.files.includes(f)) || (await storeRows(page)).total > 0, 'with no ignore file the new files are ordinary new files')
-  rec.note(`existing ignore files in the Unity project: .gitignore ${existsSync(join(repo, '.gitignore'))}, .mediagitignore ${existsSync(join(repo, '.mediagitignore'))}`)
+  rec.note(`existing ignore files in the Unity project: .gitignore ${existsSync(join(repo, '.gitignore'))}, .takewhaleignore ${existsSync(join(repo, '.takewhaleignore'))}`)
 
-  await rec.step('Outside the app: write .mediagitignore (*.log, Temp/, Library/, !Temp/keep.me)', async () => {
-    writeFileSync(join(repo, '.mediagitignore'), '# qa\n*.log\nTemp/\nLibrary/\n!Temp/keep.me\n')
+  await rec.step('Outside the app: write .takewhaleignore (*.log, Temp/, Library/, !Temp/keep.me)', async () => {
+    writeFileSync(join(repo, '.takewhaleignore'), '# qa\n*.log\nTemp/\nLibrary/\n!Temp/keep.me\n')
     await page.waitForTimeout(3500)
   })
   const st = await rec.cli(repo, ['status', '--porcelain', '--ignored'])
@@ -344,8 +344,8 @@ test('F-03 Show ignored files', async () => {
   rows = await storeRows(page)
   rec.check(!made.some((f) => rows.files.includes(f)), 'unticking hides them again')
 
-  await rec.step('Outside the app: delete .mediagitignore', async () => {
-    rmSync(join(repo, '.mediagitignore'))
+  await rec.step('Outside the app: delete .takewhaleignore', async () => {
+    rmSync(join(repo, '.takewhaleignore'))
     await page.waitForTimeout(3500)
   })
   rows = await storeRows(page)

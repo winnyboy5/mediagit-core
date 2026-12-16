@@ -137,7 +137,7 @@ test.describe('History: interaction', () => {
 
   test('files at this version: lazy tree, folders, pick a file to preview it', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1500 })
-    await boot(page, { scripts: { repo_extract: [{ resolve: { path: '/tmp/mediagit-desktop-preview/p.png', size: 1363148 } }] } })
+    await boot(page, { scripts: { repo_extract: [{ resolve: { path: '/tmp/takewhale-desktop-preview/p.png', size: 1363148 } }] } })
     await page.getByText('Files at this version', { exact: true }).click()
     const tree = page.getByRole('tree', { name: 'Files at this version' })
     // the list is virtualized: not every row is in the DOM, but the set size says how many exist

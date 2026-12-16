@@ -1,6 +1,6 @@
-# Contributing to MediaGit-Core
+# Contributing to Takewhale-Core
 
-Thank you for your interest in contributing to MediaGit-Core! This document provides guidelines and instructions for contributing.
+Thank you for your interest in contributing to Takewhale-Core! This document provides guidelines and instructions for contributing.
 
 ## Table of Contents
 
@@ -17,7 +17,7 @@ Thank you for your interest in contributing to MediaGit-Core! This document prov
 
 ## Licensing and the CLA
 
-**Read this before you write code.** MediaGit is [source available under
+**Read this before you write code.** Takewhale is [source available under
 BUSL-1.1](LICENSE) and is also offered under a
 [commercial licence](LICENSE-COMMERCIAL.md).
 
@@ -43,7 +43,7 @@ Every `.rs` file must begin with:
 
 Both CI and the pre-commit hook enforce this, over `git ls-files '*.rs'`.
 
-Questions about licensing: **licensing@mediagit.dev**. See also
+Questions about licensing: **licensing@takewhale.com**. See also
 [NOTICE-PROVENANCE.md](NOTICE-PROVENANCE.md).
 
 ## Code of Conduct
@@ -63,11 +63,11 @@ This project adheres to a Code of Conduct that all contributors are expected to 
 
 ```bash
 # Fork the repository on GitHub, then clone your fork
-git clone https://github.com/YOUR_USERNAME/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/YOUR_USERNAME/takewhale-core.git
+cd takewhale-core
 
 # Add upstream remote
-git remote add upstream https://github.com/winnyboy5/mediagit-core.git
+git remote add upstream https://github.com/winnyboy5/takewhale-core.git
 ```
 
 ## Development Setup
@@ -98,27 +98,27 @@ cargo build
 cargo build --release
 
 # Build specific crate
-cargo build -p mediagit-cli
+cargo build -p takewhale-cli
 ```
 
 ## Project Structure
 
 ```
-mediagit-core/
+takewhale-core/
 ├── crates/
-│   ├── mediagit-cli/          # Command-line interface
-│   ├── mediagit-server/        # Axum REST API server
-│   ├── mediagit-storage/       # Storage abstraction and backends
-│   ├── mediagit-versioning/    # Object database, commits, branches
-│   ├── mediagit-protocol/      # Network push/pull/clone protocol
-│   ├── mediagit-compression/   # Compression algorithms
-│   ├── mediagit-media/         # Media-aware merging
-│   ├── mediagit-config/        # Configuration management
-│   ├── mediagit-observability/ # Logging and tracing
-│   ├── mediagit-security/      # Encryption and security
-│   ├── mediagit-metrics/       # Prometheus metrics
-│   ├── mediagit-test-utils/    # Shared test utilities
-│   └── mediagit-desktop/       # Desktop app shell (Tauri 2); frontend in ui/
+│   ├── takewhale-cli/          # Command-line interface
+│   ├── takewhale-server/        # Axum REST API server
+│   ├── takewhale-storage/       # Storage abstraction and backends
+│   ├── takewhale-versioning/    # Object database, commits, branches
+│   ├── takewhale-protocol/      # Network push/pull/clone protocol
+│   ├── takewhale-compression/   # Compression algorithms
+│   ├── takewhale-media/         # Media-aware merging
+│   ├── takewhale-config/        # Configuration management
+│   ├── takewhale-observability/ # Logging and tracing
+│   ├── takewhale-security/      # Encryption and security
+│   ├── takewhale-metrics/       # Prometheus metrics
+│   ├── takewhale-test-utils/    # Shared test utilities
+│   └── takewhale-desktop/       # Desktop app shell (Tauri 2); frontend in ui/
 ├── crates/*/benches/            # Per-crate performance benchmarks
 ├── book/                       # User documentation (mdBook)
 ├── docs/                       # gitignored, local-only working notes (not in a fresh clone)
@@ -136,7 +136,7 @@ mediagit-core/
 cargo test --workspace
 
 # Run tests for specific crate
-cargo test -p mediagit-versioning
+cargo test -p takewhale-versioning
 
 # Run integration tests only
 cargo test --workspace --test '*'
@@ -152,7 +152,7 @@ cargo test --workspace -- --nocapture
 cargo bench --workspace
 
 # Run specific benchmark
-cargo bench -p mediagit-versioning --bench odb_bench
+cargo bench -p takewhale-versioning --bench odb_bench
 
 # Compare with baseline
 cargo bench --workspace -- --save-baseline main
@@ -337,7 +337,7 @@ mod tests { ... }
 /// # Examples
 ///
 /// ```
-/// use mediagit_compression::ZstdCompressor;
+/// use takewhale_compression::ZstdCompressor;
 ///
 /// let compressor = ZstdCompressor::new();
 /// let compressed = compressor.compress(b"Hello, World!").unwrap();
@@ -393,8 +393,8 @@ Releases are managed by maintainers. The process is:
 
 ## Getting Help
 
-- **GitHub Discussions**: Ask questions in [Discussions](https://github.com/winnyboy5/mediagit-core/discussions)
-- **Issue Tracker**: Report bugs in [Issues](https://github.com/winnyboy5/mediagit-core/issues)
+- **GitHub Discussions**: Ask questions in [Discussions](https://github.com/winnyboy5/takewhale-core/discussions)
+- **Issue Tracker**: Report bugs in [Issues](https://github.com/winnyboy5/takewhale-core/issues)
 
 ## Recognition
 
@@ -402,4 +402,4 @@ Contributors are recognized in:
 - Release notes
 - Project README
 
-Thank you for contributing to MediaGit-Core! 🎉
+Thank you for contributing to Takewhale-Core! 🎉

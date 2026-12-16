@@ -2,9 +2,9 @@
 
 Strategies for handling very large files — video masters, high-resolution image sequences, 3D scene files, and game assets.
 
-## How MediaGit Handles Large Files
+## How Takewhale Handles Large Files
 
-MediaGit automatically adapts its behavior based on file size and type. For
+Takewhale automatically adapts its behavior based on file size and type. For
 formats without a dedicated parser, content-defined chunking (FastCDC) scales
 its average chunk size with the file size:
 
@@ -26,32 +26,32 @@ boundaries instead of the generic size tiers above:
 | GLB / glTF / OBJ / STL / PLY / FBX | 3D-model structure-aware |
 | Blender (`.blend`) | BHEAD block walker |
 | PSD / AI / PDF / EPS / INDD | Generic FastCDC, but with small creative-container params (1 MB avg / 512 KB–4 MB) so re-sync after an embedded-stream shift stays quick |
-| PDF / AI / Figma (`.fig`) / Sketch / XD / IDML | Stream-boundary cuts: forced cuts at embedded-stream boundaries (PDF `stream`/`endstream`, ZIP local headers), FastCDC inside each segment. On by default; `MEDIAGIT_STREAM_CUTS=0` disables it (v0.6.0-rc.1) |
+| PDF / AI / Figma (`.fig`) / Sketch / XD / IDML | Stream-boundary cuts: forced cuts at embedded-stream boundaries (PDF `stream`/`endstream`, ZIP local headers), FastCDC inside each segment. On by default; `TAKEWHALE_STREAM_CUTS=0` disables it (v0.6.0-rc.1) |
 
 The MP4/MOV family is not subject to the size cap; malformed or fragmented
 (`moof`) files fall back to the previous path, and
-`MEDIAGIT_VIDEO_CHUNKER=cdc` restores plain content-defined chunking. The other
+`TAKEWHALE_VIDEO_CHUNKER=cdc` restores plain content-defined chunking. The other
 structure-aware parsers fall back to plain FastCDC above
-`MEDIAGIT_CONTAINER_CHUNK_CAP_MB` (default 100 MB) or if parsing fails.
+`TAKEWHALE_CONTAINER_CHUNK_CAP_MB` (default 100 MB) or if parsing fails.
 Stream-boundary cuts follow the same cap, and files under 5 MiB (stored whole) are not cut.
 
-No configuration is required. MediaGit detects file size and type automatically.
+No configuration is required. Takewhale detects file size and type automatically.
 
 ---
 
 ## Parallel Ingestion
 
-The single most effective optimization for large files is parallelism. MediaGit uses all CPU cores by default:
+The single most effective optimization for large files is parallelism. Takewhale uses all CPU cores by default:
 
 ```bash
 # Default: uses all cores
-mediagit add assets/
+takewhale add assets/
 
 # Explicit job count (match to your I/O bandwidth, not just CPU count)
-mediagit add --jobs 8 assets/
+takewhale add --jobs 8 assets/
 
 # Disable for debugging or resource-constrained systems
-mediagit add --no-parallel assets/
+takewhale add --no-parallel assets/
 ```
 
 **Expected throughput (release build, measured staging throughput):**
@@ -72,7 +72,7 @@ A 1 TB media collection with 16 CPU cores and an SSD:
 
 ```bash
 # Time depends on the content mix: store-mode media stages at up to about 240 MB/s, chunked media at 2–5 MB/s (BENCHMARKS.md, README Performance)
-mediagit add --jobs 16 /media/collection/
+takewhale add --jobs 16 /media/collection/
 ```
 
 Progress is shown per-file and per-chunk. The parallel pipeline:
@@ -96,18 +96,18 @@ knob, not a config key** — `[performance.cache]` was removed in
 `config_version` 4 because nothing ever read it:
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=1024        # 1 GiB — repositories with many reads
-export MEDIAGIT_CHUNK_CACHE_BYTES=536870912   # 512 MiB delta-base cache (used by add)
+export TAKEWHALE_ODB_CACHE_MB=1024        # 1 GiB — repositories with many reads
+export TAKEWHALE_CHUNK_CACHE_BYTES=536870912   # 512 MiB delta-base cache (used by add)
 ```
 
 Reduce if your system has less than 8 GB RAM:
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=256
+export TAKEWHALE_ODB_CACHE_MB=256
 ```
 
-Defaults are 512 MiB (`MEDIAGIT_ODB_CACHE_MB`) and 128 MiB
-(`MEDIAGIT_CHUNK_CACHE_BYTES`). See [Environment Variables](../reference/environment.md).
+Defaults are 512 MiB (`TAKEWHALE_ODB_CACHE_MB`) and 128 MiB
+(`TAKEWHALE_CHUNK_CACHE_BYTES`). See [Environment Variables](../reference/environment.md).
 
 ---
 
@@ -118,9 +118,9 @@ Defaults are 512 MiB (`MEDIAGIT_ODB_CACHE_MB`) and 128 MiB
 Increase connection pool and concurrency for large parallel uploads:
 
 ```bash
-MEDIAGIT_UPLOAD_CONCURRENCY=32    # parallel chunk uploads (default 32)
-MEDIAGIT_DOWNLOAD_CONCURRENCY=32  # parallel chunk downloads (default 32; pack range reads 24)
-MEDIAGIT_HTTP_POOL_MAX=64         # idle connections kept per host (default 64)
+TAKEWHALE_UPLOAD_CONCURRENCY=32    # parallel chunk uploads (default 32)
+TAKEWHALE_DOWNLOAD_CONCURRENCY=32  # parallel chunk downloads (default 32; pack range reads 24)
+TAKEWHALE_HTTP_POOL_MAX=64         # idle connections kept per host (default 64)
 ```
 
 Equivalent `config.toml` keys exist for the first two
@@ -135,7 +135,7 @@ Use a bucket in the same region as your workstation or CI runner.
 The Azure backend uses block upload for large objects. Increase timeout if uploads fail:
 
 ```bash
-MEDIAGIT_DATA_READ_TIMEOUT_SECS=1800
+TAKEWHALE_DATA_READ_TIMEOUT_SECS=1800
 ```
 
 ### Local Filesystem
@@ -153,7 +153,7 @@ sync = false   # set true for critical data
 
 ## Delta Encoding for Large Files
 
-MediaGit applies delta encoding when a new version of a file has chunks similar to the stored version. For large files, delta encoding can reduce storage from GB to MB per revision:
+Takewhale applies delta encoding when a new version of a file has chunks similar to the stored version. For large files, delta encoding can reduce storage from GB to MB per revision:
 
 ```
 v1.psd: 500 MB (base)
@@ -164,7 +164,7 @@ Total:  523 MB (vs 1,500 MB without delta)
 
 Delta chains are capped at depth 10 to prevent slow reads. After 10 revisions, the next version is stored as a new base.
 
-Chain depth is limited when data is written; `mediagit gc` only reclaims unreachable objects.
+Chain depth is limited when data is written; `takewhale gc` only reclaims unreachable objects.
 
 ---
 
@@ -173,13 +173,13 @@ Chain depth is limited when data is written; `mediagit gc` only reclaims unreach
 After deleting branches or files containing large objects, run GC to reclaim storage:
 
 ```bash
-mediagit gc
+takewhale gc
 ```
 
 To also pack loose objects into pack files:
 
 ```bash
-mediagit gc --repack
+takewhale gc --repack
 ```
 
 ---
@@ -190,10 +190,10 @@ After adding very large files, verify chunk integrity:
 
 ```bash
 # Quick checksum check
-mediagit fsck
+takewhale fsck
 
 # Full chunk-level verification (slower)
-mediagit verify --checksums
+takewhale verify --checksums
 ```
 
 ---
@@ -219,5 +219,5 @@ mediagit verify --checksums
 - [Performance Optimization](../guides/performance.md)
 - [Delta Compression Guide](../guides/delta-compression.md)
 - [Storage Backend Configuration](../guides/storage-config.md)
-- [mediagit add](../cli/add.md)
-- [mediagit gc](../cli/gc.md)
+- [takewhale add](../cli/add.md)
+- [takewhale gc](../cli/gc.md)

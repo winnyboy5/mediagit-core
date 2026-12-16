@@ -1,7 +1,7 @@
 # Phase 11: per-operation memory profile + bench-counter validation (ST5 tail).
 #
 # Standalone by design - NOT in run_all's default phase list. Peak-RSS sampling reads
-# `Get-Process mediagit,mediagit-server` process-wide, so ANY concurrent campaign pollutes
+# `Get-Process takewhale,takewhale-server` process-wide, so ANY concurrent campaign pollutes
 # every number here. Run it on a quiet machine, by itself:
 #
 #   powershell -NoProfile -File .\11_memprofile.ps1
@@ -90,7 +90,7 @@ try {
 
   Invoke-MG $null @("init", $src) $Phase | Out-Null
 
-  $env:MEDIAGIT_BENCH = "1"
+  $env:TAKEWHALE_BENCH = "1"
   try {
     $add = Profile-Op "add"    $src @("add", ".") $payloadMB
     $ci = Profile-Op "commit" $src @("commit", "-m", "memprofile") $payloadMB
@@ -142,7 +142,7 @@ try {
       $(if ($over.Count) { "OVER: " + ($over -join " ") } else { "all ops within ceiling" }))
   }
   finally {
-    Remove-Item Env:\MEDIAGIT_BENCH -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_BENCH -ErrorAction SilentlyContinue
   }
 }
 finally {

@@ -313,7 +313,7 @@ test.describe('Security: account and key options', () => {
     await sboot(page, OUT, undefined, { auth_register: { action: 'register' } })
     await page.getByRole('button', { name: 'Create account…' }).click()
     const dlg = page.getByRole('dialog', { name: 'Create account' })
-    await dlg.getByLabel('Server address (optional)').fill('https://mediagit.studio.example')
+    await dlg.getByLabel('Server address (optional)').fill('https://takewhale.studio.example')
     await dlg.getByLabel('Username').fill('lena')
     await dlg.getByLabel('Email').fill('lena@studio.example')
     await dlg.getByLabel('Password', { exact: true }).fill(PW)
@@ -324,7 +324,7 @@ test.describe('Security: account and key options', () => {
     await dlg.getByLabel('Repeat password').fill(PW)
     await dlg.getByRole('button', { name: 'Create account' }).click()
     await polled(page, 'auth_register').toBe(1)
-    expect((await calls(page, 'auth_register'))[0]).toEqual({ repo: '/repos/hero-film', server: 'https://mediagit.studio.example', username: 'lena', email: 'lena@studio.example', password: PW })
+    expect((await calls(page, 'auth_register'))[0]).toEqual({ repo: '/repos/hero-film', server: 'https://takewhale.studio.example', username: 'lena', email: 'lena@studio.example', password: PW })
     expect(await seen(page)).not.toContain(PW)
   })
 

@@ -87,7 +87,7 @@ defineExpose({ start })
 </script>
 
 <template>
-  <Dialog v-model:open="open" title="Create repository" description="Start tracking this folder with MediaGit.">
+  <Dialog v-model:open="open" title="Create repository" description="Start tracking this folder with Takewhale.">
     <form id="init-form" class="initform" @submit.prevent="createHere">
       <p class="mono initdir">{{ dir }}</p>
       <Checkbox v-model="share" label="Share on a server" />

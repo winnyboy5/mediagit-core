@@ -15,7 +15,7 @@
 #      campaign_env.ps1, which reads gitignored config files; if those files
 #      ever point at a different bucket, this script refuses instead of
 #      emptying it. Change the allowlist deliberately, never to make a run pass.
-#   2. Refuses while a mediagit server or client is running -- a campaign that
+#   2. Refuses while a takewhale server or client is running -- a campaign that
 #      is still writing would be emptied mid-run.
 #   3. Deletes OBJECTS only. Buckets and the container stay, because a
 #      campaign against a missing bucket fails like a product bug.
@@ -46,9 +46,9 @@ $scripts = $PSScriptRoot
 function Say([string]$m) { Write-Host ("[cloud-clean] " + $m) }
 
 $allow = @{
-  aws   = "mediagit-s3-dev-bucket"
-  gcs   = "mediagit-dev2-storage"
-  azure = "mediagit-server-repos"
+  aws   = "takewhale-s3-dev-bucket"
+  gcs   = "takewhale-dev2-storage"
+  azure = "takewhale-server-repos"
 }
 $targets = @{
   aws   = $env:MG_QA_AWS_BUCKET
@@ -65,9 +65,9 @@ foreach ($k in $allow.Keys) {
 }
 
 # ---- 2. nothing may still be writing --------------------------------------
-$busy = Get-Process mediagit-server, mediagit -EA SilentlyContinue
+$busy = Get-Process takewhale-server, takewhale -EA SilentlyContinue
 if ($busy) {
-  Say "FATAL: $(@($busy).Count) mediagit process(es) still running (pids $(($busy.Id) -join ',')) - refusing"
+  Say "FATAL: $(@($busy).Count) takewhale process(es) still running (pids $(($busy.Id) -join ',')) - refusing"
   exit 81
 }
 

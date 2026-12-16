@@ -1,0 +1,98 @@
+[package]
+name = "takewhale-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Axum REST API server for Takewhale repositories"
+# Not published to crates.io: distribution is cargo-dist binaries, Docker
+# images and GitHub releases. This also makes deny.toml's
+# `allow-wildcard-paths` apply to our own path deps (cargo-deny exempts
+# them only for non-public crates). Flip to `true` and add `version = ...`
+# beside every internal `path = ...` if crates.io publishing is turned on.
+publish = false
+# cargo-dist ships these two binaries. Marked explicitly because dist's default
+# for a package is tied to whether it is publishable, and this crate just became
+# `publish = false` — without this the release pipeline could silently stop
+# building the binary. Being explicit costs one line and removes the coupling.
+[package.metadata.dist]
+dist = true
+
+
+[lib]
+name = "takewhale_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "takewhale-server"
+path = "src/main.rs"
+
+[features]
+default = ["tls"]
+tls = ["takewhale-security/tls"]
+
+[dependencies]
+# Workspace dependencies
+tokio = { workspace = true, features = ["full"] }
+tokio-util = { version = "0.7", features = ["io", "io-util"] }
+# Safe pin projection for ObservingListener's stream wrapper (see lib.rs).
+# Already in the tree via tokio/hyper; declared here so the projection is
+# written without hand-rolled unsafe in a crate that denies it.
+pin-project-lite = "0.2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+blake3 = { workspace = true }
+hex = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# HTTP server
+axum = { workspace = true }
+tower = { version = "0.5", features = ["util", "limit"] }
+tower-http = { version = "0.6", features = ["trace", "cors", "request-id", "sensitive-headers"] }
+bytes = "1.9"
+toml = { workspace = true }
+futures = "0.3"
+clap = { workspace = true }
+uuid = { version = "1.10", features = ["v4"] }
+dialoguer = "0.12"
+
+# Security
+tower_governor = "0.8"
+governor = "0.10"
+
+# HTTPS/TLS
+# `tls-rustls-no-provider`, not `tls-rustls`: the latter enables rustls with
+# aws-lc-rs. We install ring as the process provider in main() instead.
+axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+# default-features = false is load-bearing: rustls 0.23's default feature set
+# includes `aws-lc-rs`, so asking for `ring` alone still drags aws-lc-sys into
+# the tree (and, on Windows, its cmake/NASM build). Enumerate the defaults we
+# actually want instead.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+# Internal dependencies
+takewhale-protocol = { path = "../takewhale-protocol" }
+takewhale-versioning = { path = "../takewhale-versioning" }
+takewhale-compression = { path = "../takewhale-compression" }
+takewhale-storage = { path = "../takewhale-storage", features = ["all"] }
+takewhale-config = { path = "../takewhale-config" }
+takewhale-security = { path = "../takewhale-security", features = ["all"] }
+takewhale-metrics = { path = "../takewhale-metrics" }
+takewhale-observability = { path = "../takewhale-observability" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+reqwest = { workspace = true }
+futures = "0.3"
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+takewhale-test-utils = { path = "../takewhale-test-utils" }
+
+[lints.rust]
+unsafe_code = "forbid"

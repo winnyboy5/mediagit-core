@@ -5,7 +5,7 @@ Tokens (all appear exactly once unless noted "repeated"):
   {{RUN_ID}}                 - $QA.RunId
   {{RUN_DATE}}                - human-readable date the report was generated
   {{TIER}}                    - $QA.Tier (STANDARD | STRESS)
-  {{MG_VERSION}}              - output of `mediagit version`
+  {{MG_VERSION}}              - output of `takewhale version`
   {{BACKENDS}}                - comma-joined $QA.Backends actually exercised this run
   {{VERDICT}}                 - short prose verdict (PASS / PASS-WITH-FINDINGS / FAIL + one-liner why)
   {{GATE_TABLE_ROWS}}         - markdown table rows, one per phase gate (from gates.tsv)
@@ -20,7 +20,7 @@ If a section has no data for a given run, 09_report.ps1 should fill the *_ROWS t
 single row: "| _none_ | | | | |" (column count matched to that table) rather than leaving the
 literal token in place.
 -->
-# MediaGit QA Suite - Report
+# Takewhale QA Suite - Report
 
 **Run:** {{RUN_ID}} | **Date:** {{RUN_DATE}} | **Tier:** {{TIER}} | **Build:** {{MG_VERSION}} | **Backends:** {{BACKENDS}}
 

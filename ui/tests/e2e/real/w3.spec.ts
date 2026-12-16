@@ -18,7 +18,7 @@ let st: E2EState
 let browser: Browser
 let page: Page
 
-const env = () => ({ ...process.env, ...st.env, MEDIAGIT_CDC_SEED: '20260716' })
+const env = () => ({ ...process.env, ...st.env, TAKEWHALE_CDC_SEED: '20260716' })
 const cli = (cwd: string, ...args: string[]) => execFileSync(st.cli, args, { cwd, env: env(), encoding: 'utf8' })
 const cliJson = (cwd: string, ...args: string[]) => (JSON.parse(cli(cwd, '--machine', ...args)) as { ok: boolean; data: Record<string, any> }).data // eslint-disable-line @typescript-eslint/no-explicit-any
 const cliPass = (cwd: string, ...args: string[]) => {
@@ -26,7 +26,7 @@ const cliPass = (cwd: string, ...args: string[]) => {
     return execFileSync(st.cli, ['--machine', '--secret-stdin', ...args], { cwd, env: env(), encoding: 'utf8', input: `${st.passphrase}\n` })
   } catch (e) {
     const x = e as { stdout?: string; stderr?: string }
-    throw new Error(`mediagit ${args.join(' ')} failed\nstdout: ${x.stdout}\nstderr: ${x.stderr}`.replaceAll(st.passphrase, '<passphrase>'))
+    throw new Error(`takewhale ${args.join(' ')} failed\nstdout: ${x.stdout}\nstderr: ${x.stderr}`.replaceAll(st.passphrase, '<passphrase>'))
   }
 }
 const shot = (name: string) => page.screenshot({ path: join(shots, `${name}.png`) })
@@ -61,7 +61,7 @@ test.afterAll(async () => {
   await browser?.close().catch(() => {})
 })
 
-test('p. Storage: the numbers match mediagit stats', async () => {
+test('p. Storage: the numbers match takewhale stats', async () => {
   const s = cliJson(st.repo, 'stats')
   await go('storage', 'Storage')
   const summary = page.getByRole('list', { name: 'Storage summary' })
@@ -155,7 +155,7 @@ test('s. Advanced rebase: a conflict-free branch is replayed on main', async () 
 
 test('t. Advanced cherry-pick: copy a version from another branch', async () => {
   test.info().annotations.push({ type: 'APP-FINDING', description: 'Advanced > Cherry-pick lists only the current branch versions (api.log all=false), so a version from another branch cannot be picked in the UI.' })
-  test.info().annotations.push({ type: 'APP-FINDING', description: 'mediagit cherry-pick of a version this branch already contains (e.g. an added file later deleted, or a change later put back) creates an EMPTY commit (show: files []) and reports success; the change is silently not re-applied.' })
+  test.info().annotations.push({ type: 'APP-FINDING', description: 'takewhale cherry-pick of a version this branch already contains (e.g. an added file later deleted, or a change later put back) creates an EMPTY commit (show: files []) and reports success; the change is silently not re-applied.' })
   // The picker only offers versions of the branch that is open when the page loads, so load
   // it while on topic/cp, then move to main behind its back and copy that version over.
   cli(st.repo, 'branch', 'create', 'topic/cp')

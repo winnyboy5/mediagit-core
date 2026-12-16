@@ -1,6 +1,6 @@
 # Phase 6 - remote backend matrix. ASCII-only, PS 5.1 compatible.
 # Generalizes dev-tests\standalone-deep-v11\scripts\run_remote.ps1 onto the qa-suite contract.
-# For each backend in $QA.Backends: start a per-run mediagit-server (scripts\lib\remote.ps1),
+# For each backend in $QA.Backends: start a per-run takewhale-server (scripts\lib\remote.ps1),
 # push a mixed fixture set, clone, hash-parity, fetch, pull, single-file download, branch
 # delete on remote, tag push/pull. Missing credentials -> backend recorded as SKIP, phase
 # still passes; any parity/op failure on a non-skipped backend fails the phase.
@@ -26,8 +26,8 @@ param(
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "06_remote"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "remote_results.tsv"
 $script:AllPass = $true
@@ -337,19 +337,19 @@ try {
 #
 # VC-2 fix: gc used to delete fresh unreferenced chunks/manifests/deltas that an
 # in-flight push had uploaded but not yet referenced (the ref only moves at the very
-# end of a push). The fix is a grace window (MEDIAGIT_GC_GRACE_SECS, default 3600).
+# end of a push). The fix is a grace window (TAKEWHALE_GC_GRACE_SECS, default 3600).
 # Unit tests cover the window; nothing ran the race on a real S3 backend.
 #
 # WHERE gc RUNS. The server never runs gc itself; gc is a CLI command run against a
-# repository directory. A server repo on S3 is a bare dir whose .mediagit\config.toml
-# carries the [storage] s3 section, so `mediagit -C <server repo dir> gc` operates on
+# repository directory. A server repo on S3 is a bare dir whose .takewhale\config.toml
+# carries the [storage] s3 section, so `takewhale -C <server repo dir> gc` operates on
 # exactly the bucket prefix the push is writing to - the operator-cron scenario.
 #
 # SHAPE. Push a large random payload in the background; while it is alive, run
 # `gc -y` on the server-side repo in a loop. Then: push exit, gc overlap (non-vacuity),
 # fsck of the server repo, fresh clone hash parity.
 #
-# BOTH HALVES. MG_QA_GC_RACE_GRACE sets MEDIAGIT_GC_GRACE_SECS for the gc processes
+# BOTH HALVES. MG_QA_GC_RACE_GRACE sets TAKEWHALE_GC_GRACE_SECS for the gc processes
 # only (unset = product default, expected all True). MG_QA_GC_RACE_GRACE=0 re-creates
 # the pre-fix behaviour and must turn at least one gate False - that is the proof this
 # gate can fail. If it does not, the push and gc are not really overlapping.
@@ -389,9 +389,9 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
         -PassThru -NoNewWindow -RedirectStandardOutput $pushOut -RedirectStandardError $pushErr
       $null = $pp.Handle   # PS 5.1: ExitCode is $null after exit unless the handle was cached while alive
       $gcRuns = 0; $gcOverlap = 0; $gcBadExit = 0
-      $savedG = $env:MEDIAGIT_GC_GRACE_SECS
+      $savedG = $env:TAKEWHALE_GC_GRACE_SECS
       try {
-        if ($gGrace) { $env:MEDIAGIT_GC_GRACE_SECS = $gGrace }
+        if ($gGrace) { $env:TAKEWHALE_GC_GRACE_SECS = $gGrace }
         while (-not $pp.HasExited) {
           $g = Invoke-MG $gSrvRepo @("gc", "-y") $Phase -TimeoutSec 1200
           $gcRuns++
@@ -401,7 +401,7 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
           Write-QaLog $Phase ("gcrace gc#{0} exit={1} push-alive={2} t={3:n1}s" -f $gcRuns, $g.Exit, (-not $pp.HasExited), $sw.Elapsed.TotalSeconds)
         }
       } finally {
-        if ($null -ne $savedG) { $env:MEDIAGIT_GC_GRACE_SECS = $savedG } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
+        if ($null -ne $savedG) { $env:TAKEWHALE_GC_GRACE_SECS = $savedG } else { Remove-Item Env:\TAKEWHALE_GC_GRACE_SECS -EA SilentlyContinue }
       }
       $pp.WaitForExit()
       $pushExit = $pp.ExitCode
@@ -455,12 +455,12 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
 #
 # SHAPE. A pushes a small commit; B clones it; A pushes a large commit (MG_QA_PULLKILL_MB,
 # default 384, random 32 MB files); B pulls in the background and is killed (Stop-Process on
-# the PID this script started) once its .mediagit has grown by 15 / 45 / 75 % of the payload
+# the PID this script started) once its .takewhale has grown by 15 / 45 / 75 % of the payload
 # on attempts 1 / 2 / 3. fsck after each kill; then one final uninterrupted pull.
 #
 # NON-VACUITY. pullkill-killed requires at least one pull to have been killed while it was
 # still running; a pull that finishes before the threshold counts as completed-early.
-# BOTH HALVES. On the pre-fix binary (MG=...pre-fix mediagit.exe) fsck after a kill reports
+# BOTH HALVES. On the pre-fix binary (MG=...pre-fix takewhale.exe) fsck after a kill reports
 # the tracking ref pointing at a commit that was never downloaded, or the retry fails with
 # "object not found" - pullkill-fsck-after-kill and/or pullkill-retry turn False.
 # Usage: powershell -File 06_remote.ps1 -Only pullkill
@@ -501,7 +501,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
         $dirBytes = { param($p) $s = (Get-ChildItem $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum; if ($s) { [int64]$s } else { [int64]0 } }
         $killed = 0; $early = 0; $fsckBad = 0; $fsckDetail = @()
         foreach ($frac in @(0.15, 0.45, 0.75)) {
-          $base = & $dirBytes (Join-Path $pB ".mediagit")
+          $base = & $dirBytes (Join-Path $pB ".takewhale")
           $target = $base + [int64]($payloadBytes * $frac)
           $o = Join-Path $QA.Logs ("pullkill-{0}.out.log" -f $frac); $e = Join-Path $QA.Logs ("pullkill-{0}.err.log" -f $frac)
           $pp = Start-Process -FilePath $QA.MG -ArgumentList @("-C", "`"$pB`"", "pull", "origin") `
@@ -509,14 +509,14 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
           $null = $pp.Handle
           $didKill = $false
           while (-not $pp.HasExited) {
-            if ((& $dirBytes (Join-Path $pB ".mediagit")) -ge $target) {
+            if ((& $dirBytes (Join-Path $pB ".takewhale")) -ge $target) {
               Stop-Process -Id $pp.Id -Force -ErrorAction SilentlyContinue
               $didKill = $true; break
             }
             Start-Sleep -Milliseconds 100
           }
           $pp.WaitForExit()
-          $grew = [math]::Round(((& $dirBytes (Join-Path $pB ".mediagit")) - $base) / 1MB, 1)
+          $grew = [math]::Round(((& $dirBytes (Join-Path $pB ".takewhale")) - $base) / 1MB, 1)
           if ($didKill) { $killed++ } else { $early++ }
           $f = Invoke-MG $pB @("fsck") $Phase -TimeoutSec 1800
           $bad = ($f.Exit -ne 0) -or ($f.Out -match "(?i)corrupt|missing|error|failed")
@@ -558,7 +558,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
 # GATE: a lock owner can unlock on a server without auth (42b47b0).
 #
 # Server started WITHOUT -EnableAuth. `lock create` records the owner name the CLI sends
-# (MEDIAGIT_AUTHOR_NAME); `lock unlock` now sends the same name as ?owner=, which the
+# (TAKEWHALE_AUTHOR_NAME); `lock unlock` now sends the same name as ?owner=, which the
 # server compares only when auth is off. Contract (lock_owner_test.rs): the same owner
 # releases without --force; a different owner is refused (and the lock stays); --force
 # by anyone still works.
@@ -568,7 +568,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
 # ---------------------------------------------------------------------------
 if ((-not $Only) -or ($Only -eq "lockowner")) {
   $lsrv = $null
-  $savedAuthor = $env:MEDIAGIT_AUTHOR_NAME
+  $savedAuthor = $env:TAKEWHALE_AUTHOR_NAME
   try {
     try { $lsrv = Start-QaServer -Backend "local" -Phase $Phase }
     catch {
@@ -586,7 +586,7 @@ if ((-not $Only) -or ($Only -eq "lockowner")) {
       Invoke-MG $lA @("commit", "-m", "hero") $Phase | Out-Null
       Invoke-MG $lA @("remote", "add", "origin", $lsrv.Url) $Phase | Out-Null
       $lp = Invoke-MG $lA @("push", "origin") $Phase
-      $as = { param($who, [string[]]$a) $env:MEDIAGIT_AUTHOR_NAME = $who; Invoke-MG $lA $a $Phase }
+      $as = { param($who, [string[]]$a) $env:TAKEWHALE_AUTHOR_NAME = $who; Invoke-MG $lA $a $Phase }
       $lc = & $as "alice" @("lock", "create", "hero.psd")
       $ub = & $as "bob" @("lock", "unlock", "hero.psd")
       $stillLocked = ((& $as "alice" @("lock", "list")).Out -match "hero\.psd")
@@ -617,7 +617,7 @@ if ((-not $Only) -or ($Only -eq "lockowner")) {
     Write-QaGate $Phase "lockowner-all" $false "unexpected error: $_"
     $script:AllPass = $false
   } finally {
-    if ($null -ne $savedAuthor) { $env:MEDIAGIT_AUTHOR_NAME = $savedAuthor } else { Remove-Item Env:\MEDIAGIT_AUTHOR_NAME -EA SilentlyContinue }
+    if ($null -ne $savedAuthor) { $env:TAKEWHALE_AUTHOR_NAME = $savedAuthor } else { Remove-Item Env:\TAKEWHALE_AUTHOR_NAME -EA SilentlyContinue }
     Stop-QaServer $lsrv
   }
 }
@@ -683,7 +683,7 @@ if ((-not $Only) -or ($Only -eq "remoteaddf")) {
 # ---------------------------------------------------------------------------
 if ((-not $Only) -or ($Only -eq "rechunk")) {
   $csrv = $null
-  $savedGrace = $env:MEDIAGIT_GC_GRACE_SECS
+  $savedGrace = $env:TAKEWHALE_GC_GRACE_SECS
   try {
     try { $csrv = Start-QaServer -Backend "local" -Phase $Phase }
     catch {
@@ -707,9 +707,9 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
         Invoke-MG $cS @("commit", "-m", "v$v") $Phase -TimeoutSec 1800 | Out-Null
       }
       # grace 0: a version younger than the prune grace window is never converted
-      $env:MEDIAGIT_GC_GRACE_SECS = "0"
+      $env:TAKEWHALE_GC_GRACE_SECS = "0"
       $gc = Invoke-MG $cS @("--machine", "gc", "--repack", "--yes") $Phase -TimeoutSec 1800
-      if ($null -ne $savedGrace) { $env:MEDIAGIT_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
+      if ($null -ne $savedGrace) { $env:TAKEWHALE_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\TAKEWHALE_GC_GRACE_SECS -EA SilentlyContinue }
       $ge = Get-QaEnvelope $gc.Out
       $conv = if ($ge -and $ge.data) { [int]$ge.data.large_stored_as_differences } else { -1 }
       $cvOk = ($gc.Exit -eq 0) -and ($conv -ge 2)
@@ -750,7 +750,7 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
     Write-QaGate $Phase "rechunk-all" $false "unexpected error: $_"
     $script:AllPass = $false
   } finally {
-    if ($null -ne $savedGrace) { $env:MEDIAGIT_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
+    if ($null -ne $savedGrace) { $env:TAKEWHALE_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\TAKEWHALE_GC_GRACE_SECS -EA SilentlyContinue }
     Stop-QaServer $csrv
   }
 }
@@ -766,7 +766,7 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
 # and fails ("Failed to read object ... not found") before upload_chunked_objects runs; the
 # exact bail added by 4c4b9b25 is only reachable when the manifest vanishes between the
 # is_chunked check and the fetch (a race), and is covered by
-# crates/mediagit-protocol/tests/push_missing_manifest.rs. So this gate is the user-visible
+# crates/takewhale-protocol/tests/push_missing_manifest.rs. So this gate is the user-visible
 # contract (never move a ref over missing data) and is green on the old binary too: it cannot
 # prove 4c4b9b25 itself, only that no other path lets a push through.
 # Usage: powershell -File 06_remote.ps1 -Only missingmanifest
@@ -788,7 +788,7 @@ if ((-not $Only) -or ($Only -eq "missingmanifest")) {
       Invoke-MG $mS @("add", "big.bin") $Phase -TimeoutSec 1800 | Out-Null
       Invoke-MG $mS @("commit", "-m", "big") $Phase -TimeoutSec 1800 | Out-Null
       Invoke-MG $mS @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
-      $man = @(Get-ChildItem (Join-Path $mS ".mediagit") -Recurse -File -Force |
+      $man = @(Get-ChildItem (Join-Path $mS ".takewhale") -Recurse -File -Force |
         Where-Object { $_.FullName -match '[\\/]manifests[\\/]' })
       $setupOk = ($man.Count -eq 1)
       Write-QaGate $Phase "missingmanifest-setup" $setupOk ("local manifests={0} (need exactly 1)" -f $man.Count)
@@ -875,7 +875,7 @@ if ((-not $Only) -or ($Only -eq "pullbranch")) {
         if (-not $before) { $script:AllPass = $false }
         $pl = Invoke-MG $bA @("pull", "origin", "main") $Phase -TimeoutSec 1800
         $r1 = Invoke-MG $bA @("branch", "list", "-r") $Phase
-        $trk = Test-Path (Join-Path $bA ".mediagit\refs\remotes\origin\late")
+        $trk = Test-Path (Join-Path $bA ".takewhale\refs\remotes\origin\late")
         $listed = ($pl.Exit -eq 0) -and ($r1.Out -match "origin/late") -and $trk
         Write-QaGate $Phase "pullbranch-listed" $listed ("pull-exit={0} origin/late-in-branch-list={1} tracking-ref-file={2}" -f $pl.Exit, ($r1.Out -match "origin/late"), $trk)
         if (-not $listed) { $script:AllPass = $false }
@@ -898,7 +898,7 @@ if ((-not $Only) -or ($Only -eq "pullbranch")) {
 # ---------------------------------------------------------------------------
 # GATE: coded sync errors and a mistyped branch, end to end (888c61f7, c2fdce01). The desktop
 # app acts on the `--machine` error code, so each case checks the code, not the wording.
-# Mirrors crates/mediagit-cli/tests/cli_sync_errors_test.rs, but with the shipped binaries
+# Mirrors crates/takewhale-cli/tests/cli_sync_errors_test.rs, but with the shipped binaries
 # against a real server process:
 #   no author            commit            -> author_missing
 #   no origin            push/pull/fetch   -> remote_missing
@@ -911,12 +911,12 @@ if ((-not $Only) -or ($Only -eq "pullbranch")) {
 # BOTH HALVES. Binary before 888c61f7 (bin-b3) answers the generic code "error" for all of these
 # except no-author and offline push, which were coded earlier (so those two stay True there).
 # Desktop "several local servers" has no CLI surface: server_manager lives in
-# crates/mediagit-desktop and is covered by its server_manager_test.rs and QA-live S-01.
+# crates/takewhale-desktop and is covered by its server_manager_test.rs and QA-live S-01.
 # Usage: powershell -File 06_remote.ps1 -Only syncerrors
 # ---------------------------------------------------------------------------
 if ((-not $Only) -or ($Only -eq "syncerrors")) {
   $ssrv = $null
-  $savedAN = $env:MEDIAGIT_AUTHOR_NAME; $savedAE = $env:MEDIAGIT_AUTHOR_EMAIL
+  $savedAN = $env:TAKEWHALE_AUTHOR_NAME; $savedAE = $env:TAKEWHALE_AUTHOR_EMAIL
   try {
     try { $ssrv = Start-QaServer -Backend "local" -Phase $Phase }
     catch {
@@ -939,10 +939,10 @@ if ((-not $Only) -or ($Only -eq "syncerrors")) {
       Invoke-MG $null @("init", $eN) $Phase | Out-Null
       Set-Content (Join-Path $eN "a.txt") "a" -NoNewline
       Invoke-MG $eN @("add", "a.txt") $Phase | Out-Null
-      Remove-Item Env:\MEDIAGIT_AUTHOR_NAME -EA SilentlyContinue
-      Remove-Item Env:\MEDIAGIT_AUTHOR_EMAIL -EA SilentlyContinue
+      Remove-Item Env:\TAKEWHALE_AUTHOR_NAME -EA SilentlyContinue
+      Remove-Item Env:\TAKEWHALE_AUTHOR_EMAIL -EA SilentlyContinue
       $c0 = Invoke-MG $eN @("--machine", "commit", "-m", "x") $Phase
-      $env:MEDIAGIT_AUTHOR_NAME = $savedAN; $env:MEDIAGIT_AUTHOR_EMAIL = $savedAE
+      $env:TAKEWHALE_AUTHOR_NAME = $savedAN; $env:TAKEWHALE_AUTHOR_EMAIL = $savedAE
       & $codeGate "syncerrors-no-author" "author_missing" $c0
       Invoke-MG $eN @("commit", "-m", "one") $Phase | Out-Null
       foreach ($cmd in @("push", "pull", "fetch")) {
@@ -1006,7 +1006,7 @@ if ((-not $Only) -or ($Only -eq "syncerrors")) {
     Write-QaGate $Phase "syncerrors-all" $false "unexpected error: $_"
     $script:AllPass = $false
   } finally {
-    $env:MEDIAGIT_AUTHOR_NAME = $savedAN; $env:MEDIAGIT_AUTHOR_EMAIL = $savedAE
+    $env:TAKEWHALE_AUTHOR_NAME = $savedAN; $env:TAKEWHALE_AUTHOR_EMAIL = $savedAE
     Stop-QaServer $ssrv
   }
 }
@@ -1029,12 +1029,12 @@ if ((-not $Only) -or ($Only -eq "syncerrors")) {
 # ---------------------------------------------------------------------------
 if ((-not $Only) -or ($Only -eq "autogc")) {
   $saved = @{}
-  foreach ($k in @("MEDIAGIT_NO_AUTO_GC", "MEDIAGIT_AUTO_GC_INTERVAL", "MEDIAGIT_GC_GRACE_SECS")) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+  foreach ($k in @("TAKEWHALE_NO_AUTO_GC", "TAKEWHALE_AUTO_GC_INTERVAL", "TAKEWHALE_GC_GRACE_SECS")) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
   try {
     $gR = Join-Path $QA.Work "remote-autogc"
     if (Test-Path $gR) { Remove-Item -Recurse -Force $gR }
-    $env:MEDIAGIT_NO_AUTO_GC = "1"
-    $env:MEDIAGIT_GC_GRACE_SECS = "0"
+    $env:TAKEWHALE_NO_AUTO_GC = "1"
+    $env:TAKEWHALE_GC_GRACE_SECS = "0"
     Invoke-MG $null @("init", $gR) $Phase | Out-Null
     Set-Content (Join-Path $gR "base.txt") "base" -NoNewline
     Invoke-MG $gR @("add", "base.txt") $Phase | Out-Null
@@ -1043,11 +1043,11 @@ if ((-not $Only) -or ($Only -eq "autogc")) {
       Set-Content (Join-Path $gR "x.txt") "orphan $i" -NoNewline
       Invoke-MG $gR @("add", "x.txt") $Phase | Out-Null
     }
-    $loose = { @(Get-ChildItem (Join-Path $gR ".mediagit\objects") -Recurse -File -Force -ErrorAction SilentlyContinue |
+    $loose = { @(Get-ChildItem (Join-Path $gR ".takewhale\objects") -Recurse -File -Force -ErrorAction SilentlyContinue |
       Where-Object { $_.FullName -match '[\\/]objects[\\/][0-9a-f]{2}[\\/]' }).Count }
     $l0 = & $loose
-    Remove-Item Env:\MEDIAGIT_NO_AUTO_GC -EA SilentlyContinue
-    $env:MEDIAGIT_AUTO_GC_INTERVAL = "1"
+    Remove-Item Env:\TAKEWHALE_NO_AUTO_GC -EA SilentlyContinue
+    $env:TAKEWHALE_AUTO_GC_INTERVAL = "1"
     $cm = Invoke-MG $gR @("--machine", "commit", "-m", "m") $Phase -TimeoutSec 1800
     $l1 = & $loose
     $cE = Get-QaEnvelope $cm.Out

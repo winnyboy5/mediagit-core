@@ -33,8 +33,8 @@ function kit(rec: Recorder, repo: string) {
   }
   const read = (f: string) => (existsSync(join(repo, f)) ? readFileSync(join(repo, f), 'utf8') : '(missing)')
   const hash = (f: string) => sha256(join(repo, f))
-  const left = () => STATE.filter((n) => existsSync(join(repo, '.mediagit', n)))
-  const sweep = (when: string) => { const l = ['MERGE_HEAD', 'MERGE_MSG'].filter((n) => existsSync(join(repo, '.mediagit', n))); if (l.length) rec.note(`stale after ${when}: ${l.join(', ')} (removed by the harness)`); for (const n of l) rmSync(join(repo, '.mediagit', n)); return l.length === 0 }
+  const left = () => STATE.filter((n) => existsSync(join(repo, '.takewhale', n)))
+  const sweep = (when: string) => { const l = ['MERGE_HEAD', 'MERGE_MSG'].filter((n) => existsSync(join(repo, '.takewhale', n))); if (l.length) rec.note(`stale after ${when}: ${l.join(', ')} (removed by the harness)`); for (const n of l) rmSync(join(repo, '.takewhale', n)); return l.length === 0 }
   const status = async () => { const r = await cli('status', '--machine'); return { lines: r.stdout.split('\n').filter((l) => l.trim()).length, text: flat(r.stdout).slice(0, 500) } }
   const staged = async () => [...(await cli('diff', '--cached', '--machine')).stdout.matchAll(/"path":\s*"([^"]+)"/g)].map((m) => m[1]!).sort().join(',')
   const tree = async () => { const out: Record<string, string> = {}; for (const f of walk(repo)) out[f.slice(repo.length + 1).replace(/\\/g, '/')] = await sha256(f); return out }
@@ -270,7 +270,7 @@ test('B-08b Rebase UPSTREAM BRANCH: refusals leave the current branch, then reba
   // The app's rebase panel only has "Rebase onto" (current branch), so the two-argument form is driven from the CLI.
   const rec = await Recorder.start('B-08b', 'rebase-two-args')
   const { repo, k, v2, f2 } = await seqRepo(rec, 'B-08b')
-  const head = () => readFileSync(join(repo, '.mediagit', 'HEAD'), 'utf8').trim()
+  const head = () => readFileSync(join(repo, '.takewhale', 'HEAD'), 'utf8').trim()
   const onMain = () => /refs\/heads\/main$/.test(head())
   rec.check(onMain(), 'setup: on main', head())
   await rec.step('Dirty tree: edit notes.txt (main and feat differ there), rebase main feat', async () => { writeFileSync(join(repo, 'notes.txt'), 'my unsaved edit\n') })
@@ -324,7 +324,7 @@ test('B-09 Cherry-pick: one, already applied, conflict, cancel, options', async 
   rec.check((await k.log())[0]!.oid === tipA, 'no empty version is made')
   rec.check(/already|nothing|empty|no change/i.test(dup) && !raw(dup), 'the refusal says it is already there, in plain words', dup.slice(0, 300))
   rec.check(k.left().length === 0, 'an empty copy leaves no state behind', k.left().join(','))
-  for (const n of STATE) rmSync(join(repo, '.mediagit', n), { recursive: true, force: true })
+  for (const n of STATE) rmSync(join(repo, '.takewhale', n), { recursive: true, force: true })
   await page.getByRole('button', { name: 'Dismiss' }).click().catch(() => {})
 
   const before = await k.tree()
@@ -352,7 +352,7 @@ test('B-09 Cherry-pick: one, already applied, conflict, cancel, options', async 
   await rec.step('Copy "feat: photo" with "Let me look" and "Note where it was copied from"', () => pickIt('feat', /feat: photo/, ['Let me look before it is saved']))
   rec.note(`no-commit: ${await says(page, 'pick')} | staged ${await k.staged()} | state ${k.left().join(',')}`)
   rec.check((await k.log())[0]!.oid === tipB && existsSync(join(repo, 'art/photo.jpeg')), '--no-commit: the file arrives, no version is made')
-  await k.cli('reset', '--hard', 'HEAD'); rmSync(join(repo, 'art/photo.jpeg'), { force: true }); for (const n of STATE) rmSync(join(repo, '.mediagit', n), { recursive: true, force: true })
+  await k.cli('reset', '--hard', 'HEAD'); rmSync(join(repo, 'art/photo.jpeg'), { force: true }); for (const n of STATE) rmSync(join(repo, '.takewhale', n), { recursive: true, force: true })
   await rec.step('Copy "feat: photo" with "Note where it was copied from"', () => pickIt('feat', /feat: photo/, ['Note where it was copied from']))
   const full = await rec.cli(repo, ['show', 'HEAD'])
   rec.check(/cherry picked from commit/.test(full.stdout), '--append-message adds the source note', flat(full.stdout).slice(0, 300))

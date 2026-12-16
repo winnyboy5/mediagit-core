@@ -19,7 +19,7 @@ const failed = computed(() => (server.findError ? plainError(server.findError.co
 </script>
 
 <template>
-  <Dialog v-model:open="open" title="Servers on this computer" description="MediaGit servers already running here that are not in your list. Adding one lets you manage it by its address.">
+  <Dialog v-model:open="open" title="Servers on this computer" description="Takewhale servers already running here that are not in your list. Adding one lets you manage it by its address.">
     <div class="body" data-testid="found">
       <SkeletonRows v-if="server.finding" :count="2" />
       <p v-else-if="failed" class="err" role="alert">{{ failed }}</p>

@@ -1,6 +1,6 @@
 # Phase 7 (creds) - client credential precedence (§F), the reported bug.
 # ASCII-only, PS 5.1. Runs with the OS keychain LIVE (unlike every other phase,
-# which sets MEDIAGIT_NO_KEYRING=1) because the keychain-vs-config interaction is
+# which sets TAKEWHALE_NO_KEYRING=1) because the keychain-vs-config interaction is
 # exactly what's under test. Saves/restores any pre-existing entry for the test
 # origin so a dev box's real credentials are never disturbed.
 #
@@ -13,7 +13,7 @@
 #
 # Deeper keychain mechanics (401-invalidation, legacy full-URL -> origin key
 # migration) are covered by unit tests in
-# crates/mediagit-cli/tests/credentials_resolution_test.rs (opt-in real-keyring
+# crates/takewhale-cli/tests/credentials_resolution_test.rs (opt-in real-keyring
 # cases) - they need direct keychain seeding under the legacy key that only the
 # pre-upgrade binary wrote, which is not reproducible from a shell here.
 
@@ -21,8 +21,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_creds"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "creds_results.tsv"
 $script:AllPass = $true
@@ -37,13 +37,13 @@ function Rec([string]$Drill, $Pass, [string]$Detail) {
 
 Write-QaLog $Phase "=== 07_creds start ==="
 
-$prevToken = $env:MEDIAGIT_TOKEN
-$prevApiKey = $env:MEDIAGIT_API_KEY
-$prevNoKeyring = $env:MEDIAGIT_NO_KEYRING
+$prevToken = $env:TAKEWHALE_TOKEN
+$prevApiKey = $env:TAKEWHALE_API_KEY
+$prevNoKeyring = $env:TAKEWHALE_NO_KEYRING
 # Keychain LIVE for this phase.
-Remove-Item Env:MEDIAGIT_NO_KEYRING -ErrorAction SilentlyContinue
-Remove-Item Env:MEDIAGIT_TOKEN -ErrorAction SilentlyContinue
-Remove-Item Env:MEDIAGIT_API_KEY -ErrorAction SilentlyContinue
+Remove-Item Env:TAKEWHALE_NO_KEYRING -ErrorAction SilentlyContinue
+Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 
 $srv = $null
 try {
@@ -70,7 +70,7 @@ try {
   # 1) Cache a BAD token in the keychain via `auth login --token` (keychain tier).
   Invoke-MG $work @("auth", "login", "--server", $base, "--token", "bad-stale-token-xyz") $Phase | Out-Null
   # 2) Write a GOOD token explicitly into remotes.origin.token in config.
-  $cfgPath = Join-Path $work ".mediagit\config.toml"
+  $cfgPath = Join-Path $work ".takewhale\config.toml"
   $cfg = Get-Content $cfgPath -Raw
   # Append token under the [remotes.origin] table if not already present.
   if ($cfg -notmatch "(?m)^\s*token\s*=") {
@@ -106,9 +106,9 @@ try {
   # Clear any keychain entries this phase created (origin-keyed) so a dev box is
   # left clean; best-effort.
   Invoke-MG $null @("auth", "logout", "--all") $Phase 2>$null | Out-Null
-  $env:MEDIAGIT_TOKEN = $prevToken
-  $env:MEDIAGIT_API_KEY = $prevApiKey
-  $env:MEDIAGIT_NO_KEYRING = $prevNoKeyring
+  $env:TAKEWHALE_TOKEN = $prevToken
+  $env:TAKEWHALE_API_KEY = $prevApiKey
+  $env:TAKEWHALE_NO_KEYRING = $prevNoKeyring
 }
 
 Write-QaLog $Phase "=== 07_creds done: overall=$(if ($script:AllPass) { 'PASS' } else { 'FAIL' }) ==="

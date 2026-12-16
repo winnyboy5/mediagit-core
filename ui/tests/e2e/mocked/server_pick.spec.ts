@@ -4,7 +4,7 @@ import { healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 
 const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
 const LOCAL = 'http://127.0.0.1:4100'
-const STUDIO = 'https://mediagit.studio.example'
+const STUDIO = 'https://takewhale.studio.example'
 const local = (state: string, extra: Record<string, unknown> = {}) => ({
   id: 'a1',
   name: 'Studio',
@@ -44,12 +44,12 @@ test.describe('top bar chip', () => {
 
   test('external server that does not answer shows (unreachable); one that answers 401 is fine', async ({ page }) => {
     await boot(page, { remote_list: remotesAt(`${STUDIO}/hero`), remote_ping: { reachable: false, reason: 'refused' } })
-    await expect(chip(page)).toHaveText('mediagit.studio.example (unreachable)')
+    await expect(chip(page)).toHaveText('takewhale.studio.example (unreachable)')
   })
 
   test('external server answering 401 is not marked', async ({ page }) => {
     await boot(page, { remote_list: remotesAt(`${STUDIO}/hero`), remote_ping: { reachable: true, status: 401 } })
-    await expect(chip(page)).toHaveText('mediagit.studio.example')
+    await expect(chip(page)).toHaveText('takewhale.studio.example')
     expect((await ipcCalls(page, 'remote_ping')).length).toBe(1)
   })
 
@@ -122,7 +122,7 @@ test.describe('before Send', () => {
   test('external server that does not answer: plain message, nothing sent', async ({ page }) => {
     await boot(page, { remote_list: remotesAt(`${STUDIO}/hero`), remote_ping: { reachable: false, reason: 'timeout' } })
     await send(page).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'Cannot reach mediagit.studio.example' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: 'Cannot reach takewhale.studio.example' })).toBeVisible()
     expect(await ipcCalls(page, 'repo_push')).toHaveLength(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
@@ -168,7 +168,7 @@ test.describe('server picker', () => {
     await boot(page, { server_local_list: [local('running')], auth_run: who(true), server_repos_list: { server: LOCAL, repos: [{ name: 'hero-film' }, { name: 'trailer' }] }, remote_list: { remotes: [] } }, saved)
     const dlg = await open(page)
     await dlg.getByRole('combobox', { name: 'Server' }).click()
-    await expect(page.getByRole('option')).toHaveText(['Studio', 'mediagit.studio.example', 'Type an address…'])
+    await expect(page.getByRole('option')).toHaveText(['Studio', 'takewhale.studio.example', 'Type an address…'])
     await page.getByRole('option', { name: 'Studio', exact: true }).click()
     await expect(dlg.getByRole('combobox', { name: 'Repository' })).toBeVisible()
     await dlg.getByRole('combobox', { name: 'Repository' }).click()

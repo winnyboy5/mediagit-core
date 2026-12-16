@@ -12,11 +12,11 @@ export const BIG_FILES: Record<string, string> = {
   'edit/timing_unique_5g.mov': 'video-spike/timing_unique_5g.mov',
 }
 
-const env = { ...process.env, ...CLI_ENV, MEDIAGIT_NO_KEYRING: '1' }
+const env = { ...process.env, ...CLI_ENV, TAKEWHALE_NO_KEYRING: '1' }
 const mg = (cwd: string, ...args: string[]) => execFileSync(CLI, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 })
 
 function intact(dir: string): boolean {
-  if (!existsSync(join(dir, '.mediagit'))) return false
+  if (!existsSync(join(dir, '.takewhale'))) return false
   for (const [rel, src] of Object.entries(BIG_FILES)) {
     const f = join(dir, rel)
     if (!existsSync(f) || statSync(f).size !== statSync(join(CORPUS, src)).size) return false

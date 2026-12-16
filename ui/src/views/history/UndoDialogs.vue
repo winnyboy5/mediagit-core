@@ -155,7 +155,7 @@ const bar = computed(() => (undo.running ? primaryBar(undo.running) : undefined)
       @confirm="undo.confirm()"
     />
 
-    <Dialog v-model:open="discardOpen" :title="discardTitle" description="This cannot be undone: MediaGit has no copy of unsaved work.">
+    <Dialog v-model:open="discardOpen" :title="discardTitle" description="This cannot be undone: Takewhale has no copy of unsaved work.">
       <div class="cons" data-testid="discard-files">
         <template v-if="discardChanged.length">
           <p><strong>Your edits to {{ discardChanged.length === 1 ? 'this file are' : 'these files are' }} lost:</strong></p>

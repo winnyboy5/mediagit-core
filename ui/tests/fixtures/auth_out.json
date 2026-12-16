@@ -1,6 +1,6 @@
 {
   "action": "status",
-  "server": "https://mediagit.studio.example",
+  "server": "https://takewhale.studio.example",
   "auth_enabled": true,
   "logged_in": false,
   "credential_tier": null,

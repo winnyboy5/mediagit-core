@@ -1,17 +1,17 @@
-# mediagit sparse-checkout
+# takewhale sparse-checkout
 
 Materialize only part of the working tree.
 
 ## Synopsis
 
 ```bash
-mediagit sparse-checkout <SUBCOMMAND>
+takewhale sparse-checkout <SUBCOMMAND>
 ```
 
 ## Description
 
 Sparse checkout lets a large media repository keep only a subset of tracked
-files on disk. Patterns are stored in `.mediagit/info/sparse-checkout`. The
+files on disk. Patterns are stored in `.takewhale/info/sparse-checkout`. The
 file being absent, or having no pattern lines, means sparse checkout is
 **disabled** — full checkout, every path included.
 
@@ -21,7 +21,7 @@ Two pattern styles:
   recursively. Files in the repository root are **not** kept unless a pattern
   names them. This differs from Git's cone mode, which always keeps root files.
 - **Pattern mode** (`--patterns`): gitignore-style globs, where a match means
-  *include* — the inverse of `.mediagitignore`, where a match means exclude.
+  *include* — the inverse of `.takewhaleignore`, where a match means exclude.
 
 ## Semantics
 
@@ -33,10 +33,10 @@ Two pattern styles:
 - Materializing newly-included files and removing newly-excluded ones is the
   explicit job of `sparse-checkout set` and `sparse-checkout disable` — not
   of ordinary checkout.
-- `mediagit status` treats a sparse-excluded path as absent, not as a
+- `takewhale status` treats a sparse-excluded path as absent, not as a
   deletion: it never appears in `deleted`/porcelain `D` output.
 
-This is MediaGit's own model, not a port of git's sparse-checkout — there is
+This is Takewhale's own model, not a port of git's sparse-checkout — there is
 no git interop goal.
 
 ### What actually changes
@@ -94,7 +94,7 @@ never be what gets deleted. Commit or stash those files, then re-run.
 ## Subcommands
 
 #### `set <PATTERN>... [--patterns]`
-Write the given patterns to `.mediagit/info/sparse-checkout` and apply them
+Write the given patterns to `.takewhale/info/sparse-checkout` and apply them
 immediately against the current `HEAD` tree: newly-excluded tracked files are
 removed from disk, newly-included ones are materialized.
 
@@ -111,20 +111,20 @@ Remove the pattern file and materialize every tracked file that was excluded
 ### Cone mode: include two directories
 
 ```bash
-$ mediagit sparse-checkout set assets/textures assets/audio
+$ takewhale sparse-checkout set assets/textures assets/audio
 ✔ Sparse checkout set: 2 pattern(s) (cone mode) — 143 file(s) removed, 0 file(s) added
 ```
 
 ### Pattern mode: gitignore-style globs
 
 ```bash
-$ mediagit sparse-checkout set --patterns '*.png' '*.wav'
+$ takewhale sparse-checkout set --patterns '*.png' '*.wav'
 ```
 
 ### List active patterns
 
 ```bash
-$ mediagit sparse-checkout list
+$ takewhale sparse-checkout list
 Mode: cone
 assets/textures
 assets/audio
@@ -133,7 +133,7 @@ assets/audio
 ### Restore the full tree
 
 ```bash
-$ mediagit sparse-checkout disable
+$ takewhale sparse-checkout disable
 ✔ Sparse checkout disabled; 143 file(s) restored.
 ```
 
@@ -144,7 +144,7 @@ $ mediagit sparse-checkout disable
 
 ## See Also
 
-- [mediagit status](./status.md) - Working tree status (sparse-excluded
+- [takewhale status](./status.md) - Working tree status (sparse-excluded
   paths never show as deleted)
-- [mediagit branch](./branch.md) - Branch switch keeps the active sparse
+- [takewhale branch](./branch.md) - Branch switch keeps the active sparse
   filter

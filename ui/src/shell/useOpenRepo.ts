@@ -24,7 +24,7 @@ export function useOpenRepo() {
 
   async function pickAndOpen(): Promise<ApiError | null> {
     try {
-      const dir = await pickFolder('Open MediaGit repository')
+      const dir = await pickFolder('Open Takewhale repository')
       return dir ? await openPath(dir) : null
     } catch (e) {
       return toApiError(e)

@@ -12,7 +12,7 @@
 # CORRECTION, 2026-09-09 -- THIS HEADER PREVIOUSLY CLAIMED THOSE 44 ABORTS KILLED
 # THE ga47 CLONE. THEY DID NOT. Read back from the run's own logs:
 #
-#   server-aws-10_scale-S5-10.out.log : all 44 are mediagit_storage::minio WARN
+#   server-aws-10_scale-S5-10.out.log : all 44 are takewhale_storage::minio WARN
 #     "Operation failed (attempt N/5), retrying". Distribution 38x attempt 1,
 #     6x attempt 2. Zero reached 5. Zero "Failed after N retries". Zero ERROR
 #     lines in the whole file. Every one of them RECOVERED -- with_retry did

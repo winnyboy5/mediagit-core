@@ -18,7 +18,7 @@ test('09 Run your own server', async () => {
     await openRepo(page, dir)
     await go(page, 'team/server')
     await ch.pace(2000)
-    await ch.caption('Want to keep everything on your own machine? MediaGit can run its own server', 3500)
+    await ch.caption('Want to keep everything on your own machine? Takewhale can run its own server', 3500)
 
     await page.getByRole('button', { name: 'Set up local server…' }).click()
     await dlg.waitFor()

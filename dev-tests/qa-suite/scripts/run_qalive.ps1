@@ -11,15 +11,15 @@
 #
 # Exit codes: 0 verdict PASS (>= 1 case passed, none failed) and cleanup ok;
 # 1 verdict FAIL or no gates.tsv; 2 Playwright exited non-zero while the verdict passed;
-# 3 cleanup failed (also -CleanCloud while a user mediagit process runs: the cloud script
+# 3 cleanup failed (also -CleanCloud while a user takewhale process runs: the cloud script
 # refuses then); 70 another qa-live Playwright run is already active; 71 unsafe work
 # path; 72 missing prerequisite; 73 bad -Cases / -RunId.
 #
 # Cleanup touches only what THIS run created:
 #  - <QA root>\work (path asserted to end in qa-live\work);
 #  - processes: the PIDs in work\state.json (with their trees) and descendants of this
-#    script, never another mediagit/node process (those are only reported);
-#  - Credential Manager entries "http://127.0.0.1:<port>[/repo].mediagit" (or localhost),
+#    script, never another takewhale/node process (those are only reported);
+#  - Credential Manager entries "http://127.0.0.1:<port>[/repo].takewhale" (or localhost),
 #    port >= 49152, that were NOT present at run start. They are written to
 #    <QA root>\keychain-ledger.txt before deletion; the next run deletes leftovers
 #    from the ledger (a crash between create and ledger write is the one gap).
@@ -53,7 +53,7 @@ $qaRoot = [IO.Path]::GetFullPath($qaRoot).TrimEnd('\')
 $work   = Join-Path $qaRoot "work"
 $runDir = Join-Path $qaRoot $RunId
 $ledger = Join-Path $qaRoot "keychain-ledger.txt"
-$procNames = @("mediagit", "mediagit-server", "mediagit-desktop")
+$procNames = @("takewhale", "takewhale-server", "takewhale-desktop")
 
 # The only folder this script ever deletes. Refuse anything not named <...qa-live>\work.
 if ((Split-Path $work -Leaf) -ne "work" -or (Split-Path $qaRoot -Leaf) -notmatch 'qa-live$') {
@@ -67,7 +67,7 @@ if ((Test-Path -LiteralPath $runDir -PathType Container) -and @(Get-ChildItem -L
 }
 
 $runStart = Get-Date
-$snap = @{}     # mediagit* processes that existed before this run (PID + start ticks): reported, never stopped
+$snap = @{}     # takewhale* processes that existed before this run (PID + start ticks): reported, never stopped
 foreach ($p in (Get-Process -Name $procNames -ErrorAction SilentlyContinue)) {
   try { $snap[("{0}|{1}" -f $p.Id, $p.StartTime.Ticks)] = $true } catch { $snap[("{0}|?" -f $p.Id)] = $true }
 }
@@ -99,7 +99,7 @@ function Stop-OurProcesses {
         try { $st = $p.StartTime } catch { continue }
         $rec = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$e.started).LocalDateTime
         $delta = ($rec - $st).TotalSeconds
-        if ($p.ProcessName -notmatch '^(mediagit|node|cmd|pnpm)' -or $delta -lt -2 -or $delta -gt 15) {
+        if ($p.ProcessName -notmatch '^(takewhale|node|cmd|pnpm)' -or $delta -lt -2 -or $delta -gt 15) {
           Say ("  NOTE: recorded pid={0} is now {1} (started {2}): not the process this run started, left alone" -f $e.pid, $p.ProcessName, $st)
           continue
         }
@@ -118,7 +118,7 @@ function Stop-OurProcesses {
       if ($seen.ContainsKey($c.ProcessId) -or -not $c.CreationDate -or $c.CreationDate -lt $par.Born) { continue }
       $seen[$c.ProcessId] = $true
       $queue.Enqueue([pscustomobject]@{ Id = $c.ProcessId; Born = $c.CreationDate })
-      if ($c.Name -match '^(mediagit|node|pnpm)') {
+      if ($c.Name -match '^(takewhale|node|pnpm)') {
         Say ("  stopping {0} pid={1} (child of this run)" -f $c.Name, $c.ProcessId)
         Stop-Tree $c.ProcessId
       }
@@ -146,11 +146,11 @@ function Clear-Work {
   return $false
 }
 
-# CLI keyring: service "mediagit"; the Windows backend stores target "<account>.<service>"
+# CLI keyring: service "takewhale"; the Windows backend stores target "<account>.<service>"
 # and the account is the server origin (repo.rs: keyring_account), e.g.
-# "http://127.0.0.1:53859.mediagit". The desktop app also keeps ONE ephemeral-port server for the
+# "http://127.0.0.1:53859.takewhale". The desktop app also keeps ONE ephemeral-port server for the
 # user, so presence alone proves nothing: only entries absent at run start are ours.
-$kcPattern = 'Target:\s*(?:[A-Za-z]+:target=)?(http://(?:127\.0\.0\.1|localhost):(\d{1,5})(?:/[^\s]*)?\.mediagit)\s*$'
+$kcPattern = 'Target:\s*(?:[A-Za-z]+:target=)?(http://(?:127\.0\.0\.1|localhost):(\d{1,5})(?:/[^\s]*)?\.takewhale)\s*$'
 function Get-LoopbackTargets {
   $t = @()
   foreach ($l in (cmdkey /list 2>$null)) {
@@ -162,7 +162,7 @@ function Get-LoopbackTargets {
 function Remove-Targets([string[]]$targets) {
   $ok = $true
   foreach ($t in $targets) {
-    if ($t -notmatch '^http://(127\.0\.0\.1|localhost):\d+(/[^\s]*)?\.mediagit$') { continue }
+    if ($t -notmatch '^http://(127\.0\.0\.1|localhost):\d+(/[^\s]*)?\.takewhale$') { continue }
     cmdkey /delete:$t 2>&1 | Out-Null
   }
   $left = Get-LoopbackTargets
@@ -197,8 +197,8 @@ if ($busy.Count -gt 0) {
   $busy | ForEach-Object { Say "  $_" }
   exit 70
 }
-Say ("pre-existing mediagit* processes (left alone): " + $snap.Count)
-foreach ($b in @("mediagit.exe", "mediagit-server.exe", "mediagit-desktop.exe")) {
+Say ("pre-existing takewhale* processes (left alone): " + $snap.Count)
+foreach ($b in @("takewhale.exe", "takewhale-server.exe", "takewhale-desktop.exe")) {
   if (-not (Test-Path (Join-Path $repo "target\release\$b"))) { Say "FATAL: missing target\release\$b (build release first, see qa-live README)"; exit 72 }
 }
 if (-not (Test-Path (Join-Path $ui "dist\index.html"))) { Say "FATAL: ui\dist missing (pnpm --dir ui build)"; exit 72 }
@@ -273,7 +273,7 @@ finally {
 if ($CleanCloud) {
   $running = @(Get-Process -Name $procNames -ErrorAction SilentlyContinue)
   if ($running.Count -gt 0) {
-    Say ("-CleanCloud NOT run: mediagit process(es) still running that this run does not own ({0}); clean_after_run_cloud.ps1 refuses while any run. Stop them and run it by hand." -f (($running | ForEach-Object { "{0} pid={1}" -f $_.ProcessName, $_.Id }) -join ", "))
+    Say ("-CleanCloud NOT run: takewhale process(es) still running that this run does not own ({0}); clean_after_run_cloud.ps1 refuses while any run. Stop them and run it by hand." -f (($running | ForEach-Object { "{0} pid={1}" -f $_.ProcessName, $_.Id }) -join ", "))
     $cleanOk = $false
   } else {
     Say "cloud cleanup (clean_after_run_cloud.ps1)"

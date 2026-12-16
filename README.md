@@ -1,15 +1,15 @@
-# MediaGit-Core 🎬
+# Takewhale-Core 🎬
 
 > High-performance version control for large media files and binary assets
 
-[![CI](https://github.com/winnyboy5/mediagit-core/workflows/CI/badge.svg)](https://github.com/winnyboy5/mediagit-core/actions)
+[![CI](https://github.com/winnyboy5/takewhale-core/workflows/CI/badge.svg)](https://github.com/winnyboy5/takewhale-core/actions)
 [![License: BUSL-1.1](https://img.shields.io/badge/License-BUSL--1.1-blue.svg)](LICENSE)
 [![Rust Version](https://img.shields.io/badge/rust-1.97+-orange.svg)](https://www.rust-lang.org)
 [![Features](https://img.shields.io/badge/features-100%25%20complete-success.svg)](FUTURE_TODOS.md)
 
 ## 🎯 Status
 
-**Version**: v0.8.0-rc.1 (December 1, 2026): the MediaGit desktop app (preview), plus CLI and server fixes, among them a push that could fail with "the server is missing the base chunk"; see [CHANGELOG](CHANGELOG.md). Previous release: v0.7.0-rc.1 (gc data-safety fixes for concurrent push and add, interrupted-pull recovery, a faster `status`, cherry-pick/revert/rebase empty-commit fixes, Windows fixes). Before it: v0.6.0-rc.1.
+**Version**: v0.8.0-rc.1 (December 1, 2026): the Takewhale desktop app (preview), plus CLI and server fixes, among them a push that could fail with "the server is missing the base chunk"; see [CHANGELOG](CHANGELOG.md). Previous release: v0.7.0-rc.1 (gc data-safety fixes for concurrent push and add, interrupted-pull recovery, a faster `status`, cherry-pick/revert/rebase empty-commit fixes, Windows fixes). Before it: v0.6.0-rc.1.
 **Status**: 🚧 **RELEASE CANDIDATE**
 **Features**: 100% complete (all P0–P3 items from the rc.3 feature-completeness sprint implemented — a closed batch, distinct from the forward-looking backlog in [FUTURE_TODOS.md](FUTURE_TODOS.md), which reuses the same P0–P3 labels as effort/impact tiers for planned work)
 **Last Validated**: December 1, 2026 (v0.8.0-rc.1) — two consecutive SCALE QA campaigns on the same binaries, `20261201-ga-080rc1-12` and `20261201-ga-080rc1-13`, **330 gates each: 329 pass, 0 failures, 1 skip**, across MinIO, AWS S3, Azure Blob, GCS and local; then the live desktop campaign `qalive-080rc1-2` (the real app and CLI driven end to end), **85 cases: 85 pass, 0 failures, 0 skips**. The skip is `A8-disk-full`, which needs an elevated shell to attach a size-capped volume. Previous release v0.7.0-rc.1 was validated on November 3, 2026 by campaign `20261103-ga-070rc1-9` (292 gates, 0 failures, 1 skip). Before it, v0.6.0-rc.1 was validated on October 23, 2026 by campaigns `ga-060rc1-1` and `ga-060rc1-2` (279 gates, 0 failures, 1 skip).
@@ -45,11 +45,11 @@
 
 ## Overview
 
-MediaGit is a Git-like version control system optimized for large media files. Built in Rust for maximum performance, security, and reliability.
+Takewhale is a Git-like version control system optimized for large media files. Built in Rust for maximum performance, security, and reliability.
 
 ```mermaid
 flowchart LR
-    CLI["mediagit (client)"] -->|"push / pull / clone / fetch"| SRV["mediagit-server (Axum)"]
+    CLI["takewhale (client)"] -->|"push / pull / clone / fetch"| SRV["takewhale-server (Axum)"]
     SRV --> LOCAL["Local filesystem"]
     SRV --> S3["AWS S3"]
     SRV --> AZURE["Azure Blob"]
@@ -60,9 +60,9 @@ flowchart LR
     CLI -.->|"presigned PUT/GET"| MINIO
 ```
 
-### Why MediaGit?
+### Why Takewhale?
 
-Traditional Git struggles with large binary files. MediaGit solves this with:
+Traditional Git struggles with large binary files. Takewhale solves this with:
 
 - **Intelligent Chunking**: Split large files for efficient storage and transfer
 - **Smart Compression**: Type-aware compression — lossless audio/RAW up to 55%, text/JSON up to 70%, pre-compressed video/JPEG stored as-is
@@ -84,7 +84,7 @@ Traditional Git struggles with large binary files. MediaGit solves this with:
 
 🎨 **Media-Aware Intelligence**
 - **PSD Files**: Layer metadata extraction and conflict detection. Layer merging computes a merged *structure*, not a merged file — the parser is read-only, so `merge` reports the conflict and checks out one side (`psd.rs:492`)
-- **Video**: Stream and timeline inspection (`mediagit media info`); merging a video edited on both sides is a conflict
+- **Video**: Stream and timeline inspection (`takewhale media info`); merging a video edited on both sides is a conflict
 - **Audio**: Track and format metadata; merging an audio file edited on both sides is a conflict
 - **3D Models**: OBJ, FBX, Blend, GLTF support
 
@@ -97,7 +97,7 @@ Traditional Git struggles with large binary files. MediaGit solves this with:
 
 📦 **Cloud Packs** (Phase-3 Track F)
 
-Instead of uploading thousands of individual chunk objects, MediaGit bundles chunks into **pack objects** (≤ 64 MiB / ≤ 1,024 chunks each) with an embedded index. This collapses ~10,000 small objects into hundreds of packs per repo, cutting API request count and storage costs. Clone uses pack-locate + Range-GET so only needed slices are fetched. F8 integrity verifies every slice's compressed hash on pull.
+Instead of uploading thousands of individual chunk objects, Takewhale bundles chunks into **pack objects** (≤ 64 MiB / ≤ 1,024 chunks each) with an embedded index. This collapses ~10,000 small objects into hundreds of packs per repo, cutting API request count and storage costs. Clone uses pack-locate + Range-GET so only needed slices are fetched. F8 integrity verifies every slice's compressed hash on pull.
 
 - Deep tests: 463–467 chunked + 35 delta objects per backend — all fsck/F8 clean
 - Release-build QA campaign (`reports/20260716-172951`): STANDARD suite green across MinIO, AWS, Azure, GCS, zero findings (July 16, 2026)
@@ -107,9 +107,9 @@ Instead of uploading thousands of individual chunk objects, MediaGit bundles chu
 Uploads and downloads bypass the server entirely when the backend supports signing. The server mints presigned PUT/GET URLs; the client communicates directly with cloud storage. On unsigned backends (GCS with ADC) or 404, the client automatically falls back to server-proxy transfer. Large chunks use presigned multipart upload (MPU) on S3/MinIO.
 
 🔒 **Security**
-- At-rest encryption (XAES-256-GCM + Argon2id), opt-in per repository at creation time via `mediagit key init`. Push and clone work: the client escrows the repository key with the server, which holds it wrapped under a server master key and uses it to verify what it stores. Encrypting an *existing* repository is not supported yet
-- JWT + API key authentication, persisted to disk (`users.jsonl`/`api_keys.jsonl`/`grants.jsonl`, atomic writes; `MEDIAGIT_AUTH_PERSIST`)
-- Per-repo authorization grants (Read < Write < Admin; `MEDIAGIT_GRANTS_ENFORCE`) plus admin endpoints for user/key management
+- At-rest encryption (XAES-256-GCM + Argon2id), opt-in per repository at creation time via `takewhale key init`. Push and clone work: the client escrows the repository key with the server, which holds it wrapped under a server master key and uses it to verify what it stores. Encrypting an *existing* repository is not supported yet
+- JWT + API key authentication, persisted to disk (`users.jsonl`/`api_keys.jsonl`/`grants.jsonl`, atomic writes; `TAKEWHALE_AUTH_PERSIST`)
+- Per-repo authorization grants (Read < Write < Admin; `TAKEWHALE_GRANTS_ENFORCE`) plus admin endpoints for user/key management
 - OS-keychain credential storage for CLI remote credentials (Windows Credential Manager; env → config.toml → keychain)
 - TLS 1.3 with certificate management (server TLS listener; mTLS not wired)
 - Rate limiting and DoS protection
@@ -129,12 +129,12 @@ Uploads and downloads bypass the server entirely when the backend supports signi
 
 ## Desktop App (preview)
 
-Prefer a window to a terminal? The MediaGit desktop app (targets v0.8.0, release candidate) works on the same repositories as the CLI and runs the bundled `mediagit` program for every action. It has four main areas plus Settings:
+Prefer a window to a terminal? The Takewhale desktop app (targets v0.8.0, release candidate) works on the same repositories as the CLI and runs the bundled `takewhale` program for every action. It has four main areas plus Settings:
 
 - **Files**: browse the whole working folder, tick **Include** on the changes you want, and **Save version**.
 - **History**: versions as a graph with thumbnails of the changed files, compare, and tags.
 - **Branches**: branches, merge, sync with a remote, and stash.
-- **Team**: file locks, remote files, and a **Server** panel that sets up and runs a MediaGit server on your own computer (local folder or S3/MinIO, Google Cloud or Azure storage, with a connection test).
+- **Team**: file locks, remote files, and a **Server** panel that sets up and runs a Takewhale server on your own computer (local folder or S3/MinIO, Google Cloud or Azure storage, with a connection test).
 - **Settings**: repository settings, storage, maintenance, encryption keys and advanced tools.
 
 Release candidates are **not code-signed**, so Windows SmartScreen, macOS Gatekeeper and Linux file permissions will warn on first run. See the [Desktop App guide](book/src/guides/desktop-app.md) for installing and a tour of each area.
@@ -147,76 +147,76 @@ Release candidates are **not code-signed**, so Windows SmartScreen, macOS Gateke
 
 #### Pre-built Binaries (Recommended)
 
-Download the latest release for your platform from [GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases).
+Download the latest release for your platform from [GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases).
 
 **Linux / macOS — one-liner install:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 **Linux x86_64 — manual:**
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-linux.tar.gz \
+curl -fsSL https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-linux.tar.gz \
   | tar xz -C /usr/local/bin
 ```
 
 **macOS Apple Silicon — manual:**
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-macos.tar.gz \
+curl -fsSL https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-aarch64-macos.tar.gz \
   | tar xz -C /usr/local/bin
 ```
 
 **Windows x86_64 (PowerShell):**
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-windows.zip" -OutFile mediagit.zip
-Expand-Archive mediagit.zip -DestinationPath "$env:LOCALAPPDATA\MediaGit\bin"
+Invoke-WebRequest -Uri "https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-windows.zip" -OutFile takewhale.zip
+Expand-Archive takewhale.zip -DestinationPath "$env:LOCALAPPDATA\Takewhale\bin"
 # Add to PATH:
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\MediaGit\bin", "User")
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:LOCALAPPDATA\Takewhale\bin", "User")
 ```
 
 #### Docker
 
 ```bash
-docker pull ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1
-docker run --rm ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1 mediagit --version
+docker pull ghcr.io/winnyboy5/takewhale-core:0.8.0-rc.1
+docker run --rm ghcr.io/winnyboy5/takewhale-core:0.8.0-rc.1 takewhale --version
 ```
 
 #### From Source
 
 ```bash
 # Requires Rust 1.97+
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 cargo build --release
 
 # Binaries at:
-# ./target/release/mediagit
-# ./target/release/mediagit-server
+# ./target/release/takewhale
+# ./target/release/takewhale-server
 ```
 
 #### All Available Archives
 
 | Platform | Archive |
 |----------|---------|
-| Linux x86_64 | `mediagit-0.8.0-rc.1-x86_64-linux.tar.gz` |
-| Linux ARM64 | `mediagit-0.8.0-rc.1-aarch64-linux.tar.gz` |
-| macOS Intel | `mediagit-0.8.0-rc.1-x86_64-macos.tar.gz` |
-| macOS Apple Silicon | `mediagit-0.8.0-rc.1-aarch64-macos.tar.gz` |
-| Windows x86_64 | `mediagit-0.8.0-rc.1-x86_64-windows.zip` |
+| Linux x86_64 | `takewhale-0.8.0-rc.1-x86_64-linux.tar.gz` |
+| Linux ARM64 | `takewhale-0.8.0-rc.1-aarch64-linux.tar.gz` |
+| macOS Intel | `takewhale-0.8.0-rc.1-x86_64-macos.tar.gz` |
+| macOS Apple Silicon | `takewhale-0.8.0-rc.1-aarch64-macos.tar.gz` |
+| Windows x86_64 | `takewhale-0.8.0-rc.1-x86_64-windows.zip` |
 
-Each archive includes `mediagit` (CLI) and `mediagit-server` binaries, plus a `.sha256` checksum file.
+Each archive includes `takewhale` (CLI) and `takewhale-server` binaries, plus a `.sha256` checksum file.
 
 ### Choose your setup path
 
 ```mermaid
 flowchart TD
     A["Start"] --> B{"Multi-user, CI,<br/>or public network?"}
-    B -->|"No — solo / local"| C["mediagit-server init<br/>--non-interactive"]
+    B -->|"No — solo / local"| C["takewhale-server init<br/>--non-interactive"]
     C --> D["init / add / commit / push"]
-    B -->|"Yes — team / CI"| E["mediagit-server init<br/>--enable-auth"]
-    E --> F["mediagit auth login"]
+    B -->|"Yes — team / CI"| E["takewhale-server init<br/>--enable-auth"]
+    E --> F["takewhale auth login"]
     F --> G["clone / push"]
-    E --> H["mediagit auth key create<br/>--name ci (for CI)"]
+    E --> H["takewhale auth key create<br/>--name ci (for CI)"]
 ```
 
 ### Auth-off (local, default)
@@ -225,31 +225,31 @@ No login needed — `enable_auth` defaults to off. Content must be pushed
 before the first clone (cloning an empty repo isn't supported):
 
 ```bash
-mediagit-server init --non-interactive --data-dir ./repos   # auth off, loopback
-mediagit-server --config mediagit-server.toml               # serve
+takewhale-server init --non-interactive --data-dir ./repos   # auth off, loopback
+takewhale-server --config takewhale-server.toml               # serve
 
-mediagit init myrepo && cd myrepo
-echo hi > f.txt && mediagit add f.txt && mediagit commit -m first
-mediagit remote add origin http://127.0.0.1:3000/myrepo && mediagit push origin
+takewhale init myrepo && cd myrepo
+echo hi > f.txt && takewhale add f.txt && takewhale commit -m first
+takewhale remote add origin http://127.0.0.1:3000/myrepo && takewhale push origin
 ```
 
 ### Auth-on (multi-user)
 
 ```bash
-mediagit-server init --enable-auth      # wizard: config + JWT secret + first admin
-mediagit-server --config mediagit-server.toml
+takewhale-server init --enable-auth      # wizard: config + JWT secret + first admin
+takewhale-server --config takewhale-server.toml
 
 # user, anywhere:
-mediagit auth login --server https://host        # stores credential by origin
-mediagit clone https://host/myrepo               # credential found by origin
-cd myrepo && mediagit push
+takewhale auth login --server https://host        # stores credential by origin
+takewhale clone https://host/myrepo               # credential found by origin
+cd myrepo && takewhale push
 
 # CI:
-mediagit auth key create --name ci               # prints key once
-MEDIAGIT_API_KEY=... mediagit push
+takewhale auth key create --name ci               # prints key once
+TAKEWHALE_API_KEY=... takewhale push
 
 # admin:
-mediagit auth admin set-role bob admin
+takewhale auth admin set-role bob admin
 ```
 
 **See [SETUP.md](SETUP.md) for the full operator guide, or [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md) for building from source.**
@@ -258,108 +258,108 @@ mediagit auth admin set-role bob admin
 
 ## CLI Reference
 
-All 36 MediaGit commands, grouped by workflow:
+All 36 Takewhale commands, grouped by workflow:
 
 ### Repository Setup
 | Command | Description |
 |---------|-------------|
-| `mediagit init` | Initialize a new MediaGit repository in the current directory |
-| `mediagit clone <url>` | Clone a remote repository into a new directory |
-| `mediagit config` | Get and set repository configuration (`.mediagit/config.toml`) |
+| `takewhale init` | Initialize a new Takewhale repository in the current directory |
+| `takewhale clone <url>` | Clone a remote repository into a new directory |
+| `takewhale config` | Get and set repository configuration (`.takewhale/config.toml`) |
 
 ### Staging & Committing
 | Command | Description |
 |---------|-------------|
-| `mediagit add <path>...` | Stage files for the next commit (supports globs, `--all`) |
-| `mediagit commit -m <msg>` | Record staged changes as a new commit |
-| `mediagit status` | Show working tree status — staged, unstaged, untracked files |
-| `mediagit ls-files` | List every file in the working folder with its status (what the desktop file explorer shows) |
-| `mediagit diff [commit]` | Show changes between working tree and commits |
+| `takewhale add <path>...` | Stage files for the next commit (supports globs, `--all`) |
+| `takewhale commit -m <msg>` | Record staged changes as a new commit |
+| `takewhale status` | Show working tree status — staged, unstaged, untracked files |
+| `takewhale ls-files` | List every file in the working folder with its status (what the desktop file explorer shows) |
+| `takewhale diff [commit]` | Show changes between working tree and commits |
 
 ### History & Inspection
 | Command | Description |
 |---------|-------------|
-| `mediagit log [-n <N>]` | Show commit history (supports git-style `-N` shorthand, e.g. `-5`) |
-| `mediagit show <object>` | Show detailed info for a commit, blob, or tree |
-| `mediagit reflog` | Show reference history (HEAD movement log) |
+| `takewhale log [-n <N>]` | Show commit history (supports git-style `-N` shorthand, e.g. `-5`) |
+| `takewhale show <object>` | Show detailed info for a commit, blob, or tree |
+| `takewhale reflog` | Show reference history (HEAD movement log) |
 
 ### Branching & Merging
 | Command | Description |
 |---------|-------------|
-| `mediagit branch` | List, create, rename, or delete branches |
-| `mediagit merge <branch>` | Merge a branch into the current branch |
-| `mediagit rebase <upstream>` | Rebase current branch onto upstream |
-| `mediagit cherry-pick <commit>` | Apply changes from an existing commit |
-| `mediagit stash` | Stash uncommitted changes; restore with `stash pop` |
-| `mediagit bisect` | Binary search through history to find a bug-introducing commit |
+| `takewhale branch` | List, create, rename, or delete branches |
+| `takewhale merge <branch>` | Merge a branch into the current branch |
+| `takewhale rebase <upstream>` | Rebase current branch onto upstream |
+| `takewhale cherry-pick <commit>` | Apply changes from an existing commit |
+| `takewhale stash` | Stash uncommitted changes; restore with `stash pop` |
+| `takewhale bisect` | Binary search through history to find a bug-introducing commit |
 
 ### Tags
 | Command | Description |
 |---------|-------------|
-| `mediagit tag <name>` | Create, list, or delete tags |
+| `takewhale tag <name>` | Create, list, or delete tags |
 
 ### File Locking
 | Command | Description |
 |---------|-------------|
-| `mediagit lock create <path>` | Acquire a server-enforced lock on a file (e.g. a non-mergeable binary asset) |
-| `mediagit lock unlock <path>` | Release a lock (`--force` to release someone else's, requires `repo:admin`) |
-| `mediagit lock list` | List active locks |
+| `takewhale lock create <path>` | Acquire a server-enforced lock on a file (e.g. a non-mergeable binary asset) |
+| `takewhale lock unlock <path>` | Release a lock (`--force` to release someone else's, requires `repo:admin`) |
+| `takewhale lock list` | List active locks |
 
 ### Authentication & Encryption
 | Command | Description |
 |---------|-------------|
-| `mediagit auth <login\|register\|status\|logout\|passwd\|whoami\|key\|admin>` | Authenticate against a MediaGit server; manage your own API keys and, as admin, users/roles/grants |
-| `mediagit key <init\|status\|recover\|rotate-master>` | Manage at-rest encryption for this repository (opt-in at creation; see Security above) |
+| `takewhale auth <login\|register\|status\|logout\|passwd\|whoami\|key\|admin>` | Authenticate against a Takewhale server; manage your own API keys and, as admin, users/roles/grants |
+| `takewhale key <init\|status\|recover\|rotate-master>` | Manage at-rest encryption for this repository (opt-in at creation; see Security above) |
 
 ### Remote Operations
 | Command | Description |
 |---------|-------------|
-| `mediagit remote` | Add, remove, rename, or list remote connections |
-| `mediagit fetch [remote]` | Download remote changes without merging |
-| `mediagit pull [remote]` | Fetch and integrate remote changes into current branch |
-| `mediagit push [remote]` | Upload local commits to the remote repository |
-| `mediagit download <path>` | Download a single file from a remote repository by path, without a full clone |
+| `takewhale remote` | Add, remove, rename, or list remote connections |
+| `takewhale fetch [remote]` | Download remote changes without merging |
+| `takewhale pull [remote]` | Fetch and integrate remote changes into current branch |
+| `takewhale push [remote]` | Upload local commits to the remote repository |
+| `takewhale download <path>` | Download a single file from a remote repository by path, without a full clone |
 
-**Push Semantics**: By default, `mediagit push` uploads only the current branch, matching Git behavior. Use `--all` to push all local branches, `--tags` to push all tags, or `--follow-tags` to include tags reachable from pushed commits. On first push to a remote without a configured upstream, use `mediagit push -u [remote] [branch]` to set upstream tracking.
+**Push Semantics**: By default, `takewhale push` uploads only the current branch, matching Git behavior. Use `--all` to push all local branches, `--tags` to push all tags, or `--follow-tags` to include tags reachable from pushed commits. On first push to a remote without a configured upstream, use `takewhale push -u [remote] [branch]` to set upstream tracking.
 
 ### Media & Sparse Checkout
 | Command | Description |
 |---------|-------------|
-| `mediagit media info <path>` | Inspect media file metadata (image, video, audio, PSD, 3D formats) |
-| `mediagit sparse-checkout <set\|list\|disable>` | Materialize only part of the working tree |
+| `takewhale media info <path>` | Inspect media file metadata (image, video, audio, PSD, 3D formats) |
+| `takewhale sparse-checkout <set\|list\|disable>` | Materialize only part of the working tree |
 
 ### Undoing Changes
 | Command | Description |
 |---------|-------------|
-| `mediagit reset [--soft\|--mixed\|--hard] <ref>` | Move HEAD to a previous state |
-| `mediagit revert <commit>` | Create a new commit that undoes a previous commit |
+| `takewhale reset [--soft\|--mixed\|--hard] <ref>` | Move HEAD to a previous state |
+| `takewhale revert <commit>` | Create a new commit that undoes a previous commit |
 
 ### Storage & Integrity
 | Command | Description |
 |---------|-------------|
-| `mediagit stats` | Show repository storage statistics (compression, dedup, delta ratios) |
-| `mediagit gc` | Garbage-collect loose objects and repack for efficiency |
-| `mediagit fsck` | Check repository integrity — detect corruption or missing objects |
-| `mediagit verify <commit>` | Verify commit signatures and data integrity |
+| `takewhale stats` | Show repository storage statistics (compression, dedup, delta ratios) |
+| `takewhale gc` | Garbage-collect loose objects and repack for efficiency |
+| `takewhale fsck` | Check repository integrity — detect corruption or missing objects |
+| `takewhale verify <commit>` | Verify commit signatures and data integrity |
 
 > **Importing from git or git-lfs is not supported.** The migration commands
 > (`filter`, `install`, `track`, `untrack`) were removed in v0.2.4, and the two
 > crates that backed them were deleted in v0.3.0-rc.4 — neither was ever wired
 > to the CLI, and the clean filter replaced file content with a pointer without
-> storing the content anywhere. MediaGit is a standalone VCS for media, not a
-> git front-end, so an importer must rebuild history through MediaGit's own
+> storing the content anywhere. Takewhale is a standalone VCS for media, not a
+> git front-end, so an importer must rebuild history through Takewhale's own
 > object model. See ARCHITECTURE.md.
 
 ### Utility
 | Command | Description |
 |---------|-------------|
-| `mediagit version` | Show MediaGit version and build info |
-| `mediagit completions <shell>` | Generate shell completion script (bash, zsh, fish, powershell) |
+| `takewhale version` | Show Takewhale version and build info |
+| `takewhale completions <shell>` | Generate shell completion script (bash, zsh, fish, powershell) |
 
 ### Global Flags
 
 ```bash
-mediagit [--verbose] [--quiet] [--color always|auto|never] [-C <path>] <command>
+takewhale [--verbose] [--quiet] [--color always|auto|never] [-C <path>] <command>
 ```
 
 | Flag | Description |
@@ -375,20 +375,20 @@ mediagit [--verbose] [--quiet] [--color always|auto|never] [-C <path>] <command>
 
 ## Architecture
 
-MediaGit is organized as a Cargo workspace with specialized crates:
+Takewhale is organized as a Cargo workspace with specialized crates:
 
 ```
-mediagit-core/
+takewhale-core/
 ├── crates/
-│   ├── mediagit-cli/          # CLI client
-│   ├── mediagit-server/       # HTTP server
-│   ├── mediagit-storage/      # Storage backends (S3, Azure, GCS, MinIO, Local)
-│   ├── mediagit-versioning/   # Object database & version control
-│   ├── mediagit-compression/  # Smart compression (zstd, brotli)
-│   ├── mediagit-media/        # Media-aware merge intelligence
-│   ├── mediagit-desktop/      # Desktop app (Tauri 2) shell
-│   ├── mediagit-config/       # Configuration management
-│   ├── mediagit-security/     # Auth, encryption, TLS
+│   ├── takewhale-cli/          # CLI client
+│   ├── takewhale-server/       # HTTP server
+│   ├── takewhale-storage/      # Storage backends (S3, Azure, GCS, MinIO, Local)
+│   ├── takewhale-versioning/   # Object database & version control
+│   ├── takewhale-compression/  # Smart compression (zstd, brotli)
+│   ├── takewhale-media/        # Media-aware merge intelligence
+│   ├── takewhale-desktop/      # Desktop app (Tauri 2) shell
+│   ├── takewhale-config/       # Configuration management
+│   ├── takewhale-security/     # Auth, encryption, TLS
 │   └── ...
 ├── Dockerfile                 # Server image build
 ├── docker-compose.yml         # Local multi-backend dev services (MinIO/Azurite/fake-GCS)
@@ -414,7 +414,7 @@ mediagit-core/
 
 ## Industry Use Cases
 
-MediaGit is built for enterprise-scale media workflows — VFX shot libraries, game dev texture pipelines, virtual production HDRI sync, and ML/dataset versioning. See **[USE_CASES.md](USE_CASES.md)** for concrete command sequences and measured payoffs per industry.
+Takewhale is built for enterprise-scale media workflows — VFX shot libraries, game dev texture pipelines, virtual production HDRI sync, and ML/dataset versioning. See **[USE_CASES.md](USE_CASES.md)** for concrete command sequences and measured payoffs per industry.
 
 ---
 
@@ -491,7 +491,7 @@ Compression strategy is selected automatically per file type. Pre-compressed for
 
 > **See [comparison.md](comparison.md) for the full evidence-based comparison with storage measurements, throughput benchmarks, and pricing analysis.**
 
-| Feature | **MediaGit** | **Git LFS** | **Perforce** | **HF Xet** | **Diversion** |
+| Feature | **Takewhale** | **Git LFS** | **Perforce** | **HF Xet** | **Diversion** |
 |---------|:----------:|:---------:|:----------:|:--------:|:-----------:|
 | **Architecture** | Native VCS + chunking | Git extension + external store | Centralized VCS | Cloud CDC store | Cloud LFS+delta |
 | **Install Complexity** | Single binary | Git + LFS + server | Server + client + license | Cloud only | Cloud only |
@@ -512,14 +512,14 @@ Compression strategy is selected automatically per file type. Pre-compressed for
 
 | Tool | Storage Used | How |
 |------|------------|-----|
-| **MediaGit** | ~75–80 MB | CDC + per-chunk delta; only changed chunks stored |
+| **Takewhale** | ~75–80 MB | CDC + per-chunk delta; only changed chunks stored |
 | Git LFS | 200 MB | 2 full copies, no dedup |
 | Perforce | 110–120 MB | File-level RCS delta (binary limited) |
 | HF Xet | Not published | CDC + BLAKE3 (cloud-only; no on-prem option) |
 
 ### Storage Reduction: Two Complementary Mechanisms
 
-MediaGit achieves storage savings through two distinct layers that work together on every chunk:
+Takewhale achieves storage savings through two distinct layers that work together on every chunk:
 
 ```mermaid
 flowchart TD
@@ -561,7 +561,7 @@ New chunk → CAS check → miss → SimilarityDetector.find_similar_with_size_r
 Every chunk is eligible; the thresholds below decide the outcome, not a
 size or type gate. Both columns are read straight from
 `get_similarity_threshold` and `get_size_ratio_threshold`
-(`crates/mediagit-versioning/src/similarity.rs`) — an extension with no arm
+(`crates/takewhale-versioning/src/similarity.rs`) — an extension with no arm
 of its own falls to the defaults, **0.30 / 0.80**.
 
 | Format | Similarity Threshold | Size Ratio Threshold | Validated Savings |
@@ -599,7 +599,7 @@ of its own falls to the defaults, **0.30 / 0.80**.
 
 ### Scalability (TB+ Architecture)
 
-MediaGit is **designed for terabyte-scale files**:
+Takewhale is **designed for terabyte-scale files**:
 
 | Component | Limit | Evidence |
 |-----------|-------|----------|
@@ -615,14 +615,14 @@ MediaGit is **designed for terabyte-scale files**:
 
 ## Configuration
 
-A repository is configured by one file: `.mediagit/config.toml`, written by
-`mediagit init`. Storage backend and credentials both live there.
+A repository is configured by one file: `.takewhale/config.toml`, written by
+`takewhale init`. Storage backend and credentials both live there.
 
 ```toml
-# .mediagit/config.toml
+# .takewhale/config.toml
 [storage]
 backend = "s3"                     # filesystem | s3 | azure | gcs
-bucket = "my-mediagit-bucket"
+bucket = "my-takewhale-bucket"
 region = "us-east-1"
 access_key_id = "AKIA..."
 secret_access_key = "..."
@@ -634,8 +634,8 @@ IAM-role or `aws configure` auto-detection — the keys above are read from this
 file and passed straight to the backend, which rejects an empty key. Automation
 holding credentials in the environment should render them into `config.toml`;
 exporting them has no effect. Because secrets sit on disk, treat this file as a
-secret (MediaGit warns on Unix if it is world-readable).
-The one exception is the server: `mediagit-server` reads `MEDIAGIT_S3_ACCESS_KEY_ID` and `MEDIAGIT_S3_SECRET_ACCESS_KEY` for S3-compatible storage (they win over the file). The client still reads storage keys from `config.toml` only.
+secret (Takewhale warns on Unix if it is world-readable).
+The one exception is the server: `takewhale-server` reads `TAKEWHALE_S3_ACCESS_KEY_ID` and `TAKEWHALE_S3_SECRET_ACCESS_KEY` for S3-compatible storage (they win over the file). The client still reads storage keys from `config.toml` only.
 
 Compression needs no configuration: `SmartCompressor` picks algorithm and level
 from the file type on its own.
@@ -656,7 +656,7 @@ from the file type on its own.
 
 
 ### Examples
-- Configuration examples: `crates/mediagit-config/examples/`
+- Configuration examples: `crates/takewhale-config/examples/`
 - Docker configs: `Dockerfile`, `docker-compose*.yml` (repo root)
 - Integration tests: `crates/*/tests/`, QA suite: `dev-tests/qa-suite/`
 
@@ -680,7 +680,7 @@ cargo build
 cargo build --release
 
 # Build the server without TLS (TLS is on by default)
-cargo build -p mediagit-server --no-default-features
+cargo build -p takewhale-server --no-default-features
 ```
 
 ### Testing
@@ -703,35 +703,35 @@ cargo test --workspace -- --ignored
 
 | Crate | Test File | Coverage |
 |-------|-----------|----------|
-| **mediagit-cli** | `tests/*.rs` | 20+ test files: init, add, commit, branch, merge, etc. |
-| **mediagit-metrics** | `tests/metrics_test.rs` | Registry, dedup, compression, cache metrics |
-| **mediagit-security** | `tests/security_test.rs` | Encryption, KDF, audit logging |
-| **mediagit-compression** | `tests/proptest_compression.rs` | Property-based compression roundtrip |
-| **mediagit-versioning** | `tests/proptest_odb.rs` | Property-based ODB operations |
-| **mediagit-storage** | `tests/*.rs` | S3, Azure, GCS, MinIO backends |
+| **takewhale-cli** | `tests/*.rs` | 20+ test files: init, add, commit, branch, merge, etc. |
+| **takewhale-metrics** | `tests/metrics_test.rs` | Registry, dedup, compression, cache metrics |
+| **takewhale-security** | `tests/security_test.rs` | Encryption, KDF, audit logging |
+| **takewhale-compression** | `tests/proptest_compression.rs` | Property-based compression roundtrip |
+| **takewhale-versioning** | `tests/proptest_odb.rs` | Property-based ODB operations |
+| **takewhale-storage** | `tests/*.rs` | S3, Azure, GCS, MinIO backends |
 
 #### E2E Tests
 
 ```bash
 # Run comprehensive E2E suite
-cargo test -p mediagit-cli --test comprehensive_e2e_tests
+cargo test -p takewhale-cli --test comprehensive_e2e_tests
 
 # Run large file tests (requires test files)
-cargo test -p mediagit-cli --test large_file_test -- --ignored
+cargo test -p takewhale-cli --test large_file_test -- --ignored
 
 # Run performance benchmarks
-cargo test -p mediagit-cli --test performance_benchmark_test -- --ignored
+cargo test -p takewhale-cli --test performance_benchmark_test -- --ignored
 ```
 
 #### Crate-Specific Tests
 
 ```bash
 # Test individual crates
-cargo test -p mediagit-metrics
-cargo test -p mediagit-security
-cargo test -p mediagit-compression
-cargo test -p mediagit-versioning
-cargo test -p mediagit-storage
+cargo test -p takewhale-metrics
+cargo test -p takewhale-security
+cargo test -p takewhale-compression
+cargo test -p takewhale-versioning
+cargo test -p takewhale-storage
 ```
 
 
@@ -772,11 +772,11 @@ cargo check
 cargo build --release
 
 # Copy binary to production
-scp target/release/mediagit-server user@server:/opt/mediagit/
+scp target/release/takewhale-server user@server:/opt/takewhale/
 
 # Run as systemd service
-sudo systemctl enable mediagit-server
-sudo systemctl start mediagit-server
+sudo systemctl enable takewhale-server
+sudo systemctl start takewhale-server
 ```
 
 ### Configuration Checklist
@@ -825,7 +825,7 @@ We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for deta
 ```bash
 # Solution: Build the project
 cargo build --release
-ls -lh target/release/mediagit
+ls -lh target/release/takewhale
 ```
 
 **"MinIO connection failed"**
@@ -835,7 +835,7 @@ docker ps | grep minio
 curl http://localhost:9000/minio/health/live
 
 # Restart if needed
-docker restart mediagit-minio
+docker restart takewhale-minio
 ```
 
 **"AWS S3 access denied"**
@@ -845,17 +845,17 @@ aws sts get-caller-identity
 aws s3 ls s3://my-bucket/
 
 # Check IAM permissions
-aws iam get-user-policy --user-name mediagit-user --policy-name MediaGitS3Policy
+aws iam get-user-policy --user-name takewhale-user --policy-name TakewhaleS3Policy
 ```
 
 **"Could not fetch latest version" during install**
 ```bash
 # The /releases/latest API returns 404 when only pre-releases exist.
 # Pass the version explicitly:
-VERSION=0.8.0-rc.1 curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+VERSION=0.8.0-rc.1 curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 
 # Or on Windows PowerShell:
-iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.ps1 | iex
+iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.ps1 | iex
 ```
 
 **See [DEVELOPMENT_GUIDE.md § Troubleshooting](DEVELOPMENT_GUIDE.md#troubleshooting) for complete guide.**
@@ -864,7 +864,7 @@ iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/mediagit-core/m
 
 ## License
 
-MediaGit is **source available** under the
+Takewhale is **source available** under the
 **[Business Source License 1.1](LICENSE)**.
 
 - ✅ **Free for production use by small organisations**: fewer than 10 people,
@@ -875,7 +875,7 @@ MediaGit is **source available** under the
 - ✅ Evaluation, pilots, testing and other non-production use are free for everyone
 - ✅ Read, modify, fork and self-host freely
 - ✅ Each release converts to **AGPL-3.0-or-later four years after publication**
-- ⚠️ Offering MediaGit *to third parties* as a hosted, managed or
+- ⚠️ Offering Takewhale *to third parties* as a hosted, managed or
   software-as-a-service offering requires a
   [commercial licence](LICENSE-COMMERCIAL.md)
 
@@ -909,8 +909,8 @@ Special thanks to:
 ## Support
 
 - **Documentation**: [DEVELOPMENT_GUIDE.md](DEVELOPMENT_GUIDE.md)
-- **Issues**: [GitHub Issues](https://github.com/winnyboy5/mediagit-core/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/winnyboy5/mediagit-core/discussions)
+- **Issues**: [GitHub Issues](https://github.com/winnyboy5/takewhale-core/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/winnyboy5/takewhale-core/discussions)
 
 ---
 

@@ -3,7 +3,7 @@ import { expectNoAxeViolations } from './helpers'
 import { healthy, ipcCalls, mockIpc, type Scenario } from './ipc-mock'
 
 const LOCAL_URL = 'http://127.0.0.1:4100'
-const STUDIO = 'https://mediagit.studio.example'
+const STUDIO = 'https://takewhale.studio.example'
 const PW = 'Zebra-pw-Quiet-91!'
 const RECENT_ONE = JSON.stringify([{ path: '/repos/hero-film', name: 'hero-film', openedAt: Date.now() - 3600_000, branch: 'main' }])
 
@@ -14,8 +14,8 @@ const status = (state: string, extra: Record<string, unknown> = {}) => ({
   url: state === 'not_set_up' ? null : LOCAL_URL,
   port: state === 'not_set_up' ? null : 4100,
   pid: state === 'running' ? 4242 : null,
-  data_dir: 'C:\\Users\\mira\\AppData\\Roaming\\dev.mediagit.desktop\\server',
-  log_path: 'C:\\Users\\mira\\AppData\\Roaming\\dev.mediagit.desktop\\server\\server.log',
+  data_dir: 'C:\\Users\\mira\\AppData\\Roaming\\com.takewhale.desktop\\server',
+  log_path: 'C:\\Users\\mira\\AppData\\Roaming\\com.takewhale.desktop\\server\\server.log',
   lan: false,
   ...extra,
 })
@@ -86,7 +86,7 @@ test.describe('Server: Overview, this computer', () => {
 
   test('server folder is shown, not editable here', async ({ page }) => {
     await boot(page, admin())
-    await expect(page.getByTestId('folder-path')).toContainText('dev.mediagit.desktop')
+    await expect(page.getByTestId('folder-path')).toContainText('com.takewhale.desktop')
     await expect(page.getByRole('button', { name: 'Choose folder…' })).toHaveCount(0)
   })
 
@@ -265,7 +265,7 @@ test.describe('Server: other servers', () => {
   test('the server picker switches between a local server and a saved server', async ({ page }) => {
     await boot(page, remote('admin'), { storage })
     await page.getByRole('combobox', { name: 'Managing' }).click()
-    await expect(page.getByRole('option')).toHaveText(['Studio', 'New local server', 'mediagit.studio.example'])
+    await expect(page.getByRole('option')).toHaveText(['Studio', 'New local server', 'takewhale.studio.example'])
     await page.getByRole('option', { name: 'Studio', exact: true }).click()
     await expect(page.getByTestId('local-card')).toBeVisible()
   })
@@ -743,7 +743,7 @@ test.describe('Server: several local servers', () => {
     await menu(page, 'Add server folder…')
     const dlg = page.getByRole('dialog', { name: 'Add server folder' })
     await dlg.getByRole('button', { name: 'Add server' }).click()
-    await expect(dlg.getByRole('alert')).toContainText('does not hold a MediaGit server')
+    await expect(dlg.getByRole('alert')).toContainText('does not hold a Takewhale server')
     await expectNoAxeViolations(page)
   })
 

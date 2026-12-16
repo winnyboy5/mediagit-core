@@ -2,8 +2,8 @@
   "keys": [
     { "key": "author.email", "type": "string", "default": null, "doc": "Email recorded on commits you create.", "enum_values": [], "secret": false, "min": null, "max": null },
     { "key": "author.name", "type": "string", "default": null, "doc": "Display name recorded on commits you create.", "enum_values": [], "secret": false, "min": null, "max": null },
-    { "key": "performance.upload_concurrency", "type": "int", "default": null, "doc": "Parallel chunk uploads on push. Unset: MEDIAGIT_UPLOAD_CONCURRENCY, then 32.", "enum_values": [], "secret": false, "min": 1, "max": null },
-    { "key": "performance.download_concurrency", "type": "int", "default": null, "doc": "Parallel chunk downloads on pull/fetch. Unset: MEDIAGIT_DOWNLOAD_CONCURRENCY, then 24.", "enum_values": [], "secret": false, "min": 1, "max": null },
+    { "key": "performance.upload_concurrency", "type": "int", "default": null, "doc": "Parallel chunk uploads on push. Unset: TAKEWHALE_UPLOAD_CONCURRENCY, then 32.", "enum_values": [], "secret": false, "min": 1, "max": null },
+    { "key": "performance.download_concurrency", "type": "int", "default": null, "doc": "Parallel chunk downloads on pull/fetch. Unset: TAKEWHALE_DOWNLOAD_CONCURRENCY, then 24.", "enum_values": [], "secret": false, "min": 1, "max": null },
     { "key": "storage.create_dirs", "type": "bool", "default": "true", "doc": "Filesystem backend: create missing directories.", "enum_values": [], "secret": false, "min": null, "max": null },
     { "key": "storage.sync", "type": "bool", "default": "false", "doc": "Filesystem backend: sync writes to disk (slower, safer).", "enum_values": [], "secret": false, "min": null, "max": null },
     { "key": "storage.file_permissions", "type": "string", "default": "0644", "doc": "Filesystem backend: octal permission string for stored files.", "enum_values": [], "secret": false, "min": null, "max": null },

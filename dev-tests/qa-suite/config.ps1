@@ -8,9 +8,9 @@ function _Env([string]$name, [string]$default) {
 
 $QA = [ordered]@{}
 $QA.Root      = $PSScriptRoot                                                    # dev-tests/qa-suite
-$QA.RepoRoot  = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path            # mediagit-core
-$QA.MG        = _Env "MG"               (Join-Path $QA.RepoRoot "target\release\mediagit.exe")
-$QA.MGServer  = _Env "MG_SERVER"        (Join-Path $QA.RepoRoot "target\release\mediagit-server.exe")
+$QA.RepoRoot  = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path            # takewhale-core
+$QA.MG        = _Env "MG"               (Join-Path $QA.RepoRoot "target\release\takewhale.exe")
+$QA.MGServer  = _Env "MG_SERVER"        (Join-Path $QA.RepoRoot "target\release\takewhale-server.exe")
 $QA.TestFiles = _Env "MG_QA_TESTFILES"  (Join-Path $QA.RepoRoot "test-files")
 $QA.Tier      = (_Env "MG_QA_TIER" "STANDARD").ToUpper()                         # STANDARD | STRESS | SCALE
 # STRESS and SCALE both lift the fixture size cap; SCALE additionally turns on the

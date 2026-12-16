@@ -4,7 +4,7 @@ Cloud packs bundle many small chunk objects into a few large pack objects before
 
 ## The Problem
 
-MediaGit's content-defined chunking can split a single large media file into thousands of chunks. Stored naively, each chunk becomes its own cloud object:
+Takewhale's content-defined chunking can split a single large media file into thousands of chunks. Stored naively, each chunk becomes its own cloud object:
 
 - A repository with millions of chunks means **millions of cloud objects**.
 - Every clone issues one request per object — latency-bound, not bandwidth-bound.
@@ -47,14 +47,14 @@ graph LR
 
 ## Components
 
-- **`StreamingPackWriter` / `StreamingPackReader`** (`mediagit-versioning/streaming_pack.rs`): stream chunks into a pack and read them back by Range without buffering the whole pack. `finalize_cloud` emits a `CloudPackResult` describing the pack and its index; `PackKind::CloudObject` marks cloud-destined packs.
+- **`StreamingPackWriter` / `StreamingPackReader`** (`takewhale-versioning/streaming_pack.rs`): stream chunks into a pack and read them back by Range without buffering the whole pack. `finalize_cloud` emits a `CloudPackResult` describing the pack and its index; `PackKind::CloudObject` marks cloud-destined packs.
 - **`StreamingPackIndex`** (`streaming_index.rs`): O(1)-memory index build/lookup — the index does not grow with chunk count in RAM.
 - **`pack.rs` / `PackTransaction`** (`transaction.rs`): batch the chunk-to-pack assignment and the atomic commit of a pack set.
 - **Server side** (`handlers/transfer.rs`, `chunks.rs`, `repo.rs`): records the pack index so clones can resolve a chunk OID to `(pack, offset, length)`.
 
 ## Upload and Clone
 
-- **Upload**: packs are uploaded via **presigned PUT URLs** — the server mints the URL and the client PUTs the pack directly to the backend. When a backend cannot sign (e.g. GCS under ADC), MediaGit falls back to a server proxy upload; large packs on S3/MinIO use presigned multipart upload.
+- **Upload**: packs are uploaded via **presigned PUT URLs** — the server mints the URL and the client PUTs the pack directly to the backend. When a backend cannot sign (e.g. GCS under ADC), Takewhale falls back to a server proxy upload; large packs on S3/MinIO use presigned multipart upload.
 - **Clone**: the client performs **pack-locate** (resolve the chunk's pack and byte range from the server index), then issues a **presigned Range-GET** to pull only the needed slice directly from the backend. A proxy-GET fallback covers 404/null responses.
 
 ## Results

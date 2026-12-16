@@ -8,7 +8,7 @@ let c: Ctx
 test.beforeAll(async () => { c = await attach() })
 test.afterAll(async () => { await c?.browser.close().catch(() => {}) })
 
-test('BUG-004: the rail shows the parent name and no nested .mediagit appears', async () => {
+test('BUG-004: the rail shows the parent name and no nested .takewhale appears', async () => {
   const { st, page } = c
   const repo = join(tmp('bug004'), 'bug004-film')
   mkdirSync(join(repo, 'art'), { recursive: true })
@@ -25,5 +25,5 @@ test('BUG-004: the rail shows the parent name and no nested .mediagit appears', 
   await page.getByRole('button', { name: 'Open folder…' }).click()
   await expect(page.getByTestId('repo-switcher')).toContainText('bug004-film')
   await expect(page.getByTestId('repo-switcher')).not.toHaveText(/^\s*art\s*$/)
-  expect(existsSync(join(repo, 'art', '.mediagit'))).toBe(false)
+  expect(existsSync(join(repo, 'art', '.takewhale'))).toBe(false)
 })

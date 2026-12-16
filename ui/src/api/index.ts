@@ -420,7 +420,7 @@ export const api = {
     password: string,
     storage?: StorageOpts,
   ) => rawInvoke<LocalServer>('server_local_setup', { name, folder, username, email, password, storage }),
-  /** List a folder that holds `mediagit-server.toml`. */
+  /** List a folder that holds `takewhale-server.toml`. */
   serverLocalAdopt: (folder: string, name: string) => rawInvoke<LocalServer>('server_local_adopt', { folder, name }),
   serverStorageTest: (storage: StorageOpts) => rawInvoke<StorageTestResult>('server_storage_test', { storage }),
   serverLocalStart: (id: string) => rawInvoke<LocalServer>('server_local_start', { id }),
@@ -430,7 +430,7 @@ export const api = {
     rawInvoke<LocalServer>('server_local_set_network', { id, enabled }),
   /** Stopped servers only. Refused: `running`, `port_in_use`, `port_taken` (another listed server), `not_found`. */
   serverLocalSetPort: (id: string, port: number) => rawInvoke<LocalServer>('server_local_set_port', { id, port }),
-  /** Does the server at this address answer (3 s)? Runs `mediagit remote ping`. */
+  /** Does the server at this address answer (3 s)? Runs `takewhale remote ping`. */
   remotePing: (url: string) => rawInvoke<RemotePing>('remote_ping', { url }),
   /** What the remove dialog shows. */
   serverLocalInfo: (id: string) => rawInvoke<LocalServerInfo>('server_local_info', { id }),
@@ -483,9 +483,9 @@ export const api = {
   configSetGlobal: (key: 'author.name' | 'author.email', value: string) => rawInvoke<ConfigReport>('config_set_global', { key, value }),
   /** The user-wide author name and email (`config list --global`); needs no repository. */
   configListGlobal: () => rawInvoke<ConfigReport>('config_list_global'),
-  /** Where "add mediagit to PATH" stands (macOS dmg and Linux AppImage; `kind: 'none'` elsewhere). */
+  /** Where "add takewhale to PATH" stands (macOS dmg and Linux AppImage; `kind: 'none'` elsewhere). */
   pathStatus: () => rawInvoke<PathStatus>('path_status'),
-  /** Make or refresh the `mediagit` command; macOS asks for the administrator password. */
+  /** Make or refresh the `takewhale` command; macOS asks for the administrator password. */
   pathInstall: () => rawInvoke<PathStatus>('path_install'),
   /** Every setting the CLI knows (type, default, documentation, secret or not). Needs no repository. */
   configSchema: () => rawInvoke<ConfigSchemaReport>('config_schema'),

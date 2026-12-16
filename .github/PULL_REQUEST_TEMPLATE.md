@@ -24,6 +24,6 @@ By submitting this pull request you confirm that your contribution is your own
 work (or you have the right to submit it) and you agree to license it under the
 terms of [`CLA.md`](../CLA.md).
 
-**Why we ask:** MediaGit is offered under both [BUSL-1.1](../LICENSE) and a
+**Why we ask:** Takewhale is offered under both [BUSL-1.1](../LICENSE) and a
 [commercial licence](../LICENSE-COMMERCIAL.md). Without the CLA, contributed code
 could never appear in a commercially licensed build — permanently.

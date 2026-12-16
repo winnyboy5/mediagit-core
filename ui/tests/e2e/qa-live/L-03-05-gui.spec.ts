@@ -48,7 +48,7 @@ test('L-03 GUI open an existing repository, and folders that are not one', async
   writeFileSync(join(plain, 'notes.txt'), 'not a repository\n')
   const broken = join(root, 'broken')
   rmSync(broken, { recursive: true, force: true })
-  mkdirSync(join(broken, '.mediagit'), { recursive: true })
+  mkdirSync(join(broken, '.takewhale'), { recursive: true })
 
   await rec.step('Welcome, empty recents', () => toWelcome(page, true))
 
@@ -77,10 +77,10 @@ test('L-03 GUI open an existing repository, and folders that are not one', async
   rec.check(await onWelcome(page), 'a non-repository folder stays on Welcome')
   rec.check(errs.join(' ').length > 0, 'a non-repository folder gives a message')
   rec.check(!PLAIN.test(errs.join(' ')), 'that message is plain words', errs.join(' | ').slice(0, 300))
-  rec.check(!existsSync(join(plain, '.mediagit')), 'opening a plain folder creates nothing in it')
+  rec.check(!existsSync(join(plain, '.takewhale')), 'opening a plain folder creates nothing in it')
   rec.note(`message offers to create a repository there: ${/create|new repository|init/i.test(await appText(page))}`)
 
-  await rec.step('Open folder: a folder with an empty .mediagit (damaged repository)', async () => {
+  await rec.step('Open folder: a folder with an empty .takewhale (damaged repository)', async () => {
     await toWelcome(page)
     await pickOpen(page, broken)
   })
@@ -98,7 +98,7 @@ test('L-03 GUI open an existing repository, and folders that are not one', async
   rec.note(`subfolder open: opened=${subOpened} name=${subOpened ? await switcher(page).innerText() : ''} errors=${JSON.stringify(errs)}`)
   rec.check(subOpened && (await switcher(page).innerText()).includes('shots'), 'BUG-004: picking a subfolder opens the repository root (rail shows "shots", not "design")', await switcher(page).innerText().catch(() => ''))
   await page.waitForTimeout(2500)
-  rec.check(!existsSync(join(repo, 'design', '.mediagit')) && !existsSync(join(repo, 'design', 'LAYOUT')), 'BUG-004: nothing is written into the picked subfolder (no nested .mediagit)')
+  rec.check(!existsSync(join(repo, 'design', '.takewhale')) && !existsSync(join(repo, 'design', 'LAYOUT')), 'BUG-004: nothing is written into the picked subfolder (no nested .takewhale)')
 
   await rec.step('Open folder: a path that does not exist', async () => {
     await toWelcome(page)
@@ -170,7 +170,7 @@ test('L-04 Sidebar repository switcher: create, open, clone', async () => {
   })
   const strandedCreate = !(await nav(page).isVisible())
   rec.check(!strandedCreate, 'cancelling Create from the rail returns to the open repository (beta)', `url ${page.url()} welcome=${await onWelcome(page)}`)
-  rec.check(!existsSync(join(made, '.mediagit')), 'cancelled Create made nothing on disk')
+  rec.check(!existsSync(join(made, '.takewhale')), 'cancelled Create made nothing on disk')
   if (strandedCreate) await openRepo(page, b)
 
   await rec.step('Switcher > Create a new repository, Create', async () => {
@@ -183,7 +183,7 @@ test('L-04 Sidebar repository switcher: create, open, clone', async () => {
     await page.waitForTimeout(1000)
   })
   rec.check((await switcher(page).innerText()).includes('made-from-rail'), 'the new repository opens straight away')
-  rec.check(existsSync(join(made, '.mediagit')), '.mediagit exists on disk')
+  rec.check(existsSync(join(made, '.takewhale')), '.takewhale exists on disk')
 
   // --- Create with the picker cancelled
   await rec.step('Switcher > Create, folder picker cancelled', async () => {

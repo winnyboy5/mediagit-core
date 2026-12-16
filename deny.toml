@@ -61,7 +61,7 @@ private = { ignore = true }
 multiple-versions = "warn"
 wildcards = "deny"
 # ...but a path dependency on one of our OWN workspace crates is not what that
-# rule is for. `mediagit-config = { path = "../mediagit-config" }` carries no
+# rule is for. `takewhale-config = { path = "../takewhale-config" }` carries no
 # version, so cargo-deny counts it as a wildcard — 24 of them across the
 # workspace, which is the entire reason the Dependency Policy job was red.
 #
@@ -88,7 +88,7 @@ deny = [
     # library dependency the pure-Rust stack exists to avoid.
     #
     # Enforceable as of the DC-2 deletion: openssl-sys used to enter through
-    # git2's `vendored-openssl` inside `mediagit-git`, which also carried the
+    # git2's `vendored-openssl` inside `takewhale-git`, which also carried the
     # only two advisories `.cargo/audit.toml` had to ignore. Deleting that one
     # dead crate cleared all three. This ban is what keeps it out.
     { name = "openssl-sys" },

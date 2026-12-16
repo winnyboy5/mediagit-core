@@ -8,7 +8,7 @@ import { sha256, walk } from './integrity'
 import { startServer } from './server'
 
 // Reduced Scale tier, CLI only: SC-01 file-count curve, SC-03 history length, SC-05 concurrent clients.
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const row = (o: Record<string, string | number>) => Object.entries(o).map(([k, v]) => `${k}=${v}`).join(' ')
 
 test('SC-01 File-count curve: 1k, 10k, 50k files', async () => {
@@ -33,7 +33,7 @@ test('SC-01 File-count curve: 1k, 10k, 50k files', async () => {
     for (const f of sample) rmSync(f)
     const co = await run('reset', '--hard', 'HEAD')
     let same = co.code === 0; for (const f of sample) same = same && existsSync(f) && (await sha256(f)) === want[f]
-    const store = walk(join(dir, '.mediagit'), () => false).reduce((s, f) => s + statSync(f).size, 0)
+    const store = walk(join(dir, '.takewhale'), () => false).reduce((s, f) => s + statSync(f).size, 0)
     const r = { files: n, MB: Math.round(bytes / 1e6), add_s: +(add.ms / 1000).toFixed(1), add_peakMB: Math.round(add.peakMb), commit_s: +(commit.ms / 1000).toFixed(1), status_cold_ms: cold.ms, status_warm_ms: warm.ms, ls_ms: ls.ms, fsck_s: +(fsck.ms / 1000).toFixed(1), fsck_peakMB: Math.round(fsck.peakMb), gc_s: +(gc.ms / 1000).toFixed(1), edit1_status_ms: st1.ms, edit1_add_ms: add1.ms, edit1_commit_ms: c1.ms, restore25_ms: co.ms, store_MB: Math.round(store / 1e6) }
     out.push(r); rec.note(`SC-01 ${row(r)}`)
     rec.check([add, commit, cold, ls, fsck, gc, c1].every((x) => x.code === 0), `${n} files: every command succeeds`, [add, commit, cold, ls, fsck, gc, c1].map((x) => x.code).join(','))
@@ -66,7 +66,7 @@ test('SC-03 History length: 1,000 versions', async () => {
   rec.note(`log (all): ${log.ms} ms, ${n} entries in one page, peak ${Math.round(log.peakMb)} MB | log -n 10: ${log10.ms} ms | reflog: ${reflog.ms} ms | fsck --full: ${fsck.ms} ms | gc: ${gc.ms} ms, exit ${gc.code}`)
   const old = await run('show', 'HEAD~999:notes.txt')
   rec.check(old.stdout.includes('version 1'), 'the first of 1,000 versions is still readable', flat(old.stdout + old.stderr).slice(0, 120))
-  const store = walk(join(dir, '.mediagit'), () => false)
+  const store = walk(join(dir, '.takewhale'), () => false)
   rec.note(`store: ${store.length} files, ${(store.reduce((s, f) => s + statSync(f).size, 0) / 1e6).toFixed(1)} MB for 1,000 versions of a 1-line file plus 10 banner changes`)
   const m = marks.map((x) => Number(x.match(/commit (\d+) ms/)![1]))
   rec.check(m[m.length - 1]! <= Math.max(m[0]! * 4, 400), 'commit time at version 1,000 is not much slower than at version 10', marks.join(' | '))

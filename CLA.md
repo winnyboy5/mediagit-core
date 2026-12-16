@@ -1,6 +1,6 @@
 # Contributor License Agreement
 
-Thank you for wanting to contribute to MediaGit.
+Thank you for wanting to contribute to Takewhale.
 
 Before your first pull request can be merged, we need you to agree to this
 Contributor License Agreement ("CLA"). It is short, and this page explains why it
@@ -8,7 +8,7 @@ exists before it asks you for anything.
 
 ## Why this exists
 
-MediaGit is [source available under BUSL-1.1](LICENSE) and is also offered under a
+Takewhale is [source available under BUSL-1.1](LICENSE) and is also offered under a
 [commercial licence](LICENSE-COMMERCIAL.md). Offering the same code under two sets
 of terms is only legally possible if one party holds the rights to all of it.
 
@@ -87,7 +87,7 @@ I have read the CLA and I hereby sign it.
 ## Questions
 
 If any of this is unclear or you cannot agree to part of it, open an issue or
-email **licensing@mediagit.dev** before writing code. It is much easier to sort
+email **licensing@takewhale.com** before writing code. It is much easier to sort
 out beforehand than after a pull request is already open.
 
 ---

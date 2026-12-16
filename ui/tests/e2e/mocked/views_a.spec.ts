@@ -8,7 +8,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
 const PUSHED = { remote: 'origin', result: 'pushed', ref_updates: [], skipped_up_to_date: 0, bytes_uploaded: 0, objects_sent: 0 }
 const PULLED = { remote: 'origin', branch: 'main', result: 'up_to_date', old_head: null, new_head: null, tracking_refs_updated: 0, bytes_downloaded: 0, objects_received: 0 }
-const TWO = { remotes: [{ name: 'origin', url: 'https://mediagit.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
+const TWO = { remotes: [{ name: 'origin', url: 'https://takewhale.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
 const THEMES = ['light', 'dark'] as const
 
 const check = (page: Page, name: string) => page.getByRole('checkbox', { name, exact: true })

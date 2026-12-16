@@ -6,8 +6,8 @@
 #
 #   powershell -NoProfile -File .\17_desktop.ps1
 #
-# WHAT IT GUARDS. The desktop app (crates/mediagit-desktop + ui/) never links the
-# core crates: it runs `mediagit --machine <cmd>` per operation and parses one JSON
+# WHAT IT GUARDS. The desktop app (crates/takewhale-desktop + ui/) never links the
+# core crates: it runs `takewhale --machine <cmd>` per operation and parses one JSON
 # envelope from stdout plus NDJSON progress from stderr. So the contract, the engine
 # that parses it, the UI that renders it, and the per-call cost of a child process
 # are what can break the app.
@@ -15,17 +15,17 @@
 # GATES (rows in gates.tsv; True / False / SKIP):
 #   desktop_exe_machine      $QA.MG answers `--machine version` with contract 1 (proves the
 #                            binary under test contains the contract before anything is timed)
-#   desktop_cli_contract     cargo test -p mediagit-cli --test cli_machine_contract_test
-#   desktop_engine           cargo build -p mediagit-cli; cargo test -p mediagit-desktop
+#   desktop_cli_contract     cargo test -p takewhale-cli --test cli_machine_contract_test
+#   desktop_engine           cargo build -p takewhale-cli; cargo test -p takewhale-desktop
 #                            (engine unit tests + integration tests against the real CLI)
 #   desktop_ui_typecheck     pnpm --dir ui typecheck
 #   desktop_ui_unit          pnpm --dir ui test
 #   desktop_ui_e2e_mocked    pnpm --dir ui e2e   (Playwright vs Vite, mocked IPC, light+dark)
 #   desktop_ui_e2e_real      pnpm --dir ui e2e:real (G4: Playwright over CDP vs the real Tauri app, real
 #                            repo/server/CLI). Only when MG_QA_DESKTOP_E2E_REAL=1, else SKIP.
-#   desktop_spawn_overhead   p95 wall time of `mediagit --machine version` <= MG_QA_DESKTOP_SPAWN_P95_MS:
+#   desktop_spawn_overhead   p95 wall time of `takewhale --machine version` <= MG_QA_DESKTOP_SPAWN_P95_MS:
 #                            the per-operation cost the child-process engine adds (plan gate G1)
-#   desktop_status_latency   p95 wall time of `mediagit -C repo --machine status` on a committed
+#   desktop_status_latency   p95 wall time of `takewhale -C repo --machine status` on a committed
 #                            repo of MG_QA_FILECOUNT files vs MG_QA_DESKTOP_STATUS_P95_MS. Over the
 #                            ceiling is WARN, not False: status cost is the CLI's own (issue #94,
 #                            ~50 us/file), not the desktop engine's, and the UI runs it async.
@@ -43,7 +43,7 @@
 #                                 The skipped gates are recorded SKIP with that reason.
 # RED-PROOF: MG_QA_DESKTOP_SPAWN_P95_MS=1 must turn desktop_spawn_overhead False;
 #   MG_QA_DESKTOP_STATUS_P95_MS=1 must turn desktop_status_latency WARN.
-# The environment pins MEDIAGIT_CDC_SEED so chunk boundaries are reproducible.
+# The environment pins TAKEWHALE_CDC_SEED so chunk boundaries are reproducible.
 
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 
@@ -52,7 +52,7 @@ $p95CeilMs = [double](_Env "MG_QA_DESKTOP_STATUS_P95_MS" "300")
 $spawnCeilMs = [double](_Env "MG_QA_DESKTOP_SPAWN_P95_MS" "50")
 $runs = [int](_Env "MG_QA_DESKTOP_RUNS" "20")
 $latencyOnly = (_Env "MG_QA_DESKTOP_LATENCY_ONLY" "0") -eq "1"
-if (-not $env:MEDIAGIT_CDC_SEED) { $env:MEDIAGIT_CDC_SEED = "20260716" }
+if (-not $env:TAKEWHALE_CDC_SEED) { $env:TAKEWHALE_CDC_SEED = "20260716" }
 
 $root = $QA.RepoRoot
 $ui = Join-Path $root "ui"
@@ -97,11 +97,11 @@ $buildGates = @("desktop_cli_contract", "desktop_engine", "desktop_ui_typecheck"
 if ($latencyOnly) {
   foreach ($g in $buildGates) { Write-QaGate $Phase $g "SKIP" "not run (MG_QA_DESKTOP_LATENCY_ONLY=1)" }
 } else {
-$c = Invoke-DesktopStep "cli_contract" "cargo" @("test", "-p", "mediagit-cli", "--test", "cli_machine_contract_test")
+$c = Invoke-DesktopStep "cli_contract" "cargo" @("test", "-p", "takewhale-cli", "--test", "cli_machine_contract_test")
 Write-QaGate $Phase "desktop_cli_contract" ($c -eq 0) "exit=$c (log: 17_desktop_build.log)"
 
-$b = Invoke-DesktopStep "cli_build" "cargo" @("build", "-p", "mediagit-cli")
-$t = if ($b -eq 0) { Invoke-DesktopStep "engine" "cargo" @("test", "-p", "mediagit-desktop") } else { $b }
+$b = Invoke-DesktopStep "cli_build" "cargo" @("build", "-p", "takewhale-cli")
+$t = if ($b -eq 0) { Invoke-DesktopStep "engine" "cargo" @("test", "-p", "takewhale-desktop") } else { $b }
 Write-QaGate $Phase "desktop_engine" (($b -eq 0) -and ($t -eq 0)) "build=$b test=$t"
 
 # --- UI gates ------------------------------------------------------------------

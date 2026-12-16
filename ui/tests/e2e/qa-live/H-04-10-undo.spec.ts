@@ -84,14 +84,14 @@ async function choose(page: Page, label: string, option: RegExp) {
 const STALE = ['MERGE_HEAD', 'MERGE_MSG']
 /** BUG-020 leaves merge files behind; they break the app (BUG-021). Record, then remove so later steps can run. */
 function clearStale(rec: Recorder, when: string): boolean {
-  const left = STALE.filter((n) => existsSync(join(repo, '.mediagit', n)))
+  const left = STALE.filter((n) => existsSync(join(repo, '.takewhale', n)))
   if (left.length) rec.note(`stale after ${when}: ${left.join(', ')} (removed by the harness)`)
-  for (const n of left) rmSync(join(repo, '.mediagit', n))
+  for (const n of left) rmSync(join(repo, '.takewhale', n))
   return left.length === 0
 }
 const need = () => {
-  if (!existsSync(join(repo, '.mediagit'))) throw new Error('needs the repository made by H-04')
-  for (const n of STALE) rmSync(join(repo, '.mediagit', n), { force: true })
+  if (!existsSync(join(repo, '.takewhale'))) throw new Error('needs the repository made by H-04')
+  for (const n of STALE) rmSync(join(repo, '.takewhale', n), { force: true })
 }
 const entries = (out: string) => out.split('\n').filter((l) => l.includes('@{')).length
 

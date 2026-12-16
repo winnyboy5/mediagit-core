@@ -54,7 +54,7 @@ test.describe('Security: states', () => {
 
   test('signed out: sign in offered', async ({ page }) => {
     await boot(page, { auth_run: fixture('auth_out') })
-    await expect(account(page)).toContainText('You are not signed in to https://mediagit.studio.example.')
+    await expect(account(page)).toContainText('You are not signed in to https://takewhale.studio.example.')
     await expect(account(page).getByRole('button', { name: 'Sign in' })).toBeEnabled()
     await expectNoAxeViolations(page)
   })

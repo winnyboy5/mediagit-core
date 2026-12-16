@@ -11,9 +11,9 @@
 #   Stop-QaServer <that object>
 #
 # Mechanics discovered in the codebase:
-#   - mediagit-server.exe reads a GLOBAL config (--config server.toml: port/host/repos_dir/auth).
-#   - Storage BACKEND selection is per-repo: it lives in "<repos_dir>/<repo>/.mediagit/config.toml"
-#     under a [storage] table (schema: crates\mediagit-config\src\schema.rs StorageConfig enum:
+#   - takewhale-server.exe reads a GLOBAL config (--config server.toml: port/host/repos_dir/auth).
+#   - Storage BACKEND selection is per-repo: it lives in "<repos_dir>/<repo>/.takewhale/config.toml"
+#     under a [storage] table (schema: crates\takewhale-config\src\schema.rs StorageConfig enum:
 #     "filesystem" | "s3" | "azure" | "gcs" | "multi"). Bare repos need this file written BEFORE
 #     the server is started (or repos_dir rescanned), same as run_remote.ps1 does.
 #   - Start-QaServer therefore creates one bare repo "proj-<RunId>" inside the per-run data dir,
@@ -22,14 +22,14 @@
 #     The per-run repo name avoids collisions with leftover objects from a prior run under the
 #     same bucket/container (repo_namespace config key is known-ignored; storage keys derive from
 #     the bare-repo folder name instead - see project_pending_items memory / BUG-RM-2).
-#   - /health is auth-exempt (crates\mediagit-server\src\lib.rs) - used as the readiness probe.
+#   - /health is auth-exempt (crates\takewhale-server\src\lib.rs) - used as the readiness probe.
 
 . (Join-Path $PSScriptRoot "common.ps1")
 
-# Readiness budget for a freshly started mediagit-server.
+# Readiness budget for a freshly started takewhale-server.
 #
 # MUST stay above the server's OWN startup probe timeout
-# (`startup_probe_timeout_secs`, crates\mediagit-server\src\main.rs). Waiting
+# (`startup_probe_timeout_secs`, crates\takewhale-server\src\main.rs). Waiting
 # less than that turns a merely SLOW backend into "server never became
 # healthy" -- a false product failure the harness cannot tell apart from a real
 # one.
@@ -56,7 +56,7 @@
 #
 # 120 = the server's 90s probe + 30s margin for process start and the first
 # /health round trip. Deliberately NOT derived from
-# MEDIAGIT_STARTUP_PROBE_TIMEOUT_SECS: this must stay above the server's
+# TAKEWHALE_STARTUP_PROBE_TIMEOUT_SECS: this must stay above the server's
 # DEFAULT, and reading the env var would silently track a value a caller
 # lowered, reintroducing the same drift. If the server's default moves again,
 # this number moves with it -- by hand, on purpose.
@@ -121,7 +121,7 @@ function _QaBackendConfig([string]$Backend) {
       if (-not $QA.MinioAccessKey -or -not $QA.MinioSecretKey -or -not $QA.MinioEndpoint) {
         throw "SKIP: MinIO not configured (QA.MinioEndpoint/MinioAccessKey/MinioSecretKey)"
       }
-      $bucket = _Env "MG_QA_MINIO_BUCKET" "mediagit-qa-suite"
+      $bucket = _Env "MG_QA_MINIO_BUCKET" "takewhale-qa-suite"
       return @{ Template = "minio.toml"; Tokens = @{
         ENDPOINT = $QA.MinioEndpoint; BUCKET = $bucket
         ACCESS_KEY = $QA.MinioAccessKey; SECRET_KEY = $QA.MinioSecretKey; REGION = "us-east-1"
@@ -197,7 +197,7 @@ function Start-QaServer {
     # to ride the struct default and would have silently started 403ing.
     # Implies -EnableAuth (the key is only meaningful with auth on).
     [switch]$OpenRegistration,
-    # Optional: bootstrap a first Admin via `mediagit-server admin create` once
+    # Optional: bootstrap a first Admin via `takewhale-server admin create` once
     # the server dir/config exist. Implies -EnableAuth. The admin is created
     # BEFORE the server process starts (no --force needed, store not yet held in
     # memory). Returned handle gains .AdminUser/.AdminPass for the caller.
@@ -271,7 +271,7 @@ function Start-QaServer {
   $tokens["BASE_PATH"] = (Join-Path $srvDir "storage") -replace '\\', '/'
   $cfg = Get-Content $tplPath -Raw
   foreach ($k in $tokens.Keys) { $cfg = $cfg.Replace("{{$k}}", "" + $tokens[$k]) }
-  $cfg | Set-Content (Join-Path $repoDir ".mediagit\config.toml") -Encoding Ascii
+  $cfg | Set-Content (Join-Path $repoDir ".takewhale\config.toml") -Encoding Ascii
 
   $port = Get-QaFreePort
   $reposDirFwd = (Join-Path $srvDir "repos") -replace '\\', '/'
@@ -310,7 +310,7 @@ repos_dir = "$reposDirFwd"$authLines$rlLines$encLines
       "admin", "--config", $srvToml, "create", $AdminUser, "$AdminUser@qa.local", "--password", $AdminPass
     ) 2>&1
     if ($LASTEXITCODE -ne 0) { throw "admin create failed for $AdminUser : $adminOut" }
-    Write-QaLog $Phase "bootstrapped admin '$AdminUser' via mediagit-server admin create"
+    Write-QaLog $Phase "bootstrapped admin '$AdminUser' via takewhale-server admin create"
   }
 
   # Include the per-phase server sequence, matching the data-dir naming above.
@@ -357,7 +357,7 @@ repos_dir = "$reposDirFwd"$authLines$rlLines$encLines
     # coverage). Recording the gate HERE makes the failure unbypassable by a lenient
     # caller, which is the only version of this that stays fixed.
     Write-QaGate $Phase "server-up-$Backend" $false "server never became healthy"
-    throw "mediagit-server ($Backend) never became healthy: $errText"
+    throw "takewhale-server ($Backend) never became healthy: $errText"
   }
 
   Write-QaLog $Phase "server $Backend up: $url/$repoName (pid $($proc.Id))"
@@ -403,7 +403,7 @@ function Stop-QaServer($Handle) {
   try {
     $procId = $Handle.Proc.Id
     # taskkill /T kills the whole tree in one shot; the prior child-enumeration approach
-    # left orphaned mediagit-server.exe processes behind (J3 finding 2026-07-17).
+    # left orphaned takewhale-server.exe processes behind (J3 finding 2026-07-17).
     & taskkill /PID $procId /T /F 2>$null | Out-Null
     if (-not $Handle.Proc.WaitForExit(5000)) {
       Write-Warning "Stop-QaServer: pid $procId still alive 5s after taskkill /T /F"

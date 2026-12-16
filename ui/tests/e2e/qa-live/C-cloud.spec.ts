@@ -17,7 +17,7 @@ import { copyCorpus, hashCompare, intCheck } from './integrity'
 // Not covered: repos whose storage.backend is set directly in the repo (plan Part 3 group 6).
 const SRV = join(WORK, 'app-server')
 const ADMIN = { user: 'qaadmin', email: 'qaadmin@example.test', pass: 'Qa-Live!2026-admin' }
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const RAW = /os error|panicked|exit code|stderr|\bErr\(|dispatch failure|SdkError|status code|HTTP \d{3}|\b40[0-9]\b|\b50[0-9]\b/i
 const env = (n: string) => process.env[n] ?? ''
 const GOOGLE_KEY_FILE = env('GOOGLE_APPLICATION_CREDENTIALS')
@@ -77,7 +77,7 @@ interface Backend {
   breakCfg: (text: string) => string
 }
 
-const MISSING = `mediagit-qa-nonexistent-${randomUUID().slice(0, 12)}`
+const MISSING = `takewhale-qa-nonexistent-${randomUUID().slice(0, 12)}`
 const aws: Backend = {
   id: 'aws', kind: 'Amazon S3 or MinIO', folder: 'Folder inside the bucket',
   need: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'MG_QA_AWS_BUCKET'],
@@ -255,7 +255,7 @@ for (const B of [aws, gcs, azure]) {
       // 4. Use the cloud-backed server (CLI against it, as S-13 does).
       const tok = await login(b)
       rec.check(!!tok, 'setup: admin can sign in over HTTP')
-      const cenv = { ...NOKEY, MEDIAGIT_TOKEN: tok ?? '' }
+      const cenv = { ...NOKEY, TAKEWHALE_TOKEN: tok ?? '' }
       const root = join(WORK, `C-cloud-${B.id}`); rmSync(root, { recursive: true, force: true }); mkdirSync(root, { recursive: true })
       const a = join(root, 'a'); mkdirSync(a)
       const mk = await cli(root, ['remote', 'repos', 'create', 'film', '--server', b], cenv)
@@ -306,7 +306,7 @@ for (const B of [aws, gcs, azure]) {
       const l2 = await local(page)
       rec.check(l2?.state === 'running', 'restart: the server runs again on the same storage', JSON.stringify(l2))
       const b2 = (l2?.url ?? b).replace(/\/$/, '')
-      const cenv2 = { ...NOKEY, MEDIAGIT_TOKEN: (await login(b2)) ?? '' }
+      const cenv2 = { ...NOKEY, TAKEWHALE_TOKEN: (await login(b2)) ?? '' }
       const c2 = join(root, 'c2')
       const clone2 = await cli(root, ['clone', `${b2}/film`, c2], cenv2)
       rec.check(clone2.code === 0, 'restart: clone after restart works', scrub(flat(clone2.stdout + clone2.stderr).slice(-300)))
@@ -340,7 +340,7 @@ for (const B of [aws, gcs, azure]) {
       rec.note(`with the wrong credential: ${JSON.stringify(w)}`)
       if (w?.state?.state === 'running' && w.state.url) {
         const b3 = w.state.url.replace(/\/$/, '')
-        const cenv3 = { ...NOKEY, MEDIAGIT_TOKEN: (await login(b3)) ?? '' }
+        const cenv3 = { ...NOKEY, TAKEWHALE_TOKEN: (await login(b3)) ?? '' }
         const bp = await cli(a, ['push', 'origin', 'main'], cenv3)
         const msg = scrub(flat(bp.stdout + bp.stderr))
         rec.check(bp.code !== 0, 'push fails while the cloud credential is wrong', msg.slice(-300))
@@ -360,7 +360,7 @@ for (const B of [aws, gcs, azure]) {
       rec.check(w2?.state?.state === 'running', 'the server runs again once the credential is fixed', JSON.stringify(w2))
       if (w2?.state?.state === 'running' && w2.state.url) {
         const b4 = w2.state.url.replace(/\/$/, '')
-        const cenv4 = { ...NOKEY, MEDIAGIT_TOKEN: (await login(b4)) ?? '' }
+        const cenv4 = { ...NOKEY, TAKEWHALE_TOKEN: (await login(b4)) ?? '' }
         const rp = await cli(a, ['push', 'origin', 'main'], cenv4)
         rec.check(rp.code === 0, 'retry after fixing the credential: push succeeds', scrub(flat(rp.stdout + rp.stderr)).slice(-300))
         const c5 = join(root, 'c5')

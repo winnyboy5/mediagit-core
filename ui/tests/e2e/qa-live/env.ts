@@ -18,16 +18,16 @@ export const WORK = join(QA, 'work')
 export const CORPUS = process.env.MG_QA_TESTFILES ?? join(repoRoot, 'test-files')
 const profile = process.env.MG_QA_PROFILE ?? 'release'
 const bin = (n: string) => join(repoRoot, 'target', profile, n)
-export const CLI = process.env.MG_QA_CLI ?? bin('mediagit.exe')
-export const SERVER = process.env.MG_QA_SERVER ?? bin('mediagit-server.exe')
-export const DESKTOP = process.env.MG_QA_DESKTOP ?? bin('mediagit-desktop.exe')
+export const CLI = process.env.MG_QA_CLI ?? bin('takewhale.exe')
+export const SERVER = process.env.MG_QA_SERVER ?? bin('takewhale-server.exe')
+export const DESKTOP = process.env.MG_QA_DESKTOP ?? bin('takewhale-desktop.exe')
 // Silo/MinIO client used by S-13 only. Unset or missing makes S-13 record SKIP.
 export const MCLI = process.env.MG_QA_MCLI
 export const CDP_PORT = Number(process.env.MG_QA_CDP_PORT ?? 9333)
 export const CLI_ENV: Record<string, string> = {
-  MEDIAGIT_AUTHOR_NAME: 'QA Live',
-  MEDIAGIT_AUTHOR_EMAIL: 'qa-live@example.test',
-  MEDIAGIT_CDC_SEED: '20260716',
+  TAKEWHALE_AUTHOR_NAME: 'QA Live',
+  TAKEWHALE_AUTHOR_EMAIL: 'qa-live@example.test',
+  TAKEWHALE_CDC_SEED: '20260716',
 }
 const STATE = join(WORK, 'state.json')
 
@@ -61,7 +61,7 @@ export function isRecorded(e: QaProc): boolean {
   const i = procInfo(e.pid)
   if (!i) return false
   const delta = (e.started - i.start) / 1000
-  return /^(mediagit|node|cmd|pnpm)/i.test(i.name) && delta >= -2 && delta <= 15
+  return /^(takewhale|node|cmd|pnpm)/i.test(i.name) && delta >= -2 && delta <= 15
 }
 
 /** Stop a process this run recorded, but only if the PID still belongs to it; always forget the entry. A PID that was never recorded is never touched. */
@@ -102,10 +102,10 @@ export async function launchApp(extraEnv: Record<string, string> = {}, unset: st
   const childEnv: Record<string, string | undefined> = {
       ...process.env,
       ...CLI_ENV,
-      MEDIAGIT_DESKTOP_CLI: CLI,
-      MEDIAGIT_DESKTOP_SERVER: SERVER,
-      MEDIAGIT_DESKTOP_SERVER_DIR: join(WORK, 'app-server'),
-      MEDIAGIT_DESKTOP_STATE_DIR: join(WORK, 'app-state'),
+      TAKEWHALE_DESKTOP_CLI: CLI,
+      TAKEWHALE_DESKTOP_SERVER: SERVER,
+      TAKEWHALE_DESKTOP_SERVER_DIR: join(WORK, 'app-server'),
+      TAKEWHALE_DESKTOP_STATE_DIR: join(WORK, 'app-state'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`,
       WEBVIEW2_USER_DATA_FOLDER: join(WORK, 'webview2'),
       ...extraEnv,
@@ -122,7 +122,7 @@ export async function launchApp(extraEnv: Record<string, string> = {}, unset: st
   const s = readState()
   s.appPid = p.pid
   s.pids.push(p.pid)
-  ;(s.procs ??= []).push({ pid: p.pid, started: Date.now(), name: 'mediagit-desktop' })
+  ;(s.procs ??= []).push({ pid: p.pid, started: Date.now(), name: 'takewhale-desktop' })
   saveState(s)
   await waitFor(`CDP on :${CDP_PORT}`, 60_000, cdpUp)
   return p.pid

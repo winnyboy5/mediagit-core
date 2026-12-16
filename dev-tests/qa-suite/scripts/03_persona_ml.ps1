@@ -63,7 +63,7 @@ function Build-CheckpointChain([string]$Id, [string]$Repo) {
     Copy-Item -LiteralPath $versions[$v - 1].FullName -Destination $dest -Force
     Invoke-MG $Repo @("add", $dest) $Phase | Out-Null
     $c = Invoke-MG $Repo @("commit", "-m", "checkpoint v$v") $Phase
-    $odb = Get-DirMB (Join-Path $Repo ".mediagit")
+    $odb = Get-DirMB (Join-Path $Repo ".takewhale")
     $growth = [math]::Round($odb - $odbPrev, 2)
     $vMB = [math]::Round($versions[$v - 1].Length / 1MB, 2)
     if ($v -eq 1) { $odb0 = $odb } else { $versionsMB += $vMB }
@@ -105,7 +105,7 @@ function Run-M2 {
   Copy-Item -LiteralPath $parquet.FullName -Destination $dest -Force
   Invoke-MG $repo @("add", $dest) $Phase | Out-Null
   $c1 = Invoke-MG $repo @("commit", "-m", "dataset v1") $Phase
-  $odb1 = Get-DirMB (Join-Path $repo ".mediagit")
+  $odb1 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v1" "commit parquet ($([math]::Round($parquet.Length/1MB,1))MB)" "exit 0" $c1.Exit $(if ($c1.Exit -eq 0) { "PASS" } else { "FAIL" }) $c1.Sec "odb_mb=$odb1"
 
   # append-simulate: same bytes + 5MB deterministic-random tail
@@ -116,7 +116,7 @@ function Run-M2 {
 
   Invoke-MG $repo @("add", $dest) $Phase | Out-Null
   $c2 = Invoke-MG $repo @("commit", "-m", "dataset v2 (appended)") $Phase
-  $odb2 = Get-DirMB (Join-Path $repo ".mediagit")
+  $odb2 = Get-DirMB (Join-Path $repo ".takewhale")
   $growth = [math]::Round($odb2 - $odb1, 2)
   Add-Row $id "commit-v2" "commit appended parquet" "exit 0; growth ~ tail size" $c2.Exit $(if ($c2.Exit -eq 0) { "PASS" } else { "FAIL" }) $c2.Sec "odb_growth_mb=$growth tail_mb=5"
 
@@ -128,7 +128,7 @@ function Run-M2 {
       Copy-Item -LiteralPath $big.FullName -Destination $destB -Force
       Invoke-MG $repoB @("add", $destB) $Phase | Out-Null
       $cb = Invoke-MG $repoB @("commit", "-m", "big dataset") $Phase 3600
-      Add-Row $id "stress-big" "commit $([math]::Round($big.Length/1GB,1))GB parquet" "exit 0" $cb.Exit $(if ($cb.Exit -eq 0) { "PASS" } else { "FAIL" }) $cb.Sec "odb_mb=$(Get-DirMB (Join-Path $repoB '.mediagit'))"
+      Add-Row $id "stress-big" "commit $([math]::Round($big.Length/1GB,1))GB parquet" "exit 0" $cb.Exit $(if ($cb.Exit -eq 0) { "PASS" } else { "FAIL" }) $cb.Sec "odb_mb=$(Get-DirMB (Join-Path $repoB '.takewhale'))"
       Test-FsckGate $id $repoB
     }
   }
@@ -174,7 +174,7 @@ function Run-M3 {
       $addArgs = if ($mode -eq "no-chunking") { @("add", "--no-chunking", $d2) } else { @("add", $d2) }
       Invoke-MG $r2 $addArgs $Phase | Out-Null
       Invoke-MG $r2 @("commit", "-m", "npz $mode") $Phase | Out-Null
-      $sizes[$mode] = Get-DirMB (Join-Path $r2 ".mediagit")
+      $sizes[$mode] = Get-DirMB (Join-Path $r2 ".takewhale")
       Test-FsckGate $id $r2
     }
     Add-Row $id "chunking-compare" "npz default vs --no-chunking" "informational" 0 "PASS" 0 "default_odb_mb=$($sizes['default']) nochunk_odb_mb=$($sizes['no-chunking']) npz_mb=$([math]::Round($npz.Length/1MB,2))"
@@ -263,7 +263,7 @@ function Run-M4 {
         Add-Row $id "clone-tag" "tag list (clone)" "model-v1 present" $tl.Exit $(if ($tagThere) { "PASS" } else { "FAIL" }) $tl.Sec ""
         # every working-tree file hash parity
         $mismatch = 0; $checked = 0
-        Get-ChildItem $repo -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.mediagit\\' -and $_.FullName -notmatch '\\\.qa-' } | ForEach-Object {
+        Get-ChildItem $repo -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.takewhale\\' -and $_.FullName -notmatch '\\\.qa-' } | ForEach-Object {
           $rel = $_.FullName.Substring($repo.Length + 1)
           $p2 = Join-Path $cloneDir $rel
           $checked++
@@ -295,14 +295,14 @@ function Run-M5 {
   Add-Row $id "stats-before" "stats --json" "exit 0" $statsBefore.Exit $(if ($statsBefore.Exit -eq 0) { "PASS" } else { "FAIL" }) $statsBefore.Sec ""
 
   $gc1 = Invoke-MG $repo @("gc", "--repack", "-y") $Phase
-  Add-Row $id "gc-repack" "gc --repack -y" "exit 0" $gc1.Exit $(if ($gc1.Exit -eq 0) { "PASS" } else { "FAIL" }) $gc1.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.mediagit'))"
+  Add-Row $id "gc-repack" "gc --repack -y" "exit 0" $gc1.Exit $(if ($gc1.Exit -eq 0) { "PASS" } else { "FAIL" }) $gc1.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.takewhale'))"
 
   # `gc --aggressive` was never implemented and has been removed from the CLI.
   # This step's purpose is "gc still works after the ML workload",
   # which plain gc covers; passing a flag that does nothing never tested
   # anything the bare command did not.
   $gc2 = Invoke-MG $repo @("gc", "-y") $Phase
-  Add-Row $id "gc-after-workload" "gc -y" "exit 0" $gc2.Exit $(if ($gc2.Exit -eq 0) { "PASS" } else { "FAIL" }) $gc2.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.mediagit'))"
+  Add-Row $id "gc-after-workload" "gc -y" "exit 0" $gc2.Exit $(if ($gc2.Exit -eq 0) { "PASS" } else { "FAIL" }) $gc2.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.takewhale'))"
 
   Test-FsckGate $id $repo @("--full")
 
@@ -320,7 +320,7 @@ function Run-M5 {
 }
 
 # ---------------------------------------------------------------------------
-# M6: opt-in tensor delta (MEDIAGIT_TENSOR_DELTA=1) on a 3-version real safetensors
+# M6: opt-in tensor delta (TAKEWHALE_TENSOR_DELTA=1) on a 3-version real safetensors
 # chain (pythia70m, ~280MB each). Asserts, with the knob ON: every version checks
 # out byte-exact, fsck is clean, gc then re-checkout is still byte-exact, and the
 # store is smaller than the same chain stored with the knob OFF.
@@ -361,18 +361,18 @@ function Run-M6 {
   $srcHashes = @($srcs | ForEach-Object { Get-QaHash $_ })
 
   # knob OFF baseline: same chain, same pinned CDC seed, no tensor delta.
-  $savedSeed = $env:MEDIAGIT_CDC_SEED
-  $env:MEDIAGIT_CDC_SEED = "20260716"
+  $savedSeed = $env:TAKEWHALE_CDC_SEED
+  $env:TAKEWHALE_CDC_SEED = "20260716"
   try {
-    $env:MEDIAGIT_TENSOR_DELTA = "0"
+    $env:TAKEWHALE_TENSOR_DELTA = "0"
     $repoOff = New-SandboxRepo "ml-M6-off" $Phase
     Build-TensorChain $repoOff $srcs | Out-Null
-    $offBytes = Get-QaDirBytes (Join-Path $repoOff ".mediagit")
+    $offBytes = Get-QaDirBytes (Join-Path $repoOff ".takewhale")
 
-    $env:MEDIAGIT_TENSOR_DELTA = "1"
+    $env:TAKEWHALE_TENSOR_DELTA = "1"
     $repoOn = New-SandboxRepo "ml-M6-on" $Phase
     $oids = Build-TensorChain $repoOn $srcs
-    $onBytes = Get-QaDirBytes (Join-Path $repoOn ".mediagit")
+    $onBytes = Get-QaDirBytes (Join-Path $repoOn ".takewhale")
 
     $smaller = $onBytes -lt $offBytes
     Add-Row $id "store-size" "store bytes knob on vs off" "on < off" 0 $(if ($smaller) { "PASS" } else { "FAIL" }) 0 "on=$onBytes off=$offBytes"
@@ -406,8 +406,8 @@ function Run-M6 {
     Add-Row $id "gc-recheckout" "gc --repack -y; reset --hard v1..v3; fsck" "byte-exact, clean" $gc.Exit $(if ($postOk) { "PASS" } else { "FAIL" }) $gc.Sec ("fsck=$($f2.Exit) " + ($script:m6Detail -join ";"))
     Write-QaGate $Phase "M6-tensor-delta-gc-recheckout" $postOk ("gc=$($gc.Exit) fsck=$($f2.Exit) " + ($script:m6Detail -join ";"))
   } finally {
-    Remove-Item Env:\MEDIAGIT_TENSOR_DELTA -EA SilentlyContinue
-    if ($null -ne $savedSeed) { $env:MEDIAGIT_CDC_SEED = $savedSeed } else { Remove-Item Env:\MEDIAGIT_CDC_SEED -EA SilentlyContinue }
+    Remove-Item Env:\TAKEWHALE_TENSOR_DELTA -EA SilentlyContinue
+    if ($null -ne $savedSeed) { $env:TAKEWHALE_CDC_SEED = $savedSeed } else { Remove-Item Env:\TAKEWHALE_CDC_SEED -EA SilentlyContinue }
   }
 }
 

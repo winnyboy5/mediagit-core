@@ -146,7 +146,7 @@ function Run-G1 {
   Add-Row $id "add" "add -A" "exit 0" $add.Exit $(if ($add.Exit -eq 0) { "PASS" } else { "FAIL" }) $add.Sec ""
 
   $c = Invoke-MG $repo @("commit", "-m", "import game assets") $Phase
-  Add-Row $id "commit" "commit" "exit 0" $c.Exit $(if ($c.Exit -eq 0) { "PASS" } else { "FAIL" }) $c.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.mediagit'))"
+  Add-Row $id "commit" "commit" "exit 0" $c.Exit $(if ($c.Exit -eq 0) { "PASS" } else { "FAIL" }) $c.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.takewhale'))"
 
   $st = Invoke-MG $repo @("status", "--porcelain") $Phase
   $dirty = ($st.Out -split "`r?`n" | Where-Object { $_ -match "^\s*(\?\?|M |A |D )" }).Count

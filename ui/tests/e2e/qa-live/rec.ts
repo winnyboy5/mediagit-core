@@ -67,7 +67,7 @@ export class Recorder {
     mkdirSync(this.dir, { recursive: true })
     this.log = join(OUT, `${id}-${slug}.log`)
     writeFileSync(this.log, `# ${id} ${slug}\n# started ${new Date().toISOString()}\n# cli ${CLI}\n\n`)
-    this.mgBefore = pidsOf('mediagit.exe')
+    this.mgBefore = pidsOf('takewhale.exe')
   }
 
   static async start(id: string, slug: string, opts: { gui?: boolean } = {}): Promise<Recorder> {
@@ -193,7 +193,7 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
   // CDP screenshots, not gdigrab: a GDI grab of the WebView2 window returns a frozen first
   // frame (the content is GPU-composited). Each frame is held until the next one, so the
   // MP4 keeps real timing.
-  async liveCapture<T>(fn: () => Promise<T>, _title = 'MediaGit'): Promise<T> {
+  async liveCapture<T>(fn: () => Promise<T>, _title = 'Takewhale'): Promise<T> {
     if (!this.page) return fn()
     const out = join(OUT, `${this.id}-${this.slug}-live.mp4`)
     const dir = join(this.dir, 'live')
@@ -237,13 +237,13 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
     const a: Check[] = []
     a.push({ ok: this.pageErrors.length === 0, what: 'ambient: no page errors', detail: this.pageErrors.slice(0, 8).join(' | ') })
     a.push({ ok: this.cliNoise.length === 0, what: 'ambient: no panic or backtrace in CLI output', detail: this.cliNoise.join(' | ') })
-    const stray = () => pidsOf('mediagit.exe').filter((p) => !this.mgBefore.includes(p))
+    const stray = () => pidsOf('takewhale.exe').filter((p) => !this.mgBefore.includes(p))
     const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
     // Describe each stray while it is still alive: it can exit between the last poll and the report.
     const seen = new Map<number, string>()
     const note = (pids: number[]) => { for (const p of pids) if (!seen.has(p)) seen.set(p, describePid(p)) }
     // An orphan is a process that STAYS. The app is shared across cases and watches the open
-    // repo: a case that changes files makes it re-read status a debounce later, a mediagit.exe
+    // repo: a case that changes files makes it re-read status a debounce later, a takewhale.exe
     // that lives for milliseconds. One sample caught such a call mid-flight and failed H-02
     // twice ("ORPHAN gone": it had exited before it could be described). So a pid counts only
     // when it is present in two samples a second apart; children of a just-closed app/server
@@ -262,11 +262,11 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
       if (!second.length) break
     }
     for (const [p, d] of seen) this.line(`STRAY ${p} ${d}`)
-    a.push({ ok: orphans.length === 0, what: 'ambient: no orphan mediagit.exe', detail: orphans.join(',') })
+    a.push({ ok: orphans.length === 0, what: 'ambient: no orphan takewhale.exe', detail: orphans.join(',') })
     // Say what each orphan is: command line, start time, and whether its parent is alive (and what it is).
     for (const pid of orphans) this.line(`ORPHAN ${describePid(pid)}`)
     for (const repo of this.repos) {
-      if (!existsSync(join(repo, '.mediagit'))) continue
+      if (!existsSync(join(repo, '.takewhale'))) continue
       let out = ''
       let code = 0
       try {
@@ -278,12 +278,12 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
       }
       a.push({ ok: code === 0, what: `ambient: fsck --quick ${repo}`, detail: code === 0 ? undefined : out.slice(-400) })
       // chunks.lock and gc.lock are persistent OS file locks that the CLI opens with create(true) and never
-      // removes (crates/mediagit-cli/src/chunks_lock.rs); deleting a lock file would race with its waiters.
+      // removes (crates/takewhale-cli/src/chunks_lock.rs); deleting a lock file would race with its waiters.
       // They are not leftovers. Any other *.lock still fails; add_releases_its_locks (add.rs) proves no
       // guard stays held.
       const PERSISTENT_LOCKS = new Set(['chunks.lock', 'gc.lock'])
-      const junk = readdirSync(join(repo, '.mediagit')).filter((f) => /\.(tmp|partial)$|\.lock$/.test(f) && !PERSISTENT_LOCKS.has(f))
-      a.push({ ok: junk.length === 0, what: `ambient: no leftover temp or lock files in ${repo}\\.mediagit`, detail: junk.join(',') })
+      const junk = readdirSync(join(repo, '.takewhale')).filter((f) => /\.(tmp|partial)$|\.lock$/.test(f) && !PERSISTENT_LOCKS.has(f))
+      a.push({ ok: junk.length === 0, what: `ambient: no leftover temp or lock files in ${repo}\\.takewhale`, detail: junk.join(',') })
     }
     for (const c of a) this.line(`${c.ok ? 'AMBIENT ok  ' : 'AMBIENT FAIL'} ${c.what}${c.detail ? ` :: ${c.detail}` : ''}`)
     return a

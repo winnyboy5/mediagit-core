@@ -171,7 +171,7 @@ export async function clearLocalServers(page: Page): Promise<number> {
       cur = await store<{ name: string; state: string } | null>(page, 'server', 's.local')
     }
     if (!cur) throw new Error('clearLocalServers: no local server could be selected')
-    // Only ever delete what the harness owns: the app runs with MEDIAGIT_DESKTOP_SERVER_DIR=work/app-server.
+    // Only ever delete what the harness owns: the app runs with TAKEWHALE_DESKTOP_SERVER_DIR=work/app-server.
     const dir = await serverDir(page, '', cur.name)
     const root = resolve(join(WORK, 'app-server')).toLowerCase() + '\\'
     if (!dir || !resolve(dir).toLowerCase().startsWith(root)) throw new Error(`clearLocalServers: "${cur.name}" lives in "${dir}", outside ${root}; not removing it`)

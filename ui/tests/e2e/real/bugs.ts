@@ -22,7 +22,7 @@ export async function attach(): Promise<Ctx> {
 }
 
 export const mg = (st: E2EState, cwd: string, args: string[], input?: string) =>
-  execFileSync(st.cli, args, { cwd, env: { ...process.env, ...st.env, MEDIAGIT_CDC_SEED: '20260716' }, encoding: 'utf8', input })
+  execFileSync(st.cli, args, { cwd, env: { ...process.env, ...st.env, TAKEWHALE_CDC_SEED: '20260716' }, encoding: 'utf8', input })
 
 export const tmp = (tag: string) => mkdtempSync(join(tmpdir(), `mg-${tag}-`))
 
@@ -80,13 +80,13 @@ export interface Srv { url: string; stop: () => void }
 
 /** A throwaway local server with one empty repo `name`; `auth` turns on sign-in with open sign-up. */
 export async function startServer(st: E2EState, name: string, auth: boolean): Promise<Srv> {
-  const exe = process.env.MG_E2E_SERVER ?? join(dirname(st.cli), 'mediagit-server.exe')
+  const exe = process.env.MG_E2E_SERVER ?? join(dirname(st.cli), 'takewhale-server.exe')
   const dir = tmp('srv')
   const fwd = (p: string) => p.replace(/\\/g, '/')
   const repo = join(dir, 'repos', name)
   mkdirSync(repo, { recursive: true })
   mg(st, dir, ['init', '--bare', repo])
-  writeFileSync(join(repo, '.mediagit', 'config.toml'), `[storage]\nbackend = "filesystem"\nbase_path = "${fwd(join(dir, 'storage'))}"\n`)
+  writeFileSync(join(repo, '.takewhale', 'config.toml'), `[storage]\nbackend = "filesystem"\nbase_path = "${fwd(join(dir, 'storage'))}"\n`)
   const port = await freePort()
   const authCfg = auth ? 'enable_auth = true\nallow_open_registration = true\njwt_secret = "' + randomBytes(24).toString('hex') + '"\n' : ''
   writeFileSync(join(dir, 'server.toml'), `port = ${port}\nhost = "127.0.0.1"\nrepos_dir = "${fwd(join(dir, 'repos'))}"\nenable_rate_limiting = false\n${authCfg}`)

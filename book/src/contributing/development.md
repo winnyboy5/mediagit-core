@@ -1,6 +1,6 @@
 # Development Setup
 
-A complete guide for setting up MediaGit for development and contribution.
+A complete guide for setting up Takewhale for development and contribution.
 
 ## Prerequisites
 
@@ -24,36 +24,36 @@ rustup component add rustfmt clippy
 ## Clone and Build
 
 ```bash
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 
 # Build (debug)
 cargo build
 
 # Build release binaries
-cargo build --release --bin mediagit --bin mediagit-server
+cargo build --release --bin takewhale --bin takewhale-server
 
 # Install locally
-cargo install --path crates/mediagit-cli
+cargo install --path crates/takewhale-cli
 ```
 
 ## Project Structure
 
 ```
-mediagit-core/
+takewhale-core/
 ├── crates/
-│   ├── mediagit-cli/          # CLI binary (clap commands)
-│   ├── mediagit-versioning/   # ODB, refs, commits, trees, pack files, chunking
-│   ├── mediagit-storage/      # LocalBackend + cloud StorageBackend trait
-│   ├── mediagit-compression/  # zstd/brotli, smart compression, ObjectType
-│   ├── mediagit-media/        # PSD/video/audio/3D format parsers
-│   ├── mediagit-config/       # TOML config schema, branch protection
-│   ├── mediagit-protocol/     # HTTP push/pull/clone protocol
-│   ├── mediagit-server/       # mediagit-server binary
-│   ├── mediagit-security/     # AES-GCM encryption, argon2 key derivation
-│   ├── mediagit-observability/ # tracing, structured logging
-│   ├── mediagit-metrics/      # Prometheus metrics
-│   └── mediagit-test-utils/   # Shared test helpers (publish = false)
+│   ├── takewhale-cli/          # CLI binary (clap commands)
+│   ├── takewhale-versioning/   # ODB, refs, commits, trees, pack files, chunking
+│   ├── takewhale-storage/      # LocalBackend + cloud StorageBackend trait
+│   ├── takewhale-compression/  # zstd/brotli, smart compression, ObjectType
+│   ├── takewhale-media/        # PSD/video/audio/3D format parsers
+│   ├── takewhale-config/       # TOML config schema, branch protection
+│   ├── takewhale-protocol/     # HTTP push/pull/clone protocol
+│   ├── takewhale-server/       # takewhale-server binary
+│   ├── takewhale-security/     # AES-GCM encryption, argon2 key derivation
+│   ├── takewhale-observability/ # tracing, structured logging
+│   ├── takewhale-metrics/      # Prometheus metrics
+│   └── takewhale-test-utils/   # Shared test helpers (publish = false)
 ├── book/                      # mdBook documentation source
 ├── docker/                    # Dockerfiles
 ├── docker-compose.test.yml    # Storage emulators for integration tests
@@ -70,7 +70,7 @@ mediagit-core/
 cargo test --workspace --all-features
 
 # Single crate
-cargo test -p mediagit-versioning
+cargo test -p takewhale-versioning
 
 # With output (for debugging)
 cargo test --workspace -- --nocapture
@@ -88,7 +88,7 @@ well-known defaults (`minio_docker_tests.rs`, `azure_azurite_tests.rs`,
 docker compose -f docker-compose.test.yml up -d
 
 # Run integration tests
-cargo test --ignored -p mediagit-storage -p mediagit-server --verbose
+cargo test --ignored -p takewhale-storage -p takewhale-server --verbose
 
 # Cleanup
 docker compose -f docker-compose.test.yml down -v
@@ -98,7 +98,7 @@ A separate handful of `#[ignore]` tests instead exercise real cloud accounts
 and skip themselves unless their own env vars are set (see each test's doc
 comment): `AZURE_STORAGE_ACCOUNT` / `AZURE_STORAGE_KEY` /
 `MG_QA_AZURE_CONTAINER` for the real-Azure diagnostic in `reqsign_diag.rs`,
-and `MEDIAGIT_GCS_BUCKET` / `MEDIAGIT_GCS_PROJECT` (or `GOOGLE_CLOUD_PROJECT`)
+and `TAKEWHALE_GCS_BUCKET` / `TAKEWHALE_GCS_PROJECT` (or `GOOGLE_CLOUD_PROJECT`)
 plus ADC for the real-GCS round-trip tests in `gcs_integration_tests.rs`.
 
 ### MSRV Check
@@ -175,9 +175,9 @@ cargo audit
 ### Repository Discovery
 
 ```rust
-use mediagit_cli::repo::find_repo_root;
+use takewhale_cli::repo::find_repo_root;
 let root = find_repo_root().await?;
-// Respects MEDIAGIT_REPO env var and -C flag
+// Respects TAKEWHALE_REPO env var and -C flag
 ```
 
 ### ObjectDatabase Construction
@@ -190,9 +190,9 @@ let odb = ObjectDatabase::with_smart_compression(root).await?;
 ### Config Loading
 
 ```rust
-use mediagit_config::schema::Config;
+use takewhale_config::schema::Config;
 let config = Config::load(&repo_root).await?;
-// Author priority: --author CLI > MEDIAGIT_AUTHOR_NAME env > config.toml [author]
+// Author priority: --author CLI > TAKEWHALE_AUTHOR_NAME env > config.toml [author]
 // (commit refuses rather than guess further; lock and some other commands
 // fall back to $USER as a last resort)
 ```
@@ -209,12 +209,12 @@ let path = dunce::canonicalize(&path)?;
 
 ```rust
 // Use ProgressTracker from src/progress.rs, not raw indicatif
-use mediagit_cli::progress::ProgressTracker;
+use takewhale_cli::progress::ProgressTracker;
 ```
 
 ## Adding a New CLI Command
 
-1. Create `crates/mediagit-cli/src/commands/mycommand.rs`
+1. Create `crates/takewhale-cli/src/commands/mycommand.rs`
 2. Derive `clap::Parser` on your args struct
 3. Add `pub mod mycommand;` to `commands/mod.rs`
 4. Add a variant to the `Commands` enum in `main.rs`
@@ -222,8 +222,8 @@ use mediagit_cli::progress::ProgressTracker;
 
 ## Adding a New Storage Backend
 
-1. Implement the `Backend` trait in `mediagit-storage`
-2. Add a variant to `StorageConfig` enum in `mediagit-config/src/schema.rs`
+1. Implement the `Backend` trait in `takewhale-storage`
+2. Add a variant to `StorageConfig` enum in `takewhale-config/src/schema.rs`
 3. Wire up construction in the storage factory
 4. Add integration tests with `#[ignore]` and an emulator
 5. Document in `book/src/architecture/backend-*.md`
@@ -256,9 +256,9 @@ mdbook serve
 
 When developing on Windows via WSL2 with the repository on an NTFS mount:
 - Cargo's fingerprinting may not detect file changes reliably on NTFS mounts
-- Prefer cloning to a WSL2-native path (e.g. `~/projects/mediagit-core`) for reliable incremental builds
-- The Linux ELF binary at `target/release/mediagit` works from WSL2
-- The Windows PE binary (`mediagit.exe`) requires building from Windows `cmd` or PowerShell
+- Prefer cloning to a WSL2-native path (e.g. `~/projects/takewhale-core`) for reliable incremental builds
+- The Linux ELF binary at `target/release/takewhale` works from WSL2
+- The Windows PE binary (`takewhale.exe`) requires building from Windows `cmd` or PowerShell
 
 ## Troubleshooting
 
@@ -315,6 +315,6 @@ prevents the CRLF issue from recurring on subsequent checkouts.
 
 ## Getting Help
 
-- Check existing issues: [GitHub Issues](https://github.com/winnyboy5/mediagit-core/issues)
-- Review [CONTRIBUTING.md](https://github.com/winnyboy5/mediagit-core/blob/main/CONTRIBUTING.md)
+- Check existing issues: [GitHub Issues](https://github.com/winnyboy5/takewhale-core/issues)
+- Review [CONTRIBUTING.md](https://github.com/winnyboy5/takewhale-core/blob/main/CONTRIBUTING.md)
 - Read the [Architecture Overview](../architecture/README.md)

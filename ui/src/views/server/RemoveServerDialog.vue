@@ -81,7 +81,7 @@ async function remove(deleteData: boolean) {
   <Dialog v-model:open="open" initial-focus="[data-initial-focus]" :title="done ? `${subject.name} is removed` : `Remove ${subject.name}?`" :description="done ? undefined : 'Choose what happens to its files. Nothing changes until you press one of the buttons.'">
     <div v-if="done" class="stack" data-testid="remove-done">
       <p v-if="done.kept.length">
-        The server folder was kept, because it holds files MediaGit did not make. Delete them yourself if you no longer need them.
+        The server folder was kept, because it holds files Takewhale did not make. Delete them yourself if you no longer need them.
       </p>
       <p v-if="done.kept.length" class="mono path">{{ subject.folder }}</p>
       <ul v-if="done.kept.length" class="plain mono" aria-label="Files left in the folder">

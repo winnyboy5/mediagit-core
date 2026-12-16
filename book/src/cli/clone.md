@@ -1,16 +1,16 @@
-# mediagit clone
+# takewhale clone
 
-Clone a remote MediaGit repository.
+Clone a remote Takewhale repository.
 
 ## Synopsis
 
 ```bash
-mediagit clone [OPTIONS] <URL> [DIRECTORY]
+takewhale clone [OPTIONS] <URL> [DIRECTORY]
 ```
 
 ## Description
 
-Creates a local copy of a remote MediaGit repository, downloading all objects and
+Creates a local copy of a remote Takewhale repository, downloading all objects and
 setting up a remote named `origin` pointing to the source URL. Objects are fetched
 via presigned-URL direct-from-backend transfer (with server-proxy fallback); cloud
 packs bundle many chunks into a single download for fast clones of small-chunk
@@ -40,7 +40,7 @@ Show detailed transfer information.
 ### Basic clone
 
 ```bash
-$ mediagit clone http://media-server.example.com/my-project
+$ takewhale clone http://media-server.example.com/my-project
 Cloning into 'my-project'...
 Receiving objects: 100% (1,234 objects, 2.4 GB)
 ✓ Cloned 'my-project' in 12.3s
@@ -49,29 +49,29 @@ Receiving objects: 100% (1,234 objects, 2.4 GB)
 ### Clone into specific directory
 
 ```bash
-$ mediagit clone http://media-server.example.com/vfx-shots game-assets
+$ takewhale clone http://media-server.example.com/vfx-shots game-assets
 Cloning into 'game-assets'...
 ```
 
 ### Clone specific branch
 
 ```bash
-$ mediagit clone --branch production http://media-server.example.com/my-project
+$ takewhale clone --branch production http://media-server.example.com/my-project
 ```
 
 ## Other branches
 
 A clone downloads the default branch only. The other branches are listed and
-stay on the server until you need them: `mediagit branch switch <branch>`
-downloads one on demand. `mediagit fsck` prints a "not downloaded yet" note for
+stay on the server until you need them: `takewhale branch switch <branch>`
+downloads one on demand. `takewhale fsck` prints a "not downloaded yet" note for
 each and passes.
 
 ## After Cloning
 
 ```bash
 cd my-project
-mediagit log --oneline    # view history
-mediagit status           # check working tree
+takewhale log --oneline    # view history
+takewhale status           # check working tree
 ```
 
 ## Exit Status
@@ -93,6 +93,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit remote](./remote.md) - Manage remote repositories
-- [mediagit fetch](./fetch.md) - Fetch from remote
-- [mediagit pull](./pull.md) - Fetch and merge from remote
+- [takewhale remote](./remote.md) - Manage remote repositories
+- [takewhale fetch](./fetch.md) - Fetch from remote
+- [takewhale pull](./pull.md) - Fetch and merge from remote

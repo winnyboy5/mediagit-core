@@ -1,18 +1,18 @@
-# mediagit stash
+# takewhale stash
 
 Save and restore uncommitted changes.
 
 ## Synopsis
 
 ```bash
-mediagit stash save [-m <MESSAGE>] [-u] [PATHS...]
-mediagit stash push [-m <MESSAGE>] [-u] [PATHS...]
-mediagit stash list
-mediagit stash show [<STASH>]
-mediagit stash apply [<STASH>]
-mediagit stash pop [<STASH>]
-mediagit stash drop [<STASH>]
-mediagit stash clear [--force]
+takewhale stash save [-m <MESSAGE>] [-u] [PATHS...]
+takewhale stash push [-m <MESSAGE>] [-u] [PATHS...]
+takewhale stash list
+takewhale stash show [<STASH>]
+takewhale stash apply [<STASH>]
+takewhale stash pop [<STASH>]
+takewhale stash drop [<STASH>]
+takewhale stash clear [--force]
 ```
 
 ## Description
@@ -20,7 +20,7 @@ mediagit stash clear [--force]
 Stash allows you to save uncommitted changes to a stack and restore them later.
 Useful when you need to switch branches without committing work-in-progress.
 
-Stash entries are stored in `.mediagit/stash/` as numbered entries.
+Stash entries are stored in `.takewhale/stash/` as numbered entries.
 
 ## Subcommands
 
@@ -29,7 +29,7 @@ Stash entries are stored in `.mediagit/stash/` as numbered entries.
 Save current changes to the stash. `push` is the git-style form of `save`: both take `-m`, `-u` and `PATHS`; only `save` also accepts the message as a bare argument (`stash save "WIP"`).
 
 ```bash
-mediagit stash save [-m <MESSAGE>] [-u] [PATHS...]
+takewhale stash save [-m <MESSAGE>] [-u] [PATHS...]
 ```
 
 Options:
@@ -43,7 +43,7 @@ Options:
 Show all stash entries.
 
 ```bash
-mediagit stash list
+takewhale stash list
 ```
 
 ### `show`
@@ -51,7 +51,7 @@ mediagit stash list
 Show the diff of a stash entry.
 
 ```bash
-mediagit stash show [<STASH>]
+takewhale stash show [<STASH>]
 ```
 
 `STASH` defaults to `stash@{0}` (most recent).
@@ -61,7 +61,7 @@ mediagit stash show [<STASH>]
 Apply a stash entry without removing it from the stack.
 
 ```bash
-mediagit stash apply [<STASH>]
+takewhale stash apply [<STASH>]
 ```
 
 ### `pop`
@@ -69,7 +69,7 @@ mediagit stash apply [<STASH>]
 Apply and remove the most recent (or specified) stash entry.
 
 ```bash
-mediagit stash pop [<STASH>]
+takewhale stash pop [<STASH>]
 ```
 
 ### `drop`
@@ -77,7 +77,7 @@ mediagit stash pop [<STASH>]
 Remove a stash entry without applying it.
 
 ```bash
-mediagit stash drop [<STASH>]
+takewhale stash drop [<STASH>]
 ```
 
 ### `clear`
@@ -85,7 +85,7 @@ mediagit stash drop [<STASH>]
 Remove all stash entries. Prompts for confirmation unless `--force` is specified.
 
 ```bash
-mediagit stash clear [--force]
+takewhale stash clear [--force]
 ```
 
 Options:
@@ -96,14 +96,14 @@ Options:
 ### Save current changes
 
 ```bash
-$ mediagit stash save -m "WIP: texture adjustments"
+$ takewhale stash save -m "WIP: texture adjustments"
 Stashed changes in stash@{0}: WIP: texture adjustments
 ```
 
 ### List stashes
 
 ```bash
-$ mediagit stash list
+$ takewhale stash list
 stash@{0}: WIP: texture adjustments (3 files, 145 MB)
 stash@{1}: Experimental lighting rig
 stash@{2}: Audio sync fixes
@@ -112,7 +112,7 @@ stash@{2}: Audio sync fixes
 ### Apply and remove latest stash
 
 ```bash
-$ mediagit stash pop
+$ takewhale stash pop
 Applying stash@{0}: WIP: texture adjustments
 3 files restored
 ```
@@ -120,19 +120,19 @@ Applying stash@{0}: WIP: texture adjustments
 ### Apply an older stash
 
 ```bash
-$ mediagit stash apply stash@{2}
+$ takewhale stash apply stash@{2}
 ```
 
 ### Stash including untracked files
 
 ```bash
-$ mediagit stash save --include-untracked -m "Work in progress"
+$ takewhale stash save --include-untracked -m "Work in progress"
 ```
 
 ### Clear all stashes in a script
 
 ```bash
-$ mediagit stash clear --force
+$ takewhale stash clear --force
 All stash entries cleared.
 ```
 
@@ -171,6 +171,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit status](./status.md) - Show working tree status
-- [mediagit branch](./branch.md) - Switch branches
-- [mediagit reset](./reset.md) - Reset working tree changes
+- [takewhale status](./status.md) - Show working tree status
+- [takewhale branch](./branch.md) - Switch branches
+- [takewhale reset](./reset.md) - Reset working tree changes

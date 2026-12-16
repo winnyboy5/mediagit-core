@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>takewhale</id>
+    <version>0.8.0-rc.1</version>
+    <packageSourceUrl>https://github.com/winnyboy5/takewhale-core</packageSourceUrl>
+    <owners>Takewhale Contributors</owners>
+
+    <title>Takewhale</title>
+    <authors>Takewhale Contributors</authors>
+    <projectUrl>https://takewhale.com</projectUrl>
+    <iconUrl>https://takewhale.com/icon.png</iconUrl>
+    <copyright>2025 Takewhale Contributors</copyright>
+    <licenseUrl>https://github.com/winnyboy5/takewhale-core/blob/main/LICENSE</licenseUrl>
+    <!-- true, because BUSL-1.1 is source-available and restricts one class of
+         use (offering Takewhale to third parties as a competing service).
+         Telling the package manager no acceptance is needed while shipping a
+         licence that restricts use would be misleading. -->
+    <requireLicenseAcceptance>true</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/winnyboy5/takewhale-core</projectSourceUrl>
+    <docsUrl>https://winnyboy5.github.io/takewhale-core</docsUrl>
+    <bugTrackerUrl>https://github.com/winnyboy5/takewhale-core/issues</bugTrackerUrl>
+    <tags>git version-control media binary-files large-files</tags>
+
+    <summary>Git-based version control system optimized for large media files</summary>
+    <description>
+Takewhale is a modern version control system designed specifically for managing large binary files such as images, videos, 3D models, and machine learning datasets. It provides:
+
+* Fast branch switching (under 100ms)
+* Intelligent compression and deduplication
+* Media-aware merge capabilities
+* Support for multiple cloud storage backends (S3, Azure, GCS, MinIO)
+* Git-compatible workflow
+
+Perfect for game development, VFX, machine learning, and any project dealing with large binary assets.
+    </description>
+    <releaseNotes>https://github.com/winnyboy5/takewhale-core/releases/tag/v0.1.0</releaseNotes>
+  </metadata>
+
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

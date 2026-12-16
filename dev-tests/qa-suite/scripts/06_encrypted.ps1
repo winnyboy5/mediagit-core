@@ -30,8 +30,8 @@ param([switch]$KeepWork)
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "06_encrypted"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "encrypted_results.tsv"
 $script:AllPass = $true
@@ -73,13 +73,13 @@ function New-QaKeyfile([string]$Path) {
 # the exact mistake that shipped once already in an equivalent Rust test.
 function Get-QaSealCount([string]$RepoRoot) {
   $stats = @{ Examined = 0; Sealed = 0 }
-  $md = Join-Path $RepoRoot ".mediagit"
+  $md = Join-Path $RepoRoot ".takewhale"
   if (-not (Test-Path $md)) { return $stats }
   foreach ($f in Get-ChildItem $md -Recurse -File -EA SilentlyContinue) {
     $p = $f.FullName
     # Match on the object DIRECTORIES rather than a fixed prefix. An inited
-    # repo stores under .mediagit\objects\<ns>\chunks\.., a clone under
-    # .mediagit\<ns>\chunks\.. -- a hardcoded path finds one and silently
+    # repo stores under .takewhale\objects\<ns>\chunks\.., a clone under
+    # .takewhale\<ns>\chunks\.. -- a hardcoded path finds one and silently
     # reports "0 of 0" for the other, which reads as a pass.
     $isObjectDir = ($p -like '*\chunks\*') -or ($p -like '*\objects\*') -or ($p -like '*\manifests\*')
     if (-not $isObjectDir) { continue }
@@ -100,7 +100,7 @@ function Get-QaSealCount([string]$RepoRoot) {
   return $stats
 }
 
-$prevKeyfile = $env:MEDIAGIT_ENCRYPTION_KEYFILE
+$prevKeyfile = $env:TAKEWHALE_ENCRYPTION_KEYFILE
 $results = @()
 
 try {
@@ -123,7 +123,7 @@ try {
 
       # --- a fresh, encrypted repository. Encryption is init-time-only, so the
       # key has to exist before the first object does.
-      $env:MEDIAGIT_ENCRYPTION_KEYFILE = $clientKey
+      $env:TAKEWHALE_ENCRYPTION_KEYFILE = $clientKey
       $repo = New-SandboxRepo "$tag-src" $Phase
       $init = Invoke-MG $repo @("key", "init") $Phase
       if ($init.Exit -ne 0) { Rec "$tag-roundtrip" $false "key init failed: $($init.Out)"; continue }
@@ -219,7 +219,7 @@ try {
     $msrv = Start-QaServer -Backend "minio" -Phase "$Phase-mismatch" -EncryptionKeyfile $mServerKey
 
     # An encrypted repository, pushed, so the REMOTE now holds a key.
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $mClientKey
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $mClientKey
     $encRepo = New-SandboxRepo "$mtag-enc" $Phase
     $ki = Invoke-MG $encRepo @("key", "init") $Phase
     if ($ki.Exit -ne 0) { throw "key init failed: $($ki.Out)" }
@@ -278,8 +278,8 @@ try {
   }
 
 } finally {
-  if ($null -eq $prevKeyfile) { Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -EA SilentlyContinue }
-  else { $env:MEDIAGIT_ENCRYPTION_KEYFILE = $prevKeyfile }
+  if ($null -eq $prevKeyfile) { Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -EA SilentlyContinue }
+  else { $env:TAKEWHALE_ENCRYPTION_KEYFILE = $prevKeyfile }
 }
 
 if (-not $KeepWork) { Invoke-QaTeardown $Phase @("enc-*") }

@@ -16,7 +16,7 @@ test('01 Create and open a project', async () => {
   copyMedia(dir, '3D_model_of_Shucaris_ankylosskelos_appendage.png')
   try {
     await toWelcome(page, true)
-    await ch.caption('MediaGit keeps every version of your big creative files', 3500)
+    await ch.caption('Takewhale keeps every version of your big creative files', 3500)
 
     await answerPicker(page, dir)
     await ch.caption('Start a project from any folder, even one that already has files', 3000)

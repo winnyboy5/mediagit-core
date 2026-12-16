@@ -23,7 +23,7 @@ test.describe('Sync: states', () => {
     await expect(state).toContainText('Not yet from this app')
     // Fetch is on the page; Get latest / Send are the hub header's (with a count when there is one).
     for (const n of ['Fetch', 'Get latest', 'Send']) await expect(page.getByRole('button', { name: new RegExp(`^${n}( \\d+)?$`) })).toBeEnabled()
-    await expect(page.locator('[data-remote="origin"]')).toContainText('https://mediagit.studio.example/hero-film')
+    await expect(page.locator('[data-remote="origin"]')).toContainText('https://takewhale.studio.example/hero-film')
     await expectNoAxeViolations(page)
   })
 

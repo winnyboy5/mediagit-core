@@ -1,6 +1,6 @@
 # Storage Backends
 
-MediaGit supports 7 storage backends through a unified trait-based abstraction. All 614/614 deep tests pass across the cloud backends (MinIO 151, AWS 150, Azure 154, GCS 159; 2026-06-02), with cloud storage savings of 26.3–26.5% on AWS, Azure and GCS (MinIO measured 8.4% on a cumulative multi-push fixture, so it is not comparable).
+Takewhale supports 7 storage backends through a unified trait-based abstraction. All 614/614 deep tests pass across the cloud backends (MinIO 151, AWS 150, Azure 154, GCS 159; 2026-06-02), with cloud storage savings of 26.3–26.5% on AWS, Azure and GCS (MinIO measured 8.4% on a cumulative multi-push fixture, so it is not comparable).
 
 ## Available Backends
 
@@ -29,7 +29,7 @@ pub trait StorageBackend: Send + Sync + Debug {
 
 ## Cloud Packs and Presigned Transfer
 
-For cloud backends, MediaGit does not store each chunk as its own object. The client bundles chunks into **cloud packs** (≤ 64 MiB / ≤ 1024 chunks, with an embedded index), cutting per-repository object counts from tens of thousands to a few hundred. See [Cloud Packs](./cloud-packs.md) for the full design.
+For cloud backends, Takewhale does not store each chunk as its own object. The client bundles chunks into **cloud packs** (≤ 64 MiB / ≤ 1024 chunks, with an embedded index), cutting per-repository object counts from tens of thousands to a few hundred. See [Cloud Packs](./cloud-packs.md) for the full design.
 
 Transfer is **presigned** wherever the backend can sign:
 
@@ -41,7 +41,7 @@ The message flow between client, server, and backend:
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant S as mediagit-server
+    participant S as takewhale-server
     participant B as Cloud Backend<br/>(S3/MinIO/Azure/GCS)
 
     Note over C,B: Push
@@ -88,7 +88,7 @@ Two consequences worth knowing:
 - **A 404 on a presigned GET is retried through the proxy after a short delay**,
   because a just-written object may not be visible yet on an
   eventually-consistent backend. That delay is
-  `MEDIAGIT_404_FALLBACK_DELAY_MS` (default 500).
+  `TAKEWHALE_404_FALLBACK_DELAY_MS` (default 500).
 
 ## Configuration
 
@@ -151,12 +151,12 @@ flowchart TD
 
 ## Migration Between Backends
 
-`mediagit clone`/`remote add` only accept `http://`/`https://` URLs (or a
-local filesystem path for clone) — MediaGit always talks to a
-`mediagit-server` over HTTP, never directly to a storage bucket via a
+`takewhale clone`/`remote add` only accept `http://`/`https://` URLs (or a
+local filesystem path for clone) — Takewhale always talks to a
+`takewhale-server` over HTTP, never directly to a storage bucket via a
 `s3://`/`azure://`-style URL; those schemes are rejected. The storage
 backend a *server* uses is chosen under `[storage]` in that server's own
-`.mediagit/config.toml`, not by the client's remote URL. To move a
+`.takewhale/config.toml`, not by the client's remote URL. To move a
 repository's data to a different backend, change that server's storage
 config (or point a new server at the new backend) and re-push/re-clone
 through the normal HTTP remote — see [Storage Backend Configuration](../guides/storage-config.md).

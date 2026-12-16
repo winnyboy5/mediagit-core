@@ -53,7 +53,7 @@ test.describe('BUG-005: the rail creates, clones and opens in place', () => {
     await page.goto('/#/files/all', { waitUntil: 'domcontentloaded' })
     await page.getByTestId('repo-switcher').click()
     await page.getByRole('menuitem', { name: 'Open a repository…' }).click()
-    await expect(page.locator('.mg-d', { hasText: 'Not a MediaGit repository' })).toBeVisible()
+    await expect(page.locator('.mg-d', { hasText: 'Not a Takewhale repository' })).toBeVisible()
     await expect(page).toHaveURL(/#\/files\/all$/)
     await expect(page.getByTestId('repo-switcher')).toContainText('hero-film')
   })

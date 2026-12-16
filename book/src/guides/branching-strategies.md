@@ -15,17 +15,17 @@ Keep `main` as the version everyone builds on. Do each piece of work on its
 own short-lived branch and merge it back when it is done.
 
 ```bash
-mediagit branch create shot-042-relight      # start from the current version
-mediagit branch switch shot-042-relight
+takewhale branch create shot-042-relight      # start from the current version
+takewhale branch switch shot-042-relight
 # ... edit, then:
-mediagit add renders/shot_042/
-mediagit commit -m "Relight shot 042"
+takewhale add renders/shot_042/
+takewhale commit -m "Relight shot 042"
 
-mediagit branch switch main
-mediagit pull                                # get everyone else's work first
-mediagit merge shot-042-relight
-mediagit push
-mediagit branch delete shot-042-relight
+takewhale branch switch main
+takewhale pull                                # get everyone else's work first
+takewhale merge shot-042-relight
+takewhale push
+takewhale branch delete shot-042-relight
 ```
 
 Keep feature branches short. The longer a branch lives, the more likely
@@ -41,10 +41,10 @@ Locks are what make parallel work on binary media safe. Lock a file before
 you start editing it; release the lock when your change is pushed.
 
 ```bash
-mediagit lock create characters/hero.blend
+takewhale lock create characters/hero.blend
 # ... edit, commit, push ...
-mediagit lock unlock characters/hero.blend
-mediagit lock list                           # who is editing what
+takewhale lock unlock characters/hero.blend
+takewhale lock list                           # who is editing what
 ```
 
 Locks live on the server. With enforcement on (the server default), a push
@@ -57,7 +57,7 @@ See [lock](../cli/lock.md) for how enforcement works and when it is skipped.
 ## Protect `main`
 
 ```bash
-mediagit branch protect main
+takewhale branch protect main
 ```
 
 A protected branch cannot be deleted or renamed over with `branch delete` /
@@ -67,16 +67,16 @@ does not require reviews; use locks and agreed habits for those.
 
 ## Merge or rebase?
 
-- **Merge** (`mediagit merge <branch>`) keeps both histories and adds a merge
+- **Merge** (`takewhale merge <branch>`) keeps both histories and adds a merge
   commit. Use it to bring a finished feature branch into `main`.
-- **Rebase** (`mediagit rebase main`) replays your branch's commits on top of
+- **Rebase** (`takewhale rebase main`) replays your branch's commits on top of
   `main`, giving a straight history. Use it on your own branch before merging,
   never on a branch other people have pulled.
-  `mediagit rebase main feature` rebases `feature` without switching to it
+  `takewhale rebase main feature` rebases `feature` without switching to it
   first.
 
 When either one hits a binary conflict, one side is written to the working
-folder unmarked. Replace it with the version you want, `mediagit add` it, and
+folder unmarked. Replace it with the version you want, `takewhale add` it, and
 continue (`merge --continue` / `rebase --continue`).
 
 See [merge](../cli/merge.md), [rebase](../cli/rebase.md).
@@ -87,15 +87,15 @@ When a delivery needs to freeze while work continues, branch from the version
 you deliver and tag it:
 
 ```bash
-mediagit branch create release-2026-12 <commit>
-mediagit tag create v1.0 <commit>
+takewhale branch create release-2026-12 <commit>
+takewhale tag create v1.0 <commit>
 ```
 
 Fix problems on the release branch, then copy each fix back to `main` without
 switching branches:
 
 ```bash
-mediagit cherry-pick --onto main <fix-commit>
+takewhale cherry-pick --onto main <fix-commit>
 ```
 
 `--onto` refuses instead of writing conflict markers if the fix does not apply

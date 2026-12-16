@@ -37,7 +37,7 @@ async function add() {
 </script>
 
 <template>
-  <Dialog v-model:open="open" title="Add server folder" description="This folder already holds a MediaGit server. The app will list it, so you can start, stop and manage it here. Your files are not changed; the app adds its own settings file.">
+  <Dialog v-model:open="open" title="Add server folder" description="This folder already holds a Takewhale server. The app will list it, so you can start, stop and manage it here. Your files are not changed; the app adds its own settings file.">
     <form id="adopt-form" class="form" autocomplete="off" @submit.prevent="add">
       <p class="path mono" data-testid="adopt-folder">{{ folder }}</p>
       <TextField v-model="name" label="Name" hint="How it shows in the server list." :error="nameError" />

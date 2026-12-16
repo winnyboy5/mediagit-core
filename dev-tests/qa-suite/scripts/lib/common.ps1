@@ -14,8 +14,8 @@ $ErrorActionPreference = "Continue"
 # Set here rather than per script: ten phases commit, and the four that already
 # set it locally were the only reason this was not caught sooner. A phase that
 # deliberately tests the refusal (12_safety SAFE11) clears these explicitly.
-if (-not $env:MEDIAGIT_AUTHOR_NAME)  { $env:MEDIAGIT_AUTHOR_NAME  = "QA-Suite" }
-if (-not $env:MEDIAGIT_AUTHOR_EMAIL) { $env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local" }
+if (-not $env:TAKEWHALE_AUTHOR_NAME)  { $env:TAKEWHALE_AUTHOR_NAME  = "QA-Suite" }
+if (-not $env:TAKEWHALE_AUTHOR_EMAIL) { $env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local" }
 
 # A campaign appends to a handful of shared log/TSV files thousands of times over many
 # hours; a scanner/indexer briefly opening one for a read is enough to win the race and
@@ -200,11 +200,11 @@ function Write-QaFault([string]$Context, $ErrorRecord) {
   return "$($xd.ExType): $ErrorRecord (see harness-faults.log)"
 }
 
-# Run mediagit against a repo. Returns @{Exit; Sec; Out} - Out is combined stdout+stderr text.
+# Run takewhale against a repo. Returns @{Exit; Sec; Out} - Out is combined stdout+stderr text.
 # Full output also appended to $QA.Logs\<Phase>-cmds.log for post-hoc digging.
 # Enforces $TimeoutSec: on timeout, kills process tree and returns exit 124.
 # -StdIn: lines fed to the child's stdin in order (one dialoguer Input/Password
-# prompt per line), for driving interactive commands like `mediagit auth login`
+# prompt per line), for driving interactive commands like `takewhale auth login`
 # non-interactively. Omit (default) for every existing non-interactive call.
 # @("") still redirects (one empty line): the child must never inherit the
 # launcher's console, or a hidden-console launch reaches a real prompt.
@@ -232,7 +232,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   # StandardError) is IDisposable, and letting $proc fall out of scope only makes
   # it GC-eligible - the handles are not freed until the finalizer runs. Disposing
   # deterministically is correct practice regardless, and measurably reduces
-  # handle churn: 400 spawns of mediagit.exe grew this host's handle count by
+  # handle churn: 400 spawns of takewhale.exe grew this host's handle count by
   # +367 without Dispose vs +47 with it (measured 2026-08-04).
   #
   # HONEST SCOPE - this is hygiene, NOT a proven cure. It was added while
@@ -329,7 +329,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
           # second reading separates them.
           #
           # Identified by the ports the client is actually connected to, not by
-          # process name: a campaign runs several mediagit-server instances at
+          # process name: a campaign runs several takewhale-server instances at
           # once and blaming the wrong one is worse than saying nothing.
           $srvCpu1 = $null
           $srvPids = @()
@@ -455,7 +455,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
       # 28 minutes (reproduced standalone 2026-08-25): silo, restarted by the
       # drill, inherited the harness's stdout via `Start-Process
       # -RedirectStandardOutput` and pinned it. Proven by killing silo - the
-      # harness's own log file, still locked with every powershell and mediagit
+      # harness's own log file, still locked with every powershell and takewhale
       # process already dead, became deletable the instant silo died.
       #
       # The daemon side is fixed where it belongs (start detached, so nothing is
@@ -531,7 +531,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   }
 
   $log = Join-Path $QA.Logs "$Phase-cmds.log"
-  Add-QaContentRetry $log ("### mediagit {0}  (repo={1} exit={2} sec={3:n1})" -f ($MgArgs -join " "), $Repo, $code, $sw.Elapsed.TotalSeconds)
+  Add-QaContentRetry $log ("### takewhale {0}  (repo={1} exit={2} sec={3:n1})" -f ($MgArgs -join " "), $Repo, $code, $sw.Elapsed.TotalSeconds)
   Add-QaContentRetry $log $out
 
   # Stall visibility. Most callers discard this result with `| Out-Null` (11
@@ -546,7 +546,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   # (e.g. A4 in 07_abuse.ps1).
   $stallWarnSec = [int](_Env "MG_QA_STALL_WARN_SEC" "600")
   if ($sw.Elapsed.TotalSeconds -ge $stallWarnSec) {
-    Write-QaLog $Phase ("SLOW: mediagit {0} took {1:n1}s (>= MG_QA_STALL_WARN_SEC={2}s, exit={3}) - possible stall" `
+    Write-QaLog $Phase ("SLOW: takewhale {0} took {1:n1}s (>= MG_QA_STALL_WARN_SEC={2}s, exit={3}) - possible stall" `
       -f ($MgArgs -join " "), $sw.Elapsed.TotalSeconds, $stallWarnSec, $code)
   }
 
@@ -573,7 +573,7 @@ function Get-QaHash([string]$Path) { (Get-FileHash -Algorithm SHA256 -Path $Path
 
 function Get-DirMB([string]$Path, [switch]$ExcludeOdb) {
   $f = Get-ChildItem $Path -Recurse -File -EA SilentlyContinue
-  if ($ExcludeOdb) { $f = $f | Where-Object { $_.FullName -notmatch '\\\.mediagit\\' } }
+  if ($ExcludeOdb) { $f = $f | Where-Object { $_.FullName -notmatch '\\\.takewhale\\' } }
   return [math]::Round((($f | Measure-Object Length -Sum).Sum) / 1MB, 2)
 }
 
@@ -674,14 +674,14 @@ function Exit-QaPhase([string]$Phase, [bool]$ExtraFail = $false) {
   }
 }
 
-# Sorted "hash  relpath" lines for every non-.mediagit file: full-tree content parity.
+# Sorted "hash  relpath" lines for every non-.takewhale file: full-tree content parity.
 # Used wherever a clone/pull must be proven byte-identical to its source - Test-Path
 # on the destination proves only that a directory exists, never that it holds the
 # right bytes, and that is exactly the class of defect these drills exist to catch.
 function Get-QaTreeHashes([string]$Root) {
   $full = (Get-Item $Root).FullName
   Get-ChildItem $full -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notmatch '\\\.mediagit\\' } |
+    Where-Object { $_.FullName -notmatch '\\\.takewhale\\' } |
     ForEach-Object { "{0}  {1}" -f (Get-QaHash $_.FullName), $_.FullName.Substring($full.Length + 1) } |
     Sort-Object
 }
@@ -689,7 +689,7 @@ function Get-QaTreeHashes([string]$Root) {
 # Resolve a repo's chunk-deltas directory, whatever its object namespace is.
 # Returns $null when the repo has no chunk-delta storage yet.
 function Get-QaChunkDeltaDir([string]$Repo) {
-  $objects = Join-Path $Repo ".mediagit\objects"
+  $objects = Join-Path $Repo ".takewhale\objects"
   if (-not (Test-Path $objects)) { return $null }
   $hit = Get-ChildItem $objects -Directory -EA SilentlyContinue | ForEach-Object {
     $c = Join-Path $_.FullName "chunk-deltas"
@@ -716,7 +716,7 @@ function Get-QaChunkDeltaDir([string]$Repo) {
 # Callers must branch on -1 explicitly.
 function Get-QaChainStats([string]$Repo) {
   $stats = @{ MaxDepth = -1; CycleCount = 0; ChainCount = 0 }
-  # Objects live under .mediagit\objects\<repo_namespace>\, and the namespace
+  # Objects live under .takewhale\objects\<repo_namespace>\, and the namespace
   # is the repo directory name - not a literal "repo". Discover it instead of
   # assuming, or this silently reports zero chains on every real repository.
   $deltaDir = Get-QaChunkDeltaDir $Repo
@@ -769,7 +769,7 @@ function Get-QaFreeDiskGB([string]$Path) {
   catch { return -1 }
 }
 
-# Run $Action while sampling memory of the mediagit process(es) in a background job
+# Run $Action while sampling memory of the takewhale process(es) in a background job
 # (Invoke-MG blocks, so in-process sampling can't observe it).
 #
 # Samples PeakWorkingSet64, not just WorkingSet64: PeakWorkingSet64 is the kernel's
@@ -805,8 +805,8 @@ function Measure-PeakRSS {
     "time`tpid`tname`tws_mb`tpeak_ws_mb`tprivate_mb" | Set-Content $tsv -Encoding Ascii
     $cWs = 0L; $sWs = 0L; $cPriv = 0L; $sPriv = 0L
     while (-not (Test-Path $sf)) {
-      foreach ($p in (Get-Process -Name "mediagit", "mediagit-server" -ErrorAction SilentlyContinue)) {
-        $isServer = ($p.ProcessName -eq "mediagit-server")
+      foreach ($p in (Get-Process -Name "takewhale", "takewhale-server" -ErrorAction SilentlyContinue)) {
+        $isServer = ($p.ProcessName -eq "takewhale-server")
         # PeakWorkingSet64 is monotonic per process; max across processes of a kind.
         if ($isServer) {
           if ($p.PeakWorkingSet64 -gt $sWs) { $sWs = $p.PeakWorkingSet64 }
@@ -1038,18 +1038,18 @@ function Test-QaBackendAttests([string]$Backend) {
 }
 
 # gc with the prune grace window and the reflog roots switched OFF
-# (MEDIAGIT_GC_GRACE_SECS=0, MEDIAGIT_GC_REFLOG_HORIZON_DAYS=0). With the defaults every
+# (TAKEWHALE_GC_GRACE_SECS=0, TAKEWHALE_GC_REFLOG_HORIZON_DAYS=0). With the defaults every
 # object is under the one-hour grace and gc deletes nothing, so a gc that loses data
 # would pass: a gate built on default gc cannot fail.
 function Invoke-QaGcHarsh([string]$Repo, [string]$Phase, [string[]]$GcArgs = @("-y")) {
-  $savedG = $env:MEDIAGIT_GC_GRACE_SECS
-  $savedR = $env:MEDIAGIT_GC_REFLOG_HORIZON_DAYS
+  $savedG = $env:TAKEWHALE_GC_GRACE_SECS
+  $savedR = $env:TAKEWHALE_GC_REFLOG_HORIZON_DAYS
   try {
-    $env:MEDIAGIT_GC_GRACE_SECS = "0"
-    $env:MEDIAGIT_GC_REFLOG_HORIZON_DAYS = "0"
+    $env:TAKEWHALE_GC_GRACE_SECS = "0"
+    $env:TAKEWHALE_GC_REFLOG_HORIZON_DAYS = "0"
     return (Invoke-MG $Repo (@("gc") + $GcArgs) $Phase -TimeoutSec 3600)
   } finally {
-    if ($null -ne $savedG) { $env:MEDIAGIT_GC_GRACE_SECS = $savedG } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
-    if ($null -ne $savedR) { $env:MEDIAGIT_GC_REFLOG_HORIZON_DAYS = $savedR } else { Remove-Item Env:\MEDIAGIT_GC_REFLOG_HORIZON_DAYS -EA SilentlyContinue }
+    if ($null -ne $savedG) { $env:TAKEWHALE_GC_GRACE_SECS = $savedG } else { Remove-Item Env:\TAKEWHALE_GC_GRACE_SECS -EA SilentlyContinue }
+    if ($null -ne $savedR) { $env:TAKEWHALE_GC_REFLOG_HORIZON_DAYS = $savedR } else { Remove-Item Env:\TAKEWHALE_GC_REFLOG_HORIZON_DAYS -EA SilentlyContinue }
   }
 }

@@ -34,7 +34,7 @@ $credsRes  = Read-Tsv (Join-Path $QA.Logs "creds_results.tsv")
 $setupRes  = Read-Tsv (Join-Path $QA.Logs "setup_results.tsv")
 $usersRes  = Read-Tsv (Join-Path $QA.Logs "users_results.tsv")
 
-# ---- mediagit version ----
+# ---- takewhale version ----
 $mgVersion = ""
 if (Test-Path $QA.MG) {
   $mgVersion = ((& $QA.MG version 2>&1 | Out-String) -replace "`r?`n", " ").Trim()
@@ -116,7 +116,7 @@ if (Test-Path $templatePath) {
 } else {
   # self-contained fallback with the same sections as templates/REPORT.template.md
   $tpl = @"
-# MediaGit QA Suite - Report
+# Takewhale QA Suite - Report
 
 **Run:** {{RUN_ID}} | **Date:** {{RUN_DATE}} | **Tier:** {{TIER}} | **Build:** {{MG_VERSION}} | **Backends:** {{BACKENDS}}
 

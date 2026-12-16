@@ -28,7 +28,7 @@ async function branches(rec: Recorder): Promise<{ current: string; list: Branch[
 const names = async (rec: Recorder) => (await branches(rec)).list.map((b) => b.name).sort().join(',')
 const tip = async (rec: Recorder, rev = 'HEAD') => (await log(rec, rev))[0]
 const statusOut = async (rec: Recorder) => { const r = await cli(rec, 'status', '--machine'); return { lines: r.stdout.split('\n').filter((l) => l.trim()).length, text: flat(r.stdout).slice(0, 600) } }
-const left = () => STATE.filter((n) => existsSync(join(repo, '.mediagit', n)))
+const left = () => STATE.filter((n) => existsSync(join(repo, '.takewhale', n)))
 const put = (file: string, body: string | { from: string }) => {
   mkdirSync(dirname(join(repo, file)), { recursive: true })
   if (typeof body === 'string') writeFileSync(join(repo, file), body)
@@ -47,7 +47,7 @@ async function save(rec: Recorder, message: string) {
   const r = await cli(rec, 'commit', '-m', message)
   if (r.code !== 0) rec.note(`setup commit failed: ${message}: ${flat(r.stdout + r.stderr).slice(-200)}`)
 }
-const need = () => { if (!existsSync(join(repo, '.mediagit'))) throw new Error('needs the repository made by B-01') }
+const need = () => { if (!existsSync(join(repo, '.takewhale'))) throw new Error('needs the repository made by B-01') }
 async function open(page: Page, route: string) {
   await toWelcome(page)
   await openRepo(page, repo)
@@ -59,7 +59,7 @@ const alerts = async (page: Page) => JSON.stringify(await visibleErrors(page)).s
 const raw = (s: string) => /os error|panicked|exit code|stderr|\bErr\(|protocol|unexpected output/i.test(s)
 /** Remove every branch but main and put main back on `oid`. */
 async function clean(rec: Recorder, oid: string) {
-  for (const n of STATE) rmSync(join(repo, '.mediagit', n), { recursive: true, force: true })
+  for (const n of STATE) rmSync(join(repo, '.takewhale', n), { recursive: true, force: true })
   await cli(rec, 'branch', 'switch', 'main', '--force')
   await cli(rec, 'reset', '--hard', oid)
   for (const b of (await branches(rec)).list) if (b.name !== 'main') await cli(rec, 'branch', 'delete', b.name, '--force')

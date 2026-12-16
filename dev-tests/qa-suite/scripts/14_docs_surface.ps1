@@ -13,7 +13,7 @@
 # What made them expensive was not that they were wrong, but that they were
 # plausible and load-bearing:
 #   - Every credential example told readers to export AWS_ACCESS_KEY_ID and
-#     friends. MediaGit reads no such variable; the CI/CD workflow copied
+#     friends. Takewhale reads no such variable; the CI/CD workflow copied
 #     verbatim out of the docs fails with "access key cannot be empty".
 #   - `[storage] encryption = true` was documented with a defaults table. There
 #     is no such field and no SSE code, and because the client config is not
@@ -24,7 +24,7 @@
 #     makes impossible.
 #
 # So this gate asks one question of the docs 13_docs cannot see: does every
-# MEDIAGIT_* variable and every `mediagit <cmd> --flag` you name actually
+# TAKEWHALE_* variable and every `takewhale <cmd> --flag` you name actually
 # exist?
 #
 # RATCHET, NOT A CLIFF. Both counts are compared against a baseline that may
@@ -52,7 +52,7 @@ $docs = $tracked | Where-Object { $_ -notmatch '^book/src/cli/' }
 
 # ---------------------------------------------------------------- known env vars
 # Source of truth is the code, plus the harness and CI, which legitimately
-# define their own MG_/MEDIAGIT_ knobs that docs may reference.
+# define their own MG_/TAKEWHALE_ knobs that docs may reference.
 Push-Location $repo
 $known = New-Object System.Collections.Generic.HashSet[string]
 foreach ($scope in @("crates", "dev-tests", ".github")) {
@@ -60,20 +60,20 @@ foreach ($scope in @("crates", "dev-tests", ".github")) {
   Get-ChildItem -Path $scope -Recurse -File -EA SilentlyContinue |
     Where-Object { $_.Extension -in ".rs", ".ps1", ".yml", ".yaml", ".toml" } |
     ForEach-Object {
-      foreach ($m in [regex]::Matches((Get-Content $_.FullName -Raw -EA SilentlyContinue), 'MEDIAGIT_[A-Z0-9_]+')) {
+      foreach ($m in [regex]::Matches((Get-Content $_.FullName -Raw -EA SilentlyContinue), 'TAKEWHALE_[A-Z0-9_]+')) {
         $null = $known.Add($m.Value)
       }
     }
 }
 Pop-Location
-Write-QaLog $PHASE "MEDIAGIT_* names defined in source/harness/CI: $($known.Count)"
+Write-QaLog $PHASE "TAKEWHALE_* names defined in source/harness/CI: $($known.Count)"
 
 # KNOWN BLIND SPOT, stated rather than silently carried: this asks whether a
 # name EXISTS, never whether setting it DOES anything. A variable read inside
 # dead code counts as defined here and its docs pass.
 #
-# That is not hypothetical. `apply_env_overrides` (mediagit-config
-# loader.rs:282) reads 16 MEDIAGIT_* vars; it is called only by
+# That is not hypothetical. `apply_env_overrides` (takewhale-config
+# loader.rs:282) reads 16 TAKEWHALE_* vars; it is called only by
 # `load_with_overrides` (loader.rs:220), which has no caller in the workspace
 # outside a doc-comment example. Fourteen of those sixteen have no other read
 # site, so they are inert - and env-knobs.md listed all fourteen as "stable"
@@ -81,10 +81,10 @@ Write-QaLog $PHASE "MEDIAGIT_* names defined in source/harness/CI: $($known.Coun
 #
 # Closing it properly needs reachability, i.e. a call graph, which is a lot of
 # machinery and a lot of false positives for one defect class. Left open
-# deliberately. If it bites again, the cheap 80% is to flag any MEDIAGIT_* whose
+# deliberately. If it bites again, the cheap 80% is to flag any TAKEWHALE_* whose
 # only read site sits in a function no non-test code calls.
 
-# A doc that says "there is no MEDIAGIT_FOO" is doing the right thing and must
+# A doc that says "there is no TAKEWHALE_FOO" is doing the right thing and must
 # not be punished for naming it.
 #
 # Checked over a WINDOW of lines, not one line. Prose wraps: CLOUD_ARCHITECTURE.md
@@ -118,13 +118,13 @@ foreach ($f in $docs) {
   for ($li = 0; $li -lt $lines.Count; $li++) {
     $line = $lines[$li]
     if (Test-QaRetracted $lines $li $RETRACT_WINDOW $retraction) { continue }
-    # `${{ vars.MEDIAGIT_S3_BUCKET }}` is a GitHub Actions repository variable,
-    # named by the workflow author, not a MediaGit env var. Strip those spans
+    # `${{ vars.TAKEWHALE_S3_BUCKET }}` is a GitHub Actions repository variable,
+    # named by the workflow author, not a Takewhale env var. Strip those spans
     # before matching or every CI example becomes a finding.
     $scan = [regex]::Replace($line, '\$\{\{[^}]*\}\}', ' ')
-    foreach ($m in [regex]::Matches($scan, 'MEDIAGIT_[A-Z0-9_]+\*?')) {
+    foreach ($m in [regex]::Matches($scan, 'TAKEWHALE_[A-Z0-9_]+\*?')) {
       $name = $m.Value
-      # `MEDIAGIT_APP_*` / `MEDIAGIT_COMPRESSION_*` name a FAMILY, not a
+      # `TAKEWHALE_APP_*` / `TAKEWHALE_COMPRESSION_*` name a FAMILY, not a
       # variable. The regex otherwise captures the stem without its asterisk
       # and reports a name nobody wrote.
       if ($name.EndsWith('*') -or $name.EndsWith('_')) { continue }
@@ -151,7 +151,7 @@ foreach ($f in $docs) {
 # `long = "x"`, an `alias = "x"`, or a `pub x_y: bool` field that clap
 # kebab-cases into `--x-y`. Union of the two readings is the accepted set.
 $declared = New-Object System.Collections.Generic.HashSet[string]
-$cliSrc = Join-Path $repo "crates\mediagit-cli\src"
+$cliSrc = Join-Path $repo "crates\takewhale-cli\src"
 if (Test-Path $cliSrc) {
   Get-ChildItem -Path $cliSrc -Recurse -File -Filter *.rs -EA SilentlyContinue | ForEach-Object {
     $text = Get-Content $_.FullName -Raw -EA SilentlyContinue
@@ -187,12 +187,12 @@ foreach ($f in $docs) {
     # One line at a time. A regex allowed to cross newlines attributes a flag
     # from line 3 to the command on line 1, which produced 23 false positives
     # on the first run of this check.
-    foreach ($m in [regex]::Matches($line, 'mediagit\s+([a-z][a-z-]*)((?:\s+[a-z][a-z-]*){0,2})([^\n]*)')) {
+    foreach ($m in [regex]::Matches($line, 'takewhale\s+([a-z][a-z-]*)((?:\s+[a-z][a-z-]*){0,2})([^\n]*)')) {
       $words = @($m.Groups[1].Value) + @($m.Groups[2].Value -split '\s+' | Where-Object { $_ })
       $rest  = $m.Groups[3].Value
-      # A mediagit invocation ENDS at a shell metacharacter. In
-      #   mediagit completions bash > $(brew --prefix)/etc/...
-      # the `--prefix` belongs to brew, and attributing it to `mediagit
+      # A takewhale invocation ENDS at a shell metacharacter. In
+      #   takewhale completions bash > $(brew --prefix)/etc/...
+      # the `--prefix` belongs to brew, and attributing it to `takewhale
       # completions` reported a flag nobody claimed. Cut at the first pipe,
       # redirect, command substitution, separator or comment.
       $cut = [regex]::Match($rest, '\||>|<|\$\(|&&|;|`|#')
@@ -201,7 +201,7 @@ foreach ($f in $docs) {
         $flag = $fm.Groups[1].Value
         $real = $false; $found = $false
         # Accept the flag if ANY prefix of the command path documents it: this
-        # is what makes `mediagit lock create <p>` on the same line as
+        # is what makes `takewhale lock create <p>` on the same line as
         # `lock unlock --id` not report --id as invented.
         for ($i = $words.Count; $i -ge 1; $i--) {
           $h = Get-Help-Text $words[0..($i-1)]
@@ -212,7 +212,7 @@ foreach ($f in $docs) {
         # Second reading: accepted anywhere in the CLI's own derives.
         if (-not $found -and $declared.Contains($flag)) { $found = $true }
         # $real stays false for prose that merely looks like a command
-        # ("and mediagit run --release"); those are not findings.
+        # ("and takewhale run --release"); those are not findings.
         if ($real -and -not $found) {
           $flagRows += [pscustomobject]@{ Kind = "flag"; Name = "$($words -join ' ') $flag"; File = $f; Line = $lineNo }
         }
@@ -243,11 +243,11 @@ foreach ($f in $docs) {
 #    file is named delta.rs; it is not a link and has no path to be wrong
 #    about. Requiring a repo-relative path made 305 of the first 338 findings
 #    this shape. Same for a tail ("handlers/transfer.rs").
-# 2. FILES THE READER OR THE TOOL CREATES. `mediagit-server.toml` is what the
-#    operator writes from the example; `.mediagit/config.toml` is what
-#    `mediagit init` writes; `users.jsonl` is what the server writes. None of
+# 2. FILES THE READER OR THE TOOL CREATES. `takewhale-server.toml` is what the
+#    operator writes from the example; `.takewhale/config.toml` is what
+#    `takewhale init` writes; `users.jsonl` is what the server writes. None of
 #    them are in git and none of them should be. 16 of the first 33 surviving
-#    findings were `mediagit-server.toml` alone.
+#    findings were `takewhale-server.toml` alone.
 # 3. HISTORY. A changelog naming a file deleted three releases ago is telling
 #    the truth. Same principle as Test-QaRetracted below.
 #
@@ -277,9 +277,9 @@ foreach ($t in $refAllFiles) {
 }
 Write-QaLog $PHASE "ref oracle: $($refAllFiles.Count) tracked files, $($refKnown.Count) resolvable path forms"
 
-# Exemption 2, by basename. These are created by the reader or by MediaGit.
+# Exemption 2, by basename. These are created by the reader or by Takewhale.
 $refCreated = @(
-  "mediagit-server.toml", "config.toml", "config.json", "config.yaml",
+  "takewhale-server.toml", "config.toml", "config.json", "config.yaml",
   "users.jsonl", "api_keys.jsonl", "grants.jsonl", "state.json",
   "cert.pem", "key.pem", "master.key", ".env",
   # Written by this harness into $QA.Logs\<runid>\, never committed. BENCHMARKS.md
@@ -314,7 +314,7 @@ foreach ($f in $refDocs) {
       $leaf = Split-Path $p -Leaf
       if ($refCreated -contains $leaf) { continue }
       if ($refKnown.Contains($p.ToLower()) -or $refKnown.Contains($leaf.ToLower())) { continue }
-      # A link to a DIRECTORY (`book/`, `crates/mediagit-cli/`) resolves if any
+      # A link to a DIRECTORY (`book/`, `crates/takewhale-cli/`) resolves if any
       # tracked file lives under it. git ls-files lists files, never dirs, so
       # without this every directory link reads as dead.
       $dir = $p.ToLower().TrimEnd('/')

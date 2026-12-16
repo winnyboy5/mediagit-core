@@ -1,11 +1,11 @@
-# mediagit pull
+# takewhale pull
 
 Fetch changes from a remote and integrate them into the current branch.
 
 ## Synopsis
 
 ```bash
-mediagit pull [OPTIONS] [REMOTE] [BRANCH]
+takewhale pull [OPTIONS] [REMOTE] [BRANCH]
 ```
 
 ## Description
@@ -42,14 +42,14 @@ state matches the remote's and refuses if they disagree.
 | `-V`, `--version` | Print version |
 
 `pull` refuses with an error before touching anything if the working tree has
-uncommitted changes that the fast-forward, merge, or rebase would overwrite, including a staged new file the incoming version has a different file for. A pull that has to merge also refuses while any change is staged (commit it or run `mediagit reset <path>`); a fast-forward keeps it.
+uncommitted changes that the fast-forward, merge, or rebase would overwrite, including a staged new file the incoming version has a different file for. A pull that has to merge also refuses while any change is staged (commit it or run `takewhale reset <path>`); a fast-forward keeps it.
 
 ## Examples
 
 ### Pull the current branch
 
 ```bash
-mediagit pull
+takewhale pull
 ```
 
 Fetches `origin`, updates tracking refs, and fast-forwards or merges the
@@ -58,13 +58,13 @@ current branch.
 ### Pull and rebase instead of merge
 
 ```bash
-mediagit pull --rebase
+takewhale pull --rebase
 ```
 
 ### Pull a specific remote and branch
 
 ```bash
-mediagit pull origin release/v2
+takewhale pull origin release/v2
 ```
 
 Updates `refs/remotes/origin/release/v2`. Only merges/rebases into the working
@@ -73,7 +73,7 @@ tree if `release/v2` is the currently checked-out branch.
 ### Preview without changing anything
 
 ```bash
-mediagit pull --dry-run
+takewhale pull --dry-run
 ```
 
 ## Conflicts
@@ -83,17 +83,17 @@ conflicting paths staged provisionally and reports them. Text conflicts get
 inline `<<<<<<<`/`=======`/`>>>>>>>` markers; binary files are never marked
 inline (that would corrupt them) — one side is written to the working tree and
 flagged unresolved instead. Edit or replace each conflicting file as needed,
-then run `mediagit add <path>` to acknowledge it (this is the resolution step
+then run `takewhale add <path>` to acknowledge it (this is the resolution step
 for binary files too, whether or not you changed the content).
 
 A pull that stops on conflict during the merge path is finished the same way
-`mediagit merge` conflicts are: see [mediagit merge](./merge.md). A pull that
+`takewhale merge` conflicts are: see [takewhale merge](./merge.md). A pull that
 stops during the rebase path is resumed or discarded the same way
-`mediagit rebase` conflicts are: see [mediagit rebase](./rebase.md).
+`takewhale rebase` conflicts are: see [takewhale rebase](./rebase.md).
 
 ## See Also
 
-- [mediagit fetch](./fetch.md) - Download without integrating
-- [mediagit merge](./merge.md) - Join branches together
-- [mediagit rebase](./rebase.md) - Reapply commits on another base
-- [mediagit push](./push.md) - Update a remote repository
+- [takewhale fetch](./fetch.md) - Download without integrating
+- [takewhale merge](./merge.md) - Join branches together
+- [takewhale rebase](./rebase.md) - Reapply commits on another base
+- [takewhale push](./push.md) - Update a remote repository

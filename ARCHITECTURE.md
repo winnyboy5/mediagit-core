@@ -1,4 +1,4 @@
-# MediaGit Architecture
+# Takewhale Architecture
 
 **Version**: 0.3.0-rc.5
 
@@ -11,7 +11,7 @@
 
 ```mermaid
 graph TD
-    subgraph CLI["mediagit-cli (36 commands)"]
+    subgraph CLI["takewhale-cli (36 commands)"]
         ADD["add"]
         COMMIT["commit"]
         PUSH["push"]
@@ -21,25 +21,25 @@ graph TD
     end
 
     subgraph Core["Core Libraries"]
-        VER["mediagit-versioning<br/>ODB · Index · Refs<br/>Chunks · Delta · Cloud Packs"]
-        COMP["mediagit-compression<br/>Zstd · Brotli · Zlib<br/>SmartCompressor"]
-        MEDIA["mediagit-media<br/>Image · PSD · Video<br/>Audio · 3D · VFX"]
+        VER["takewhale-versioning<br/>ODB · Index · Refs<br/>Chunks · Delta · Cloud Packs"]
+        COMP["takewhale-compression<br/>Zstd · Brotli · Zlib<br/>SmartCompressor"]
+        MEDIA["takewhale-media<br/>Image · PSD · Video<br/>Audio · 3D · VFX"]
     end
 
     subgraph Infra["Infrastructure"]
-        STORE["mediagit-storage<br/>Local · S3 · Azure<br/>GCS · B2 · MinIO"]
-        SEC["mediagit-security<br/>XAES-256-GCM · JWT<br/>TLS · Audit · KDF"]
-        PROTO["mediagit-protocol<br/>Client · Packs<br/>Chunk Transfer"]
+        STORE["takewhale-storage<br/>Local · S3 · Azure<br/>GCS · B2 · MinIO"]
+        SEC["takewhale-security<br/>XAES-256-GCM · JWT<br/>TLS · Audit · KDF"]
+        PROTO["takewhale-protocol<br/>Client · Packs<br/>Chunk Transfer"]
     end
 
     subgraph Support["Support"]
-        CFG["mediagit-config"]
-        OBS["mediagit-observability"]
-        MET["mediagit-metrics"]
-        TEST["mediagit-test-utils"]
+        CFG["takewhale-config"]
+        OBS["takewhale-observability"]
+        MET["takewhale-metrics"]
+        TEST["takewhale-test-utils"]
     end
 
-    subgraph Server["mediagit-server"]
+    subgraph Server["takewhale-server"]
         AXUM["Axum REST API<br/>Auth · Rate Limit<br/>Security Middleware"]
     end
 
@@ -58,41 +58,41 @@ graph TD
 
 | Crate | Role | Key Modules |
 |-------|------|-------------|
-| **mediagit-cli** | CLI binary (36 commands) | `commands/`, main entry |
-| **mediagit-versioning** | Core VCS engine | `odb/` & `chunking/` (submodules), index, refs, tree, commit, delta, similarity, cloud packs (`streaming_pack`, `streaming_index`, `pack`, `transaction`) |
-| **mediagit-compression** | Smart compression | Zstd, Brotli, Zlib, Store; `SmartCompressor` with type+size awareness |
-| **mediagit-media** | Media parsing & merging | Image, PSD, Video, Audio, 3D, VFX parsers & merge strategies |
-| **mediagit-storage** | Storage abstraction | `StorageBackend` trait + 7 implementations |
-| **mediagit-protocol** | Network protocol | `client/` (submodule), pack reader/writer, streaming pack, chunk transfer, cloud-pack transfer |
-| **mediagit-server** | HTTP server | Axum routes, `handlers/` (submodule), auth middleware, rate limiting, security |
-| **mediagit-security** | Security layer | Encryption (XAES-256-GCM), Auth (JWT + API keys), TLS, audit, KDF |
-| **mediagit-config** | Configuration | TOML config file management |
-| **mediagit-observability** | Logging/tracing | `full`/`pretty`/`compact`/`json` renderers behind one `init_tracing_with_config`; used by both binaries |
-| **mediagit-metrics** | Prometheus metrics | Operation stats, dedup ratios |
-| **mediagit-test-utils** | Test utilities | Shared test helpers |
-| **mediagit-desktop** | Desktop app shell (Tauri 2) | `engine.rs` (spawns `mediagit --machine`), `commands.rs` (typed IPC commands, write queue); depends on no other `mediagit-*` crate; see [Desktop App](#desktop-app) |
+| **takewhale-cli** | CLI binary (36 commands) | `commands/`, main entry |
+| **takewhale-versioning** | Core VCS engine | `odb/` & `chunking/` (submodules), index, refs, tree, commit, delta, similarity, cloud packs (`streaming_pack`, `streaming_index`, `pack`, `transaction`) |
+| **takewhale-compression** | Smart compression | Zstd, Brotli, Zlib, Store; `SmartCompressor` with type+size awareness |
+| **takewhale-media** | Media parsing & merging | Image, PSD, Video, Audio, 3D, VFX parsers & merge strategies |
+| **takewhale-storage** | Storage abstraction | `StorageBackend` trait + 7 implementations |
+| **takewhale-protocol** | Network protocol | `client/` (submodule), pack reader/writer, streaming pack, chunk transfer, cloud-pack transfer |
+| **takewhale-server** | HTTP server | Axum routes, `handlers/` (submodule), auth middleware, rate limiting, security |
+| **takewhale-security** | Security layer | Encryption (XAES-256-GCM), Auth (JWT + API keys), TLS, audit, KDF |
+| **takewhale-config** | Configuration | TOML config file management |
+| **takewhale-observability** | Logging/tracing | `full`/`pretty`/`compact`/`json` renderers behind one `init_tracing_with_config`; used by both binaries |
+| **takewhale-metrics** | Prometheus metrics | Operation stats, dedup ratios |
+| **takewhale-test-utils** | Test utilities | Shared test helpers |
+| **takewhale-desktop** | Desktop app shell (Tauri 2) | `engine.rs` (spawns `takewhale --machine`), `commands.rs` (typed IPC commands, write queue); depends on no other `takewhale-*` crate; see [Desktop App](#desktop-app) |
 
 ### Workspace Dependency Graph
 
 ```mermaid
 graph TD
-    CLI["mediagit-cli"] --> CFG["mediagit-config"]
-    CLI --> STORE["mediagit-storage"]
-    CLI --> VER["mediagit-versioning"]
-    CLI --> OBS["mediagit-observability"]
-    CLI --> PROTO["mediagit-protocol"]
-    CLI --> MEDIA["mediagit-media"]
-    CLI --> SEC["mediagit-security"]
-    CLI --> TU["mediagit-test-utils"]
-    CLI --> SRV["mediagit-server"]
+    CLI["takewhale-cli"] --> CFG["takewhale-config"]
+    CLI --> STORE["takewhale-storage"]
+    CLI --> VER["takewhale-versioning"]
+    CLI --> OBS["takewhale-observability"]
+    CLI --> PROTO["takewhale-protocol"]
+    CLI --> MEDIA["takewhale-media"]
+    CLI --> SEC["takewhale-security"]
+    CLI --> TU["takewhale-test-utils"]
+    CLI --> SRV["takewhale-server"]
 
     SRV --> PROTO
     SRV --> VER
-    SRV --> COMP["mediagit-compression"]
+    SRV --> COMP["takewhale-compression"]
     SRV --> STORE
     SRV --> CFG
     SRV --> SEC
-    SRV --> MET["mediagit-metrics"]
+    SRV --> MET["takewhale-metrics"]
     SRV --> OBS
 
     PROTO --> VER
@@ -108,7 +108,7 @@ graph TD
 ### Core Workflow
 | Command | Description |
 |---------|-------------|
-| `init` | Initialize a new `.mediagit` repository |
+| `init` | Initialize a new `.takewhale` repository |
 | `add` | Stage files with smart compression, chunking, delta encoding |
 | `commit` | Create a commit from staged changes |
 | `status` | Show working tree and index status |
@@ -142,7 +142,7 @@ graph TD
 | `fetch` | Fetch all remote refs without merging |
 | `remote` | Manage remote repositories |
 | `download` | Download a single file from a remote repository by path |
-| `auth` | Manage authentication with a MediaGit server |
+| `auth` | Manage authentication with a Takewhale server |
 
 ### Media & Sparse Checkout
 | Command | Description |
@@ -170,14 +170,14 @@ graph TD
 
 ### Importing from Git or git-lfs — not available
 There is **no supported path** for importing an existing git or git-lfs
-repository into MediaGit. Two crates (`mediagit-git`, `mediagit-migration`)
+repository into Takewhale. Two crates (`takewhale-git`, `takewhale-migration`)
 claimed to provide one and were deleted in 0.3.0-rc.4; neither had ever been
-wired to the CLI, and `mediagit-git`'s clean filter replaced file content with a
+wired to the CLI, and `takewhale-git`'s clean filter replaced file content with a
 pointer **without storing the content anywhere**, logging success. Configured as
 a real git filter, it would have destroyed every file it touched.
 
-MediaGit is a standalone VCS for media, not a git front-end, so an importer has
-to reconstruct history through MediaGit's own object model rather than reuse
+Takewhale is a standalone VCS for media, not a git front-end, so an importer has
+to reconstruct history through Takewhale's own object model rather than reuse
 git's. That work has not been done. Recorded here so the gap is a known absence
 rather than a broken feature someone finds by trying it.
 
@@ -185,7 +185,7 @@ rather than a broken feature someone finds by trying it.
 
 ## Object Database (ODB)
 
-The ODB is the core storage engine (`mediagit-versioning/src/odb/` — split into submodules after the god-file refactor).
+The ODB is the core storage engine (`takewhale-versioning/src/odb/` — split into submodules after the god-file refactor).
 
 ### Object Types
 - **Blob** — File content (raw or chunked)
@@ -250,7 +250,7 @@ graph TD
 
 ## Compression Engine
 
-**Crate**: `mediagit-compression` · **Key module**: `smart_compressor/` (submodule directory after the god-file refactor)
+**Crate**: `takewhale-compression` · **Key module**: `smart_compressor/` (submodule directory after the god-file refactor)
 
 ### Compression Strategy Selection
 
@@ -347,7 +347,7 @@ Auto-detects algorithm from magic bytes:
 
 ## Chunking Engine
 
-**Crate**: `mediagit-versioning` · **Key module**: `chunking/` (submodule directory after the god-file refactor)
+**Crate**: `takewhale-versioning` · **Key module**: `chunking/` (submodule directory after the god-file refactor)
 
 ### Chunking Strategy Decision
 
@@ -423,15 +423,15 @@ Each media format has a dedicated parser that understands the container structur
 
 #### Stream-Boundary Chunking (v0.6.0-rc.1)
 
-For `pdf`, `ai`, `fig`, `sketch`, `xd` and `idml`, chunk cuts are forced at embedded-stream boundaries (PDF `stream`/`endstream`; ZIP local headers) and FastCDC runs inside each segment. Segments under 64 KiB are merged, up to 256 KiB. The file must start with `%PDF-` or `PK`. On by default; `MEDIAGIT_STREAM_CUTS=0` disables it. Files of 5 MiB or less (stored whole) and files above `MEDIAGIT_CONTAINER_CHUNK_CAP_MB` (default 100) use the previous path. There is no format change. Measured: Figma 6-version chain -19% stored, 30 MB Adobe PDF -4%, AI above 100 MB, PSD and small PDF unchanged.
+For `pdf`, `ai`, `fig`, `sketch`, `xd` and `idml`, chunk cuts are forced at embedded-stream boundaries (PDF `stream`/`endstream`; ZIP local headers) and FastCDC runs inside each segment. Segments under 64 KiB are merged, up to 256 KiB. The file must start with `%PDF-` or `PK`. On by default; `TAKEWHALE_STREAM_CUTS=0` disables it. Files of 5 MiB or less (stored whole) and files above `TAKEWHALE_CONTAINER_CHUNK_CAP_MB` (default 100) use the previous path. There is no format change. Measured: Figma 6-version chain -19% stored, 30 MB Adobe PDF -4%, AI above 100 MB, PSD and small PDF unchanged.
 
-#### Safetensors Walker (v0.6.0-rc.1, with `MEDIAGIT_TENSOR_DELTA=1`)
+#### Safetensors Walker (v0.6.0-rc.1, with `TAKEWHALE_TENSOR_DELTA=1`)
 
 Used only when tensor delta is enabled: a `.safetensors` file is split into one header chunk plus fixed 1 MiB data chunks, so each chunk lines up with the same offset in the previous version. See [Delta Compression](#delta-compression).
 
 ### FastCDC Integration
 
-MediaGit uses the **`fastcdc` crate v4.0** (specifically `fastcdc::v2020`, the 2020 algorithm revision) for all content-defined chunking. FastCDC replaces traditional rolling hash with a **gear table-based hash** that achieves **O(1) boundary detection per byte** — approximately **10× faster** than Buzhash or Rabin fingerprint.
+Takewhale uses the **`fastcdc` crate v4.0** (specifically `fastcdc::v2020`, the 2020 algorithm revision) for all content-defined chunking. FastCDC replaces traditional rolling hash with a **gear table-based hash** that achieves **O(1) boundary detection per byte** — approximately **10× faster** than Buzhash or Rabin fingerprint.
 
 #### Two Modes of Operation
 
@@ -484,7 +484,7 @@ The `chunk_media_aware()` method dispatches to FastCDC (`chunk_fastcdc()`) for t
 
 The `collect_file_chunks_blocking()` method (ODB streaming path) memory-maps the file and routes it through `chunk_media_aware()`, giving all files — including those >100 MB — full format-aware parsing. `StreamCDC` is used only as a fallback when mmap fails.
 
-> **Note on MP4/MOV**: the MP4 family (MOV/MP4/M4V/M4A/3GP) uses a streaming, frame-aligned chunker (`chunking/mp4_stream.rs`) at any file size instead of the in-memory `chunk_mp4` path, which remains the fallback for malformed or fragmented (`moof`) files. `MEDIAGIT_VIDEO_CHUNKER=cdc` (or `0`) restores the old behaviour.
+> **Note on MP4/MOV**: the MP4 family (MOV/MP4/M4V/M4A/3GP) uses a streaming, frame-aligned chunker (`chunking/mp4_stream.rs`) at any file size instead of the in-memory `chunk_mp4` path, which remains the fallback for malformed or fragmented (`moof`) files. `TAKEWHALE_VIDEO_CHUNKER=cdc` (or `0`) restores the old behaviour.
 
 > **Note on structural parsers**: MP4 (`chunk_mp4`, fallback path) and Matroska (`chunk_matroska`) use FastCDC internally for CDC-subdivision fallbacks with **video-optimized parameters** `(avg=2MB, min=1MB, max=8MB)` — larger than the generic 1 MB tier — to improve delta dictionary matching for video content.
 
@@ -521,16 +521,16 @@ The `get_chunk_params(file_size)` function selects FastCDC parameters:
 
 ## Delta Compression
 
-**Crate**: `mediagit-versioning` · **Key files**: `delta.rs` (680 lines), `similarity.rs` (573 lines)
+**Crate**: `takewhale-versioning` · **Key files**: `delta.rs` (680 lines), `similarity.rs` (573 lines)
 
 ### Delta Encoder — Zstd Dictionary Mode
 - **Algorithm**: Zstd dictionary compression — base chunk serves as the raw dictionary
-- **Encoder**: `zstd::bulk::Compressor::with_dictionary(level, base_bytes)`, level defaults to `19` and is tunable via `MEDIAGIT_DELTA_LEVEL` (1–22; out-of-range values warn and fall back to the default)
+- **Encoder**: `zstd::bulk::Compressor::with_dictionary(level, base_bytes)`, level defaults to `19` and is tunable via `TAKEWHALE_DELTA_LEVEL` (1–22; out-of-range values warn and fall back to the default)
 - **Decoder**: `zstd::bulk::Decompressor::with_dictionary(base_bytes)`
 - **Wire format**: `[0x5A, 0x44]` magic ("ZD") + varint(base_size) + varint(result_size) + zstd-compressed bytes
 - **Max chain depth**: 10 (the next delta is taken against the chain's root, restarting at depth 1)
 - **Base check**: the base chunk is hash-checked before a delta is encoded against it
-- **Tensor XOR-planes mode ("XP", experimental, opt-in)**: with `MEDIAGIT_TENSOR_DELTA=1` (since v0.6.0-rc.1), each `.safetensors` data chunk is stored as the XOR of its float byte-planes against the previous version's chunk at the same offset (magic `[0x58, 0x50]`). If XP does not win it falls back to the ZD delta, then to the full chunk. Measured: -12% to -49% stored, add 4-10x faster, add peak RSS about 35% lower; checkout of the newest version up to about 1 s slower on deep chains. Binaries older than v0.6.0-rc.1 stop with an error on an XP delta; they never misread it.
+- **Tensor XOR-planes mode ("XP", experimental, opt-in)**: with `TAKEWHALE_TENSOR_DELTA=1` (since v0.6.0-rc.1), each `.safetensors` data chunk is stored as the XOR of its float byte-planes against the previous version's chunk at the same offset (magic `[0x58, 0x50]`). If XP does not win it falls back to the ZD delta, then to the full chunk. Measured: -12% to -49% stored, add 4-10x faster, add peak RSS about 35% lower; checkout of the newest version up to about 1 s slower on deep chains. Binaries older than v0.6.0-rc.1 stop with an error on an XP delta; they never misread it.
 - **Note**: Delta bytes are already zstd-compressed, so outer `compress_typed()` in ODB falls back to Store
 
 ### Similarity Detection
@@ -607,7 +607,7 @@ graph TD
 
 ## Media-Aware Overlap Analysis (not used by `merge`)
 
-**Crate**: `mediagit-media` · **Key file**: `strategy.rs` (676 lines)
+**Crate**: `takewhale-media` · **Key file**: `strategy.rs` (676 lines)
 
 ```mermaid
 graph TD
@@ -642,7 +642,7 @@ graph TD
     style J fill:#e74c3c,color:#fff
 ```
 
-`mediagit-media` can parse PSD, video, audio and 3D files and report whether two sets of edits overlap. `mediagit merge` does not use it: two edits to the same binary file are a conflict, and one side is checked out for you to resolve. See Media-Aware Merging in the book.
+`takewhale-media` can parse PSD, video, audio and 3D files and report whether two sets of edits overlap. `takewhale merge` does not use it: two edits to the same binary file are a conflict, and one side is checked out for you to resolve. See Media-Aware Merging in the book.
 
 | Strategy | Formats | What the analysis checks |
 |----------|---------|------------------|
@@ -658,7 +658,7 @@ graph TD
 
 ## Staging & Index
 
-**Crate**: `mediagit-versioning` · **Key file**: `index.rs` (425 lines)
+**Crate**: `takewhale-versioning` · **Key file**: `index.rs` (425 lines)
 
 ### IndexEntry Fields
 ```rust
@@ -682,7 +682,7 @@ The `add` command uses a **size + mtime** stat-cache to skip unchanged files:
 
 ## Storage Backends
 
-**Crate**: `mediagit-storage` · **Trait**: `StorageBackend` (async, Send + Sync)
+**Crate**: `takewhale-storage` · **Trait**: `StorageBackend` (async, Send + Sync)
 
 | Backend | Module | Description |
 |---------|--------|-------------|
@@ -719,11 +719,11 @@ pub trait StorageBackend: Send + Sync + Debug {
 
 ### HTTP Server
 
-**Crate**: `mediagit-server` · **Framework**: Axum · **Port**: Configurable
+**Crate**: `takewhale-server` · **Framework**: Axum · **Port**: Configurable
 
 #### Endpoints
 
-Handler fn names below are exactly as registered in `mediagit-server/src/lib.rs` (`handlers/` submodule). Routes that bind two methods (`objects/pack`, `chunks/:chunk_id`, `chunk-deltas/:chunk_id`, `manifests/:oid`) are shown as combined GET/PUT (or GET/POST) rows.
+Handler fn names below are exactly as registered in `takewhale-server/src/lib.rs` (`handlers/` submodule). Routes that bind two methods (`objects/pack`, `chunks/:chunk_id`, `chunk-deltas/:chunk_id`, `manifests/:oid`) are shown as combined GET/PUT (or GET/POST) rows.
 
 | Method | Path | Handler | Purpose |
 |--------|------|---------|---------|
@@ -783,7 +783,7 @@ graph TD
 
 ### Protocol Client
 
-**Crate**: `mediagit-protocol`
+**Crate**: `takewhale-protocol`
 
 - **Pack format**: Custom binary with streaming support
 - **Chunk transfer**: Parallel upload/download of individual chunks (presigned-direct with proxy fallback)
@@ -795,22 +795,22 @@ graph TD
 
 ## Server-Enforced File Locking
 
-**Crate**: `mediagit-server` · **Key file**: `locks.rs` · **CLI**: `crates/mediagit-cli/src/commands/lock.rs`
+**Crate**: `takewhale-server` · **Key file**: `locks.rs` · **CLI**: `crates/takewhale-cli/src/commands/lock.rs`
 
 Path-based locks let a team reserve non-mergeable binary assets (e.g. a PSD or a level file) so two people don't clobber each other's work.
 
 - **Keying**: locks are keyed by repo-relative path, not object id.
-- **Storage**: the in-memory map on `AppState` is the hot-path source of truth; it's mirrored to `<repo>/.mediagit/locks.jsonl` (`{"v":1}` header, tmp+rename writes) purely so locks survive a server restart.
+- **Storage**: the in-memory map on `AppState` is the hot-path source of truth; it's mirrored to `<repo>/.takewhale/locks.jsonl` (`{"v":1}` header, tmp+rename writes) purely so locks survive a server restart.
 - **Enforcement point**: `check_push_locks` runs at push time. It walks the commits between the ref's old and new OID (`TreeDiffer`) to compute touched paths, then rejects the push if any touched path is locked by someone other than the pusher.
 - **Identity**: the authenticated pusher's `user_id` is compared against the lock owner. On a no-auth server there's no provable identity at push time, so any touched, locked path always rejects the push.
-- **CLI**: `mediagit lock create <path> [--owner <name>]`, `mediagit lock unlock <path>|--id <LOCK_ID> [--force]` (`--force` releases someone else's lock and requires `repo:admin`), `mediagit lock list [--json]`.
-- **Env knobs**: `MEDIAGIT_LOCKS_ENFORCE=0` disables enforcement entirely; `MEDIAGIT_LOCKS_MAX_COMMITS` (default 1000) caps how many commits the touched-paths walk will traverse — exceeding it fails **open** (warns and allows the push) rather than stalling a large push on lock computation.
+- **CLI**: `takewhale lock create <path> [--owner <name>]`, `takewhale lock unlock <path>|--id <LOCK_ID> [--force]` (`--force` releases someone else's lock and requires `repo:admin`), `takewhale lock list [--json]`.
+- **Env knobs**: `TAKEWHALE_LOCKS_ENFORCE=0` disables enforcement entirely; `TAKEWHALE_LOCKS_MAX_COMMITS` (default 1000) caps how many commits the touched-paths walk will traverse — exceeding it fails **open** (warns and allows the push) rather than stalling a large push on lock computation.
 
 ---
 
 ## Cloud Packs
 
-**Crate**: `mediagit-versioning` · **Key files**: `streaming_pack.rs` (`StreamingPackWriter` / `StreamingPackReader`, `CloudPackResult`, `finalize_cloud()`, `PackKind::CloudObject`), `streaming_index.rs` (`StreamingPackIndex`, O(1) memory), `pack.rs`, `transaction.rs` (`PackTransaction`) · **Server**: `handlers/transfer.rs`, `chunks.rs`, `repo.rs`
+**Crate**: `takewhale-versioning` · **Key files**: `streaming_pack.rs` (`StreamingPackWriter` / `StreamingPackReader`, `CloudPackResult`, `finalize_cloud()`, `PackKind::CloudObject`), `streaming_index.rs` (`StreamingPackIndex`, O(1) memory), `pack.rs`, `transaction.rs` (`PackTransaction`) · **Server**: `handlers/transfer.rs`, `chunks.rs`, `repo.rs`
 
 Phase-3 **Track F** (shipped, F1–F11). Instead of uploading thousands of tiny per-chunk objects, the client **bundles chunks into pack objects** (cap **≤ 64 MiB / ≤ 1024 chunks**) with an **embedded index**, then uploads each pack as a single large cloud object. This collapses object counts dramatically (e.g. **10k objects → 100s**), which is the dominant cost on small-chunk repos against object storage.
 
@@ -876,11 +876,11 @@ flowchart TD
 
 ## Security
 
-**Crate**: `mediagit-security`
+**Crate**: `takewhale-security`
 
 | Module | Files | Purpose |
 |--------|-------|---------|
-| **Encryption** | `encryption.rs`, `envelope.rs` | XAES-256-GCM primitives + the `MGEN` v2 object envelope. Wired into `SmartCompressor`. Key management (`mediagit key init/status/recover/rotate-master`; passphrase+Argon2id, OS keychain, or keyfile-env). Push and clone work via key escrow (DC-7 D4): the client hands its repo key to the server, which wraps it under a server master key in `<repo>/.mediagit/key.json`. Encryption is enabled at creation only — `key init` refuses on a repository that already holds objects |
+| **Encryption** | `encryption.rs`, `envelope.rs` | XAES-256-GCM primitives + the `MGEN` v2 object envelope. Wired into `SmartCompressor`. Key management (`takewhale key init/status/recover/rotate-master`; passphrase+Argon2id, OS keychain, or keyfile-env). Push and clone work via key escrow (DC-7 D4): the client hands its repo key to the server, which wraps it under a server master key in `<repo>/.takewhale/key.json`. Encryption is enabled at creation only — `key init` refuses on a repository that already holds objects |
 | **KDF** | `kdf.rs` | Key derivation (Argon2/PBKDF2) |
 | **Auth** | `auth/jwt.rs`, `auth/apikey.rs`, `auth/credentials.rs` | JWT tokens + API keys |
 | **Middleware** | `auth/middleware.rs` | Axum auth extraction |
@@ -891,26 +891,26 @@ flowchart TD
 
 ### Path-Traversal Hardening
 
-`validate_object_key()` (`crates/mediagit-storage/src/lib.rs:798-838`) is the single choke point every `StorageBackend` implementation and wrapper (`NamespacedBackend`, `local::LocalBackend`) must call before turning a caller-supplied key into a filesystem path or remote object key. It rejects absolute paths, Windows drive/UNC prefixes, and `..`/`..\` traversal components (normalizing backslashes first so the check is platform-independent) — without it, a user-controlled chunk/pack id containing `..` could escape the repo's storage root or, once namespaced, escape into another tenant's namespace. Server handlers add a second layer of hex-id guards on untrusted path segments (e.g. `crates/mediagit-server/src/handlers/chunks.rs:1073,1083` reject any `chunk_id`/delta-base header that isn't exactly 64 hex characters) before those ids ever reach the storage layer.
+`validate_object_key()` (`crates/takewhale-storage/src/lib.rs:798-838`) is the single choke point every `StorageBackend` implementation and wrapper (`NamespacedBackend`, `local::LocalBackend`) must call before turning a caller-supplied key into a filesystem path or remote object key. It rejects absolute paths, Windows drive/UNC prefixes, and `..`/`..\` traversal components (normalizing backslashes first so the check is platform-independent) — without it, a user-controlled chunk/pack id containing `..` could escape the repo's storage root or, once namespaced, escape into another tenant's namespace. Server handlers add a second layer of hex-id guards on untrusted path segments (e.g. `crates/takewhale-server/src/handlers/chunks.rs:1073,1083` reject any `chunk_id`/delta-base header that isn't exactly 64 hex characters) before those ids ever reach the storage layer.
 
 ---
 
 ## Authentication & Authorization
 
-**Crate**: `mediagit-security` (JWT/API keys) · **Server**: `crates/mediagit-server/src/handlers/mod.rs`
+**Crate**: `takewhale-security` (JWT/API keys) · **Server**: `crates/takewhale-server/src/handlers/mod.rs`
 
-- **Bootstrap**: `mediagit-server init --enable-auth` wizard writes the server config, generates a random JWT secret, and creates the first admin in one step (offline equivalent: `mediagit-server admin create`). `enable_auth` is OFF by default, matching the product default.
+- **Bootstrap**: `takewhale-server init --enable-auth` wizard writes the server config, generates a random JWT secret, and creates the first admin in one step (offline equivalent: `takewhale-server admin create`). `enable_auth` is OFF by default, matching the product default.
 - **Roles**: `Read`, `Write`, `Admin` (wire form capitalized, e.g. `"Write"`). `Read` = `repo:read`; `Write` = `repo:read` + `repo:write` (self-registration default); `Admin` = all of the above + `repo:admin` + `user:manage` (the marker permission for admin-only routes).
-- **Tokens**: JWT access tokens (HS256, 24h TTL, self-contained claims — a password change does **not** revoke existing tokens) + refresh tokens (30d); API keys (64 hex chars, id `ak_<32hex>`) as a long-lived alternative for machine clients, created/listed/revoked via `mediagit auth key`.
+- **Tokens**: JWT access tokens (HS256, 24h TTL, self-contained claims — a password change does **not** revoke existing tokens) + refresh tokens (30d); API keys (64 hex chars, id `ak_<32hex>`) as a long-lived alternative for machine clients, created/listed/revoked via `takewhale auth key`.
 - **Persistence**: users, API keys, and per-repo grants are persisted to `users.jsonl` / `api_keys.jsonl` / `grants.jsonl` under `auth_store_dir`. Writes are atomic (tmp file + rename); each file starts with a `{"v":1}` version header, and a corrupt file is a **hard load-time error** — never silently dropped or reset.
-- **Per-repo grants**: `GrantLevel` is ordered `Read < Write < Admin`. `check_permission()` (`crates/mediagit-server/src/handlers/mod.rs:69-146`) checks in order:
+- **Per-repo grants**: `GrantLevel` is ordered `Read < Write < Admin`. `check_permission()` (`crates/takewhale-server/src/handlers/mod.rs:69-146`) checks in order:
   1. Auth disabled → allow everything.
   2. No authenticated user → reject.
   3. Admin role (flat `user:manage` permission) → always allowed, regardless of grants.
-  4. Zero-grants deployment, or `MEDIAGIT_GRANTS_ENFORCE=0` → fall back to the flat role-permission check (pre-grants behavior). `MEDIAGIT_GRANTS_ENFORCE=strict` does the opposite — forces per-repo grant enforcement even for a repo with no grants recorded, so an ungranted repo denies rather than falling back.
+  4. Zero-grants deployment, or `TAKEWHALE_GRANTS_ENFORCE=0` → fall back to the flat role-permission check (pre-grants behavior). `TAKEWHALE_GRANTS_ENFORCE=strict` does the opposite — forces per-repo grant enforcement even for a repo with no grants recorded, so an ungranted repo denies rather than falling back.
   5. Otherwise, per-repo grant lookup: the user's grant level for the repo must be at or above the level implied by the required permission.
 - **Admin routes**: `/auth/users`, `/auth/users/{id}/grants`, `/auth/keys` — user and grant management, gated on the admin role.
-- **Env knobs**: `MEDIAGIT_AUTH_PERSIST` (enable disk persistence), `MEDIAGIT_GRANTS_ENFORCE` (`0` disables per-repo grant checks and falls back to flat roles; `strict` forces per-repo enforcement everywhere, including repos with no grants recorded).
+- **Env knobs**: `TAKEWHALE_AUTH_PERSIST` (enable disk persistence), `TAKEWHALE_GRANTS_ENFORCE` (`0` disables per-repo grant checks and falls back to flat roles; `strict` forces per-repo enforcement everywhere, including repos with no grants recorded).
 
 ```mermaid
 flowchart TD
@@ -920,7 +920,7 @@ flowchart TD
     D -->|"No"| E["Reject"]
     D -->|"Yes"| F{"Role = Admin?<br/>(user:manage)"}
     F -->|"Yes"| C
-    F -->|"No"| G{"Zero-grants deployment<br/>or MEDIAGIT_GRANTS_ENFORCE=0?"}
+    F -->|"No"| G{"Zero-grants deployment<br/>or TAKEWHALE_GRANTS_ENFORCE=0?"}
     G -->|"Yes"| H["Flat role check<br/>(Read < Write < Admin)"]
     G -->|"No"| I["Per-repo grant lookup"]
     H --> J{"Permission covered<br/>by role?"}
@@ -938,11 +938,11 @@ hits to the OS keychain after the first successful request:
 
 ```mermaid
 flowchart LR
-    A["mediagit needs a<br/>credential for a remote"] --> B{"MEDIAGIT_TOKEN or<br/>MEDIAGIT_API_KEY set?"}
+    A["takewhale needs a<br/>credential for a remote"] --> B{"TAKEWHALE_TOKEN or<br/>TAKEWHALE_API_KEY set?"}
     B -->|"Yes"| C["Use env credential"]
     B -->|"No"| D{"remotes.name.token<br/>or api_key in config.toml?"}
     D -->|"Yes"| E["Use config credential"]
-    D -->|"No"| F{"OS keychain entry<br/>for this origin?<br/>(skip with MEDIAGIT_NO_KEYRING)"}
+    D -->|"No"| F{"OS keychain entry<br/>for this origin?<br/>(skip with TAKEWHALE_NO_KEYRING)"}
     F -->|"Yes"| G["Use keychain credential"]
     F -->|"No"| H["No credential"]
     C -.->|"cache after success"| KC["OS keychain<br/>(keyed by origin)"]
@@ -951,7 +951,7 @@ flowchart LR
     I -->|"Yes"| J["Invalidate keychain entry, retry"]
 ```
 
-JWT (from `mediagit auth login`) and API keys (from `mediagit auth key
+JWT (from `takewhale auth login`) and API keys (from `takewhale auth key
 create`) are interchangeable at this layer — both resolve to a bearer
 credential the server authenticates the same way.
 
@@ -959,7 +959,7 @@ credential the server authenticates the same way.
 
 ## Data Flow
 
-### `mediagit add <file>`
+### `takewhale add <file>`
 
 ```mermaid
 sequenceDiagram
@@ -971,7 +971,7 @@ sequenceDiagram
     participant SIM as SimilarityDetector
     participant BE as StorageBackend
 
-    User->>CLI: mediagit add <paths>
+    User->>CLI: takewhale add <paths>
     CLI->>CLI: expand_paths(globs, dirs, --all)
     CLI->>IDX: Load index + HEAD tree
     CLI->>CLI: Build stat-cache map(path → size+mtime)
@@ -1010,7 +1010,7 @@ sequenceDiagram
     CLI->>User: Summary (staged, skipped, bytes, dedup%)
 ```
 
-### `mediagit push`
+### `takewhale push`
 
 ```mermaid
 sequenceDiagram
@@ -1060,7 +1060,7 @@ sequenceDiagram
     end
 ```
 
-### `mediagit clone`
+### `takewhale clone`
 
 ```mermaid
 sequenceDiagram
@@ -1070,7 +1070,7 @@ sequenceDiagram
     participant ODB as Local ODB
     participant FS as Working Directory
 
-    CLI->>CLI: Create .mediagit directory
+    CLI->>CLI: Create .takewhale directory
 
     CLI->>Server: GET /:repo/info/refs
     Server-->>CLI: All refs (branches + tags)
@@ -1111,7 +1111,7 @@ sequenceDiagram
 
 ## Garbage Collection (GC)
 
-**Crate**: `mediagit-cli` · **Key file**: `commands/gc.rs`
+**Crate**: `takewhale-cli` · **Key file**: `commands/gc.rs`
 
 GC uses a **mark-sweep** algorithm that handles three object types:
 
@@ -1164,21 +1164,21 @@ flowchart TD
 
 ## Reachability Bitmaps
 
-**Crate**: `mediagit-versioning` · **Key file**: `bitmap.rs`
+**Crate**: `takewhale-versioning` · **Key file**: `bitmap.rs`
 
 A Roaring-bitmap-backed reachability index that speeds up pack negotiation, `gc`, and `fsck` on large repos.
 
 - **Purpose**: persists a commit's full object closure — everything `walk_reachable` would visit from it (commits/trees/blobs) — as a compact, versioned artifact under the `bitmaps/` storage namespace. When a valid bitmap exists for a commit tip, callers skip the BFS walk (one ODB read per object) entirely.
 - **Correctness contract**: this is **derived data** — a pure speedup, never a correctness dependency. Any miss, staleness, corruption, or format-version mismatch silently falls back to `walk_reachable`; it must never error the caller. `gc` may prune bitmaps for commits no longer reachable, and a missing/stale bitmap is never treated as a corruption signal.
 - **Format versioning**: `BITMAP_FORMAT_VERSION` is bumped whenever the on-disk format changes; readers reject any other version by falling back to BFS rather than erroring.
-- **Env knob**: `MEDIAGIT_BITMAP` (default ON) — set to `0`/`false`/`off` to disable both generation and consumption; every caller then falls back to BFS.
+- **Env knob**: `TAKEWHALE_BITMAP` (default ON) — set to `0`/`false`/`off` to disable both generation and consumption; every caller then falls back to BFS.
 - **Scope**: the id space is local to a single bitmap file (per-commit), not a global cross-commit numbering — sufficient for today's single-bitmap lookups; multi-bitmap set algebra (cheap AND/OR across commits) is future scope.
 
 ```mermaid
 flowchart TD
     A["gc / fsck / pack negotiation<br/>needs commit's reachable set"] --> B{"Valid bitmap for<br/>this commit tip?<br/>(BITMAP_FORMAT_VERSION matches)"}
     B -->|"Yes"| C["Load bitmap<br/>(O(1) vs. per-object walk)"]
-    B -->|"No / stale / corrupt /<br/>MEDIAGIT_BITMAP=0"| D["walk_reachable()<br/>BFS, one ODB read per object"]
+    B -->|"No / stale / corrupt /<br/>TAKEWHALE_BITMAP=0"| D["walk_reachable()<br/>BFS, one ODB read per object"]
     D --> E["Optionally persist new bitmap<br/>under bitmaps/ namespace"]
     C --> F["Reachable OID set"]
     E --> F
@@ -1188,12 +1188,12 @@ flowchart TD
 
 ## Configuration
 
-**File**: `.mediagit/config.toml`. See [`CONFIGURATION.md`](CONFIGURATION.md) for the full, field-by-field reference (client + server + environment variables); this is an illustrative excerpt only, not the schema.
+**File**: `.takewhale/config.toml`. See [`CONFIGURATION.md`](CONFIGURATION.md) for the full, field-by-field reference (client + server + environment variables); this is an illustrative excerpt only, not the schema.
 
 ```toml
 [storage]
 backend = "filesystem"
-base_path = "./.mediagit/objects"
+base_path = "./.takewhale/objects"
 
 
 [remotes.origin]
@@ -1208,16 +1208,16 @@ merge = "refs/heads/main"
 
 ## Desktop App
 
-**Crate**: `mediagit-desktop` · **Frontend**: `ui/` (Vue 3, Vite, Pinia, Reka UI) · **Key files**: `crates/mediagit-desktop/src/{lib,engine,commands}.rs`
+**Crate**: `takewhale-desktop` · **Frontend**: `ui/` (Vue 3, Vite, Pinia, Reka UI) · **Key files**: `crates/takewhale-desktop/src/{lib,engine,commands}.rs`
 
 The desktop app is a thin shell. Every repository operation is one child
-process, `mediagit -C <repo> --machine <cmd>`, run by the Rust engine. The app
-links no other `mediagit-*` crate.
+process, `takewhale -C <repo> --machine <cmd>`, run by the Rust engine. The app
+links no other `takewhale-*` crate.
 
 ```mermaid
 graph LR
-    UI["Vue UI<br/>(webview)"] -->|"Tauri IPC<br/>typed commands"| ENG["Rust engine<br/>(mediagit-desktop)"]
-    ENG -->|"spawn, stdin null"| CLI["mediagit --machine"]
+    UI["Vue UI<br/>(webview)"] -->|"Tauri IPC<br/>typed commands"| ENG["Rust engine<br/>(takewhale-desktop)"]
+    ENG -->|"spawn, stdin null"| CLI["takewhale --machine"]
     CLI -->|"stdout: one JSON envelope"| ENG
     CLI -.->|"stderr: NDJSON progress"| ENG
     ENG -->|"Channel, 100 ms throttle"| UI
@@ -1241,7 +1241,7 @@ graph LR
   `cancelled`. A killed transfer must leave the repository intact and
   retryable; that is what `17_desktop_killsafety` proves.
 - **Preview asset scope.** `repo_extract` writes `<rev>:<path>` blobs to
-  `$TEMP/mediagit-desktop-preview` (cached by rev and path, wiped at each app
+  `$TEMP/takewhale-desktop-preview` (cached by rev and path, wiped at each app
   start). The Tauri asset protocol is scoped to that directory, plus each
   repository the user opens (`repo_allow`) so working files can be previewed.
 - **Downloads skip the write lane.** `repo_download` and
@@ -1272,10 +1272,10 @@ graph LR
   closing the repository, and when the app closes. Only the CLI's own unlock
   failure maps to `wrong_passphrase`; other errors pass through rather than
   re-prompting.
-- **Installer and sidecar.** `tauri.bundle.conf.json` declares the `mediagit`
+- **Installer and sidecar.** `tauri.bundle.conf.json` declares the `takewhale`
   CLI as an `externalBin` sidecar and is merged only for installer builds
   (`--config`), so `cargo check` and tests need no staged binary. The
-  installed sidecar lands beside the app as `mediagit.exe`, where the
+  installed sidecar lands beside the app as `takewhale.exe`, where the
   engine already looks. `.github/workflows/desktop-release.yml` builds the unsigned
   installers (NSIS, dmg, deb, AppImage) on `desktop-v*` tags. Code signing is not set up yet.
 - **Why a subprocess, not an in-process ops crate.**
@@ -1289,7 +1289,7 @@ graph LR
     `dev-tests/qa-suite/scripts/17_desktop_killsafety.ps1` kills push, fetch,
     pull and clone at random points and checks the repository afterwards.
   - Cost: process start is gated by `desktop_spawn_overhead` (p95 of
-    `mediagit --machine version`, default ceiling 50 ms).
+    `takewhale --machine version`, default ceiling 50 ms).
 
 ---
 

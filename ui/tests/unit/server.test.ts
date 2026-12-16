@@ -74,7 +74,7 @@ beforeEach(() => {
 
 describe('originOf', () => {
   it('keeps http(s) origins and drops paths and junk', () => {
-    expect(originOf('https://mediagit.studio.example/hero-film')).toBe('https://mediagit.studio.example')
+    expect(originOf('https://takewhale.studio.example/hero-film')).toBe('https://takewhale.studio.example')
     expect(originOf('http://10.0.0.5:3000/x/y')).toBe('http://10.0.0.5:3000')
     expect(originOf('/repos/local')).toBeNull()
     expect(originOf('ssh://host/x')).toBeNull()
@@ -431,7 +431,7 @@ describe('several local servers (T11)', () => {
     api.serverLocalList.mockResolvedValue([])
     const s = useServerStore()
     await s.init()
-    api.serverLocalAdopt.mockRejectedValueOnce({ code: 'not_server_folder', message: 'no mediagit-server.toml' })
+    api.serverLocalAdopt.mockRejectedValueOnce({ code: 'not_server_folder', message: 'no takewhale-server.toml' })
     expect(await s.adopt('/x', 'X')).toBe(false)
     expect(s.actionError?.code).toBe('not_server_folder')
     api.serverLocalAdopt.mockResolvedValueOnce(second())

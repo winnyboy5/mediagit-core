@@ -1,42 +1,42 @@
 # Windows x64 Installation
 
-MediaGit-Core provides native Windows binaries for x64 systems (Windows 10/11).
+Takewhale-Core provides native Windows binaries for x64 systems (Windows 10/11).
 
 ## Quick Install (Recommended)
 
 Download and extract the release ZIP:
 
 ```powershell
-Invoke-WebRequest -Uri "https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-windows.zip" -OutFile mediagit.zip
-Expand-Archive mediagit.zip -DestinationPath "$env:LOCALAPPDATA\MediaGit\bin"
+Invoke-WebRequest -Uri "https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-windows.zip" -OutFile takewhale.zip
+Expand-Archive takewhale.zip -DestinationPath "$env:LOCALAPPDATA\Takewhale\bin"
 ```
 
-Then add `%LOCALAPPDATA%\MediaGit\bin` to your `PATH`.
+Then add `%LOCALAPPDATA%\Takewhale\bin` to your `PATH`.
 
 ## Chocolatey and winget
 
-> **Not published.** MediaGit is not on Chocolatey or winget — there is no
+> **Not published.** Takewhale is not on Chocolatey or winget — there is no
 > publishing step for either in `.github/workflows`. `choco install
-> mediagit-core` and `winget install MediaGit.MediaGitCore` will both fail.
+> takewhale-core` and `winget install Takewhale.TakewhaleCore` will both fail.
 
 ## Alternative Installation Methods
 
 ### Direct Download
 
-1. Download the latest ZIP from [GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases): `mediagit-0.8.0-rc.1-x86_64-windows.zip`
+1. Download the latest ZIP from [GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases): `takewhale-0.8.0-rc.1-x86_64-windows.zip`
 2. Extract the archive
-3. Move `mediagit.exe` and `mediagit-server.exe` to a directory on your PATH
+3. Move `takewhale.exe` and `takewhale-server.exe` to a directory on your PATH
 
 ### Manual Binary Installation
 
 ```powershell
 # Download ZIP archive
-Invoke-WebRequest -Uri "https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-windows.zip" -OutFile "mediagit.zip"
+Invoke-WebRequest -Uri "https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-windows.zip" -OutFile "takewhale.zip"
 
-# Extract (contains mediagit.exe + mediagit-server.exe)
-$dest = "$env:LOCALAPPDATA\MediaGit\bin"
+# Extract (contains takewhale.exe + takewhale-server.exe)
+$dest = "$env:LOCALAPPDATA\Takewhale\bin"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Expand-Archive -Path mediagit.zip -DestinationPath $dest -Force
+Expand-Archive -Path takewhale.zip -DestinationPath $dest -Force
 
 # Add to PATH
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -45,12 +45,12 @@ if ($userPath -notlike "*$dest*") {
 }
 
 # Restart terminal, then verify
-mediagit --version
+takewhale --version
 ```
 
 ## Desktop App
 
-The desktop app's NSIS installer and MSI add their install folder to the front of your user PATH, so `mediagit` works in a new terminal. Uninstalling removes only that entry. See [Desktop App](../guides/desktop-app.md#installing).
+The desktop app's NSIS installer and MSI add their install folder to the front of your user PATH, so `takewhale` works in a new terminal. Uninstalling removes only that entry. See [Desktop App](../guides/desktop-app.md#installing).
 
 ## Post-Installation Setup
 
@@ -58,16 +58,16 @@ The desktop app's NSIS installer and MSI add their install folder to the front o
 
 ```powershell
 # Generate completions
-mediagit completions powershell > $PROFILE\..\Completions\mediagit.ps1
+takewhale completions powershell > $PROFILE\..\Completions\takewhale.ps1
 
 # Enable completions in profile
-Add-Content $PROFILE "`nImport-Module `"$PROFILE\..\Completions\mediagit.ps1`""
+Add-Content $PROFILE "`nImport-Module `"$PROFILE\..\Completions\takewhale.ps1`""
 ```
 
 ### Git Bash Completions (if using Git Bash on Windows)
 
 ```bash
-mediagit completions bash > ~/.bash_completion.d/mediagit
+takewhale completions bash > ~/.bash_completion.d/takewhale
 ```
 
 ### Environment Variables
@@ -76,11 +76,11 @@ Set via System Properties or PowerShell:
 
 ```powershell
 # Optional: Enable debug logging
-[Environment]::SetEnvironmentVariable("MEDIAGIT_LOG", "info", "User")
+[Environment]::SetEnvironmentVariable("TAKEWHALE_LOG", "info", "User")
 ```
 
 Backend and storage location are **per repository**, not global: they are
-set in that repo's `.mediagit/config.toml` (written by `mediagit init`).
+set in that repo's `.takewhale/config.toml` (written by `takewhale init`).
 There is no environment variable for either.
 
 ## System Requirements
@@ -105,22 +105,22 @@ Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile
 
 ```powershell
 # Check version
-mediagit --version
+takewhale --version
 
 # Verify a repository's integrity (run inside a repo)
-mediagit fsck --full
+takewhale fsck --full
 
 # Create test repository
-mkdir C:\test-mediagit
-cd C:\test-mediagit
-mediagit init
+mkdir C:\test-takewhale
+cd C:\test-takewhale
+takewhale init
 ```
 
 Expected output:
 ```
-mediagit-core 0.3.0-rc.5
+takewhale-core 0.3.0-rc.5
 ✓ All checks passed
-✓ Initialized empty MediaGit repository in .mediagit/
+✓ Initialized empty Takewhale repository in .takewhale/
 ```
 
 ## Windows-Specific Configuration
@@ -137,25 +137,25 @@ New-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" `
 
 ### Windows Defender Exclusions
 
-For better performance, exclude MediaGit directories:
+For better performance, exclude Takewhale directories:
 
 ```powershell
 # Run as Administrator
-Add-MpPreference -ExclusionPath "C:\Program Files\MediaGit"
-Add-MpPreference -ExclusionPath "$env:USERPROFILE\.mediagit"
+Add-MpPreference -ExclusionPath "C:\Program Files\Takewhale"
+Add-MpPreference -ExclusionPath "$env:USERPROFILE\.takewhale"
 ```
 
 ## Troubleshooting
 
-### "mediagit is not recognized"
+### "takewhale is not recognized"
 
 ```powershell
 # Check if in PATH
-$env:Path -split ';' | Select-String mediagit
+$env:Path -split ';' | Select-String takewhale
 
 # If not found, add to PATH
 $oldPath = [Environment]::GetEnvironmentVariable("Path", "User")
-$newPath = "$oldPath;C:\Program Files\MediaGit"
+$newPath = "$oldPath;C:\Program Files\Takewhale"
 [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
 
 # Restart PowerShell
@@ -185,10 +185,10 @@ Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile
 ### Slow Performance on Network Drives
 
 Real-time antivirus scanning and the Windows search indexer are the usual
-cause: every chunk MediaGit writes is a new file, so an object store is exactly
+cause: every chunk Takewhale writes is a new file, so an object store is exactly
 the shape that makes both work hardest.
 
-**This is not something MediaGit config can switch off** — earlier revisions of
+**This is not something Takewhale config can switch off** — earlier revisions of
 this page showed `[performance] disable_indexing` / `bypass_cache_manager`,
 which are not settings and never were. Because unknown keys are silently
 discarded, that block looked like it applied and did nothing at all.
@@ -198,14 +198,14 @@ store (elevated PowerShell):
 
 ```powershell
 Add-MpPreference -ExclusionPath "C:\path\to\my-media-project"
-Add-MpPreference -ExclusionProcess "mediagit.exe"
+Add-MpPreference -ExclusionProcess "takewhale.exe"
 ```
 
 Then exclude the same folder from the search indexer via
 **Settings → Privacy & security → Searching Windows → Exclude folders**.
 
 If the working tree itself lives on a network share, prefer keeping the repo on
-a local disk and pointing the remote at the network location — MediaGit's object
+a local disk and pointing the remote at the network location — Takewhale's object
 store does many small writes, which is the worst case for SMB round trips.
 
 ### Chocolatey Not Found
@@ -221,7 +221,7 @@ iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocola
 
 ### Windows Terminal
 
-Add MediaGit-specific profile:
+Add Takewhale-specific profile:
 
 ```json
 // settings.json
@@ -229,9 +229,9 @@ Add MediaGit-specific profile:
   "profiles": {
     "list": [
       {
-        "name": "MediaGit",
+        "name": "Takewhale",
         "commandline": "powershell.exe -NoExit -Command \"cd $env:USERPROFILE\\repos\"",
-        "icon": "C:\\Program Files\\MediaGit\\icon.ico"
+        "icon": "C:\\Program Files\\Takewhale\\icon.ico"
       }
     ]
   }
@@ -240,10 +240,10 @@ Add MediaGit-specific profile:
 
 ### VS Code Integration
 
-Install the MediaGit extension:
+Install the Takewhale extension:
 
 ```powershell
-code --install-extension mediagit.mediagit-vscode
+code --install-extension takewhale.takewhale-vscode
 ```
 
 ### File Explorer Context Menu
@@ -252,21 +252,21 @@ Right-click integration (requires registry edit):
 
 ```powershell
 # Run as Administrator
-$regPath = "HKCU:\Software\Classes\Directory\shell\MediaGit"
+$regPath = "HKCU:\Software\Classes\Directory\shell\Takewhale"
 New-Item -Path $regPath -Force
-New-ItemProperty -Path $regPath -Name "(Default)" -Value "Open MediaGit Here" -Force
-New-ItemProperty -Path $regPath -Name "Icon" -Value "C:\Program Files\MediaGit\mediagit.exe" -Force
+New-ItemProperty -Path $regPath -Name "(Default)" -Value "Open Takewhale Here" -Force
+New-ItemProperty -Path $regPath -Name "Icon" -Value "C:\Program Files\Takewhale\takewhale.exe" -Force
 
 $commandPath = "$regPath\command"
 New-Item -Path $commandPath -Force
-New-ItemProperty -Path $commandPath -Name "(Default)" -Value "wt.exe -d `"%V`" powershell.exe -NoExit -Command mediagit status" -Force
+New-ItemProperty -Path $commandPath -Name "(Default)" -Value "wt.exe -d `"%V`" powershell.exe -NoExit -Command takewhale status" -Force
 ```
 
 ## Updating
 
 ### Manual Update
 
-1. Download latest ZIP from [GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases)
+1. Download latest ZIP from [GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases)
 2. Extract and replace the binaries in your install directory
 
 ## Uninstalling
@@ -274,46 +274,46 @@ New-ItemProperty -Path $commandPath -Name "(Default)" -Value "wt.exe -d `"%V`" p
 ### Via Chocolatey
 
 ```powershell
-Remove-Item -Recurse -Force "$env:LOCALAPPDATA\MediaGit"
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Takewhale"
 ```
 
 ### Via Windows Settings
 
 1. Open Settings → Apps → Installed apps
-2. Find "MediaGit-Core"
+2. Find "Takewhale-Core"
 3. Click "Uninstall"
 
 ### Manual Uninstall
 
 ```powershell
 # Remove program files
-Remove-Item "C:\Program Files\MediaGit" -Recurse -Force
+Remove-Item "C:\Program Files\Takewhale" -Recurse -Force
 
 # Remove user data
-Remove-Item "$env:USERPROFILE\.mediagit" -Recurse -Force
+Remove-Item "$env:USERPROFILE\.takewhale" -Recurse -Force
 
 # Remove from PATH
 $oldPath = [Environment]::GetEnvironmentVariable("Path", "User")
-$newPath = ($oldPath -split ';' | Where-Object { $_ -notlike '*MediaGit*' }) -join ';'
+$newPath = ($oldPath -split ';' | Where-Object { $_ -notlike '*Takewhale*' }) -join ';'
 [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
 ```
 
 ## WSL2 Integration
 
-Use Windows MediaGit from WSL2:
+Use Windows Takewhale from WSL2:
 
 ```bash
 # Add Windows PATH to WSL
-echo 'export PATH="$PATH:/mnt/c/Program Files/MediaGit"' >> ~/.bashrc
+echo 'export PATH="$PATH:/mnt/c/Program Files/Takewhale"' >> ~/.bashrc
 source ~/.bashrc
 
 # Create alias
-echo 'alias mediagit="/mnt/c/Program\ Files/MediaGit/mediagit.exe"' >> ~/.bashrc
+echo 'alias takewhale="/mnt/c/Program\ Files/Takewhale/takewhale.exe"' >> ~/.bashrc
 ```
 
 ## Next Steps
 
 - [Quickstart Guide](../quickstart.md) - Get started in 5 minutes
-- [Configuration](../configuration.md) - Customize MediaGit
+- [Configuration](../configuration.md) - Customize Takewhale
 - [CLI Reference](../cli/README.md) - Learn all commands
 - [Windows-Specific Tips](../guides/troubleshooting.md#windows) - Platform-specific guidance

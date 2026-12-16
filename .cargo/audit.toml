@@ -10,7 +10,7 @@
 #   The rsa crate has NO fixed version available. Our code only uses
 #   HMAC-SHA256 (Algorithm::HS256) with secret keys — RSA functionality
 #   is never invoked. The `auth` feature (and therefore jsonwebtoken)
-#   is optional in mediagit-security.
+#   is optional in takewhale-security.
 #
 # RUSTSEC-2023-0089: atomic-polyfill 1.0.3 (unmaintained)
 #   postcard 1.1.3 → heapless 0.7 → atomic-polyfill
@@ -36,7 +36,7 @@
 #   Exposure is unchanged from before the migration and remains bounded: XML
 #   parsing happens only on Azure Blob API responses from our own configured
 #   storage account, not on attacker-supplied input, and the azure feature is
-#   optional in mediagit-storage.
+#   optional in takewhale-storage.
 #
 # RUSTSEC-2026-0098, -0099, -0104: rustls-webpki 0.101.7 — RESOLVED 2026-07-23.
 #   The legacy rustls 0.21 stack entered via aws-config's `rustls` feature
@@ -50,11 +50,11 @@
 #   rand 0.7.3 ← http-types ← azure_core 0.21 (transitive, optional azure feature)
 #   rand 0.8.5 ← jsonwebtoken / azure_core 0.21 (transitive, optional)
 #   The unsoundness requires a custom global logger calling rand::rng() —
-#   MediaGit uses tracing (not log) and never calls rand::rng() directly.
+#   Takewhale uses tracing (not log) and never calls rand::rng() directly.
 #   Updated rand 0.9→0.9.4 and 0.10→0.10.1 (our direct deps).
 #
 # RUSTSEC-2026-0183, -0184: git2 -- RESOLVED 2026-07-29 by deleting the only
-#   crate that used it. git2 entered solely through `mediagit-git`, a workspace
+#   crate that used it. git2 entered solely through `takewhale-git`, a workspace
 #   member with zero dependents that was never wired to the CLI; removing it
 #   also removed openssl-sys (git2's vendored-openssl) from the graph.
 #
@@ -72,7 +72,7 @@
 #   -> crypto-bigint 0.5. The fix is crypto-bigint >= 0.7.6, which needs a new
 #   elliptic-curve/p256 line; jsonwebtoken 11.1.0 (latest) still requires
 #   p256 ^0.13 and p384 ^0.13, so no upgrade path exists yet. Exposure is nil
-#   in practice: mediagit-security only uses HS256 (auth/jwt.rs:199), so no
+#   in practice: takewhale-security only uses HS256 (auth/jwt.rs:199), so no
 #   ECDSA key is parsed and no p256/p384 arithmetic runs; the crates are
 #   linked but unreachable. The auth feature is optional.
 #   REVISIT 2026-12-01: recheck jsonwebtoken / p256 for a crypto-bigint 0.7 line.

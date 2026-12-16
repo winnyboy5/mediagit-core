@@ -15,7 +15,7 @@ test('L-01 CLI init', async () => {
   const a = join(root, 'a')
   mkdirSync(a)
   let r = await rec.cli(a, ['init'])
-  rec.check(r.code === 0 && existsSync(join(a, '.mediagit')), 'init in cwd makes .mediagit')
+  rec.check(r.code === 0 && existsSync(join(a, '.takewhale')), 'init in cwd makes .takewhale')
   r = await rec.cli(a, ['status'])
   rec.check(r.code === 0 && /No commits yet/.test(r.stdout), 'status works on the empty repo', r.stdout.slice(0, 200))
   // Plain `status` prints no branch line (only with --branch): logged as IMP-005, not a failure.
@@ -26,7 +26,7 @@ test('L-01 CLI init', async () => {
   // 2. init <path> (folder does not exist yet)
   const b = join(root, 'b', 'nested', 'repo')
   r = await rec.cli(root, ['init', b])
-  rec.check(r.code === 0 && existsSync(join(b, '.mediagit')), 'init <path> creates missing parent folders')
+  rec.check(r.code === 0 && existsSync(join(b, '.takewhale')), 'init <path> creates missing parent folders')
 
   // 3. --initial-branch
   const c = join(root, 'c')
@@ -37,7 +37,7 @@ test('L-01 CLI init', async () => {
   // 4. --bare (documented alias: same layout)
   const d = join(root, 'd')
   r = await rec.cli(root, ['init', '--bare', d])
-  rec.check(r.code === 0 && existsSync(join(d, '.mediagit')), 'init --bare makes the same .mediagit layout')
+  rec.check(r.code === 0 && existsSync(join(d, '.takewhale')), 'init --bare makes the same .takewhale layout')
 
   // 5. bad branch names
   for (const bad of ['has space', '..', 'a..b', 'end.lock', '-dash', 'x~y']) {
@@ -51,12 +51,12 @@ test('L-01 CLI init', async () => {
   await rec.cli(a, ['add', '.'])
   await rec.cli(a, ['commit', '-m', 'first'])
   const before = (await rec.cli(a, ['log', '--oneline'], { quietFrame: true })).stdout
-  const cfgBefore = readFileSync(join(a, '.mediagit', 'config.toml'), 'utf8')
+  const cfgBefore = readFileSync(join(a, '.takewhale', 'config.toml'), 'utf8')
   r = await rec.cli(a, ['init'])
   rec.note(`second init: exit ${r.code}: ${(r.stdout + r.stderr).trim().slice(0, 300)}`)
   const after = (await rec.cli(a, ['log', '--oneline'], { quietFrame: true })).stdout
   rec.check(before === after && before.includes('first'), 'second init leaves history untouched', after.slice(0, 120))
-  rec.check(readFileSync(join(a, '.mediagit', 'config.toml'), 'utf8') === cfgBefore, 'second init leaves config.toml untouched')
+  rec.check(readFileSync(join(a, '.takewhale', 'config.toml'), 'utf8') === cfgBefore, 'second init leaves config.toml untouched')
   rec.check(!/panick|backtrace|os error/i.test(r.stdout + r.stderr), 'second init message is plain words')
   r = await rec.cli(a, ['init', '--initial-branch', 'other'])
   const br = await rec.cli(a, ['branch', 'list'])
@@ -66,7 +66,7 @@ test('L-01 CLI init', async () => {
   const sub = join(a, 'sub')
   mkdirSync(sub)
   r = await rec.cli(sub, ['init'])
-  rec.note(`nested init: exit ${r.code}, .mediagit made in sub: ${existsSync(join(sub, '.mediagit'))}: ${(r.stdout + r.stderr).trim().slice(0, 300)}`)
+  rec.note(`nested init: exit ${r.code}, .takewhale made in sub: ${existsSync(join(sub, '.takewhale'))}: ${(r.stdout + r.stderr).trim().slice(0, 300)}`)
 
   // 8. init on a path that is a file
   writeFileSync(join(root, 'afile'), 'x')

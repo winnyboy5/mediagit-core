@@ -69,7 +69,7 @@ jobs:
         run: pnpm --dir ui install --frozen-lockfile
 
       # Tauri sidecar naming: binaries/<name>-<host-triple>[.exe]. The bundler
-      # installs them beside the app as plain `mediagit` / `mediagit-server`,
+      # installs them beside the app as plain `takewhale` / `takewhale-server`,
       # which is where engine.rs (Engine::locate) looks.
       - name: Build sidecars
         shell: bash
@@ -77,11 +77,11 @@ jobs:
           TRIPLE=$(rustc -vV | sed -n 's/^host: //p')
           EXT=""
           if [ "$RUNNER_OS" = "Windows" ]; then EXT=".exe"; fi
-          cargo build --locked --release -p mediagit-cli --bin mediagit
-          cargo build --locked --release -p mediagit-server --bin mediagit-server
-          mkdir -p crates/mediagit-desktop/binaries
-          for b in mediagit mediagit-server; do
-            cp "target/release/$b$EXT" "crates/mediagit-desktop/binaries/$b-$TRIPLE$EXT"
+          cargo build --locked --release -p takewhale-cli --bin takewhale
+          cargo build --locked --release -p takewhale-server --bin takewhale-server
+          mkdir -p crates/takewhale-desktop/binaries
+          for b in takewhale takewhale-server; do
+            cp "target/release/$b$EXT" "crates/takewhale-desktop/binaries/$b-$TRIPLE$EXT"
           done
 
       # Code signing is deferred (no certificate decision yet). When one exists,
@@ -96,7 +96,7 @@ jobs:
       - name: MSI version
         if: runner.os == 'Windows'
         shell: bash
-        working-directory: crates/mediagit-desktop
+        working-directory: crates/takewhale-desktop
         run: |
           set -euo pipefail
           V=$(grep -m1 '^version' ../../Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
@@ -110,13 +110,13 @@ jobs:
 
       - name: Build bundles
         shell: bash
-        working-directory: crates/mediagit-desktop
+        working-directory: crates/takewhale-desktop
         run: ../../ui/node_modules/.bin/tauri build --bundles ${{ matrix.bundles }} --config tauri.bundle.conf.json ${EXTRA_CONFIG:-}
 
       - name: Upload bundles
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: mediagit-desktop-${{ matrix.os }}
+          name: takewhale-desktop-${{ matrix.os }}
           path: ${{ matrix.bundle-glob }}
           if-no-files-found: error
           retention-days: 14
@@ -132,13 +132,13 @@ jobs:
       - name: Download bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: mediagit-desktop-*
+          pattern: takewhale-desktop-*
           path: bundles
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          name: MediaGit Desktop ${{ github.ref_name }}
+          name: Takewhale Desktop ${{ github.ref_name }}
           files: bundles/**/*
           prerelease: ${{ contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
           fail_on_unmatched_files: true

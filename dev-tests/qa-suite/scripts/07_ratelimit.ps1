@@ -26,8 +26,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_ratelimit"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "ratelimit_results.tsv"
 $script:AllPass = $true
@@ -103,7 +103,7 @@ try {
 
   # ---- RL3 + RL4: the product's own defaults must carry real work ----
   # No -RateLimitRps/-RateLimitBurst, so the server uses its compiled-in
-  # defaults - exactly what an operator gets from `mediagit-server init`.
+  # defaults - exactly what an operator gets from `takewhale-server init`.
   $srv = Start-QaServer -Backend "minio" -Phase "$Phase-defaults"
   # Anti-vacuous: prove the limiter is configured on for THIS server too, or
   # "no 429" below repeats the A13 mistake verbatim.

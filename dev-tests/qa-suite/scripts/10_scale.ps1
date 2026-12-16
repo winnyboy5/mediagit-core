@@ -32,14 +32,14 @@
 $ErrorActionPreference = "Stop"
 
 $Phase = "10_scale"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "scale_results.tsv"
 $script:AllPass = $true
 $script:Servers = @()   # Start-QaServer handles to stop at teardown
 
-$MAX_DELTA_DEPTH = 10                      # crates/mediagit-versioning/src/odb/mod.rs
+$MAX_DELTA_DEPTH = 10                      # crates/takewhale-versioning/src/odb/mod.rs
 $PUSH_FLOOR_MBS  = [math]::Round(10240.0 / 720.0, 2)   # 10GB <=12min push SLO -> 14.22 MB/s
 $PULL_FLOOR_MBS  = [math]::Round(10240.0 / 600.0, 2)   # 10GB <=10min pull SLO -> 17.07 MB/s
 # Perturbed safetensors chains measure ~74% dedup in practice; 15% was so far below the
@@ -535,7 +535,7 @@ function Drill-S3-Conflicts {
       if (Test-QaFsckClean $dest) { $consistent++ }
       # The abort must close the stopped op, not only restore files: a leftover state
       # file makes the next commit in that repo refuse. shared.txt alone cannot show it.
-      $mgDir = Join-Path $dest ".mediagit"
+      $mgDir = Join-Path $dest ".takewhale"
       $open = @("MERGE_HEAD", "rebase-apply", "CHERRY_PICK_STATE", "REVERT_STATE") |
         Where-Object { Test-Path -LiteralPath (Join-Path $mgDir $_) }
       if (-not $open) { $opClosed++ } else { Write-QaLog $Phase "S3 clone-$i op still open after abort: $($open -join ',')" }
@@ -600,7 +600,7 @@ function Drill-S4-ResourcePressure {
     # that answers it: working set on Windows also counts mapped-file and page-cache
     # pages, so it moved 1223 -> 2931 -> 3697 MB across three identical runs while
     # private stayed within 689-707. Gating the noisy one meant this drill could fail on
-    # a loaded machine for reasons that have nothing to do with MediaGit. Working set is
+    # a loaded machine for reasons that have nothing to do with Takewhale. Working set is
     # still measured and reported - it is useful triage - it just does not decide.
     # See $QA.RssPrivateCeilMB in config.ps1 for how the ceiling was chosen.
     $clientPrivOk = ($m.ClientPrivatePeakMB -le $QA.RssPrivateCeilMB) -and ($m.ClientPrivatePeakMB -gt 0)
@@ -684,7 +684,7 @@ function Drill-S5-ThroughputDedup {
     Invoke-MG $dr @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
     Invoke-MG $dr @("commit", "-m", "dedup chain") $Phase | Out-Null
     $rawMB = [math]::Round((($mlFiles | Measure-Object Length -Sum).Sum) / 1MB, 2)
-    $odbMB = Get-DirMB (Join-Path $dr ".mediagit\objects")
+    $odbMB = Get-DirMB (Join-Path $dr ".takewhale\objects")
     $savedPct = if ($rawMB -gt 0) { [math]::Round((1.0 - $odbMB / $rawMB) * 100.0, 1) } else { 0 }
     $dedupOk = $savedPct -ge $DEDUP_FLOOR_PCT
     Rec $drill "local" "dedup-pct" $savedPct $dedupOk "chain=$($mlFiles.Count) rawMB=$rawMB odbMB=$odbMB floor=$DEDUP_FLOOR_PCT%"
@@ -835,13 +835,13 @@ function Drill-S5-ThroughputDedup {
       # strength of nothing.
       $at = Get-QaAttestationCounts $srv.OutLog
       $attests = Test-QaBackendAttests $backend
-      $killSwitch = $env:MEDIAGIT_PACK_ATTEST_SKIP_READBACK
+      $killSwitch = $env:TAKEWHALE_PACK_ATTEST_SKIP_READBACK
       if ($null -eq $at) {
         Rec $drill $backend "attestation" "" "SKIP" "server log unreadable at $($srv.OutLog)"
       } elseif ($killSwitch -eq '0') {
         # The read-back was forced on deliberately. Attested==0 is then CORRECT,
         # and gating on it would be a false failure.
-        Rec $drill $backend "attestation" $at.Attested "SKIP" "MEDIAGIT_PACK_ATTEST_SKIP_READBACK=0 forces the read-back"
+        Rec $drill $backend "attestation" $at.Attested "SKIP" "TAKEWHALE_PACK_ATTEST_SKIP_READBACK=0 forces the read-back"
       } elseif ($at.Registered -le 0) {
         # No packs landed at all, so there is nothing that COULD have been
         # attested. Passing here would be a gate that cannot fail.

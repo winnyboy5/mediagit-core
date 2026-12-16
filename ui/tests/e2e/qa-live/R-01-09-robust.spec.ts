@@ -14,8 +14,8 @@ const raw = (s: string) => /os error|panicked|exit code|stderr|\bErr\(|protocol|
 const put = (dir: string, file: string, body: string | { from: string }) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); if (typeof body === 'string') writeFileSync(join(dir, file), body); else cpSync(join(CORPUS, body.from), join(dir, file)) }
 async function open(page: Page, dir: string, route: string) { await toWelcome(page); await openRepo(page, dir); await go(page, route); await page.waitForTimeout(2500) }
 const changes = (page: Page) => store<{ total: number; staged: number; unstaged: number }>(page, 'changes', 's.counts')
-// chunks.lock and gc.lock are persistent OS file locks (crates/mediagit-cli/src/chunks_lock.rs), not leftovers.
-const leftovers = (dir: string) => walk(join(dir, '.mediagit'), () => false).filter((f) => /\.lock$|\.tmp$|index\.lock|\.partial$/i.test(f) && !/(^|[\\/])(chunks|gc)\.lock$/i.test(f)).map((f) => f.slice(dir.length + 1))
+// chunks.lock and gc.lock are persistent OS file locks (crates/takewhale-cli/src/chunks_lock.rs), not leftovers.
+const leftovers = (dir: string) => walk(join(dir, '.takewhale'), () => false).filter((f) => /\.lock$|\.tmp$|index\.lock|\.partial$/i.test(f) && !/(^|[\\/])(chunks|gc)\.lock$/i.test(f)).map((f) => f.slice(dir.length + 1))
 /** A repository holding the large video files of work/big as NEW, unsaved files. */
 function bigRepo(rec: Recorder, name: string): { dir: string; files: { rel: string; n: number }[] } {
   const dir = workDir(name)
@@ -49,15 +49,15 @@ test('R-01 Cancel mid-add, then retry', async () => {
       const t1 = Date.now()
       if (!(await cancel.isVisible().catch(() => false))) await page.locator('[data-activity-pill]').click().catch(() => {})
       await page.getByRole('button', { name: /^Cancel/ }).first().click({ timeout: 5000 }).catch(() => rec.note('no Cancel button could be clicked'))
-      for (let i = 0; i < 100 && pidsOf('mediagit.exe').length; i++) await page.waitForTimeout(100)
-      rec.note(`after Cancel: the CLI process ended within ${Date.now() - t1} ms; still running: ${pidsOf('mediagit.exe').length}`)
+      for (let i = 0; i < 100 && pidsOf('takewhale.exe').length; i++) await page.waitForTimeout(100)
+      rec.note(`after Cancel: the CLI process ended within ${Date.now() - t1} ms; still running: ${pidsOf('takewhale.exe').length}`)
       await page.waitForTimeout(2500)
     })
     const c = await changes(page)
     const al = await alerts(page)
     rec.note(`after cancel at ${seen}%: ${JSON.stringify(c)} | ${al} | leftovers ${leftovers(dir).join(', ') || 'none'}`)
     rec.check(seen >= at - 15 && seen < 100, `BUG-038: staging can be cancelled; the add was really cancelled mid-way (bar at ${seen}%)`)
-    rec.check(pidsOf('mediagit.exe').length === 0, 'no CLI process is left running')
+    rec.check(pidsOf('takewhale.exe').length === 0, 'no CLI process is left running')
     rec.check(!raw(al), 'the cancel is reported in plain words', al)
     rec.check(c.total === files.length, 'all files are still listed as changes', JSON.stringify(c))
     const st = await rec.cli(dir, ['status', '--machine'], { quietFrame: true })
@@ -65,7 +65,7 @@ test('R-01 Cancel mid-add, then retry', async () => {
     await page.getByRole('button', { name: 'Dismiss' }).click().catch(() => {})
   }
   const t2 = Date.now()
-  await rec.step('Include all again and let it finish', async () => { await page.getByRole('button', { name: 'Include all', exact: true }).click(); await page.waitForTimeout(1500); for (let i = 0; i < 2400 && (pidsOf('mediagit.exe').length || (await changes(page)).unstaged > 0); i++) await page.waitForTimeout(250); await page.waitForTimeout(2000) })
+  await rec.step('Include all again and let it finish', async () => { await page.getByRole('button', { name: 'Include all', exact: true }).click(); await page.waitForTimeout(1500); for (let i = 0; i < 2400 && (pidsOf('takewhale.exe').length || (await changes(page)).unstaged > 0); i++) await page.waitForTimeout(250); await page.waitForTimeout(2000) })
   rec.note(`retry took ${Date.now() - t2} ms for ${(total / 1e9).toFixed(2)} GB: ${(total / 1e6 / ((Date.now() - t2) / 1000)).toFixed(0)} MB/s | ${JSON.stringify(await changes(page))}`)
   rec.check((await changes(page)).staged === files.length, 'the retry stages every file', JSON.stringify(await changes(page)))
   const cm = await rec.cli(dir, ['commit', '-m', 'after two cancels'])
@@ -75,14 +75,14 @@ test('R-01 Cancel mid-add, then retry', async () => {
   let same = back.code === 0
   for (const f of files) same = same && existsSync(join(dir, f.rel)) && (await sha256(join(dir, f.rel))) === want[f.rel]
   rec.check(same, 'every large file comes back from the store byte for byte after the cancelled attempts', `restore exit ${back.code}, peak ${back.peakMb} MB, ${back.ms} ms`)
-  rec.note(`store size ${(walk(join(dir, '.mediagit'), () => false).reduce((n, f) => n + statSync(f).size, 0) / 1e9).toFixed(2)} GB for ${(total / 1e9).toFixed(2)} GB of files (cancelled attempts must not leave duplicate data)`)
+  rec.note(`store size ${(walk(join(dir, '.takewhale'), () => false).reduce((n, f) => n + statSync(f).size, 0) / 1e9).toFixed(2)} GB for ${(total / 1e9).toFixed(2)} GB of files (cancelled attempts must not leave duplicate data)`)
   await intCheck(rec, dir)
   await rec.finish()
   await closeTerm()
 })
 
 test('R-03 Kill the app mid-add, reopen', async () => {
-  const userMg = pidsOf('mediagit.exe') // not ours (a user's CLI, another job): never counted, never killed
+  const userMg = pidsOf('takewhale.exe') // not ours (a user's CLI, another job): never counted, never killed
   const rec = await Recorder.start('R-03', 'kill-app', { gui: true })
   let page = rec.page!
   const { dir, files } = bigRepo(rec, 'R-03')
@@ -97,14 +97,14 @@ test('R-03 Kill the app mid-add, reopen', async () => {
     await rec.shot(`at ${seen}%, about to kill`)
   })
   const appPid = readState().appPid
-  const cliBefore = pidsOf('mediagit.exe')
+  const cliBefore = pidsOf('takewhale.exe')
   killApp()
   await new Promise((r) => setTimeout(r, 4000))
-  const orphans = pidsOf('mediagit.exe').filter((p) => !userMg.includes(p))
+  const orphans = pidsOf('takewhale.exe').filter((p) => !userMg.includes(p))
   rec.note(`killed the app (pid ${appPid}) at ${seen}%. CLI processes before the kill: ${cliBefore.length}; 4 s after: ${orphans.length} (${orphans.join(',')})`)
-  rec.check(orphans.length === 0, 'no orphan mediagit.exe keeps running after the app is killed')
+  rec.check(orphans.length === 0, 'no orphan takewhale.exe keeps running after the app is killed')
   for (const p of orphans) { try { process.kill(p) } catch { /* gone */ } }
-  rec.note(`leftovers in .mediagit after the kill: ${leftovers(dir).join(', ') || 'none'}`)
+  rec.note(`leftovers in .takewhale after the kill: ${leftovers(dir).join(', ') || 'none'}`)
   const st = await rec.cli(dir, ['status', '--machine'])
   rec.check(st.code === 0, 'the CLI can read the repository right after the kill (no stale lock)', flat(st.stdout + st.stderr).slice(0, 250))
   await launchApp()
@@ -119,7 +119,7 @@ test('R-03 Kill the app mid-add, reopen', async () => {
   rec.check(!raw(await alerts(page)), 'no raw error on reopen', await alerts(page))
   await rec.step('Files > Changes after the relaunch', async () => { await go(page, 'files/changes'); await page.waitForTimeout(3000) })
   rec.note(`changes after relaunch: ${JSON.stringify(await changes(page))}`)
-  await rec.step('Include all again and let it finish', async () => { await page.getByRole('button', { name: 'Include all', exact: true }).click(); await page.waitForTimeout(1500); for (let i = 0; i < 2400 && (pidsOf('mediagit.exe').length || (await changes(page)).unstaged > 0); i++) await page.waitForTimeout(250); await page.waitForTimeout(2000) })
+  await rec.step('Include all again and let it finish', async () => { await page.getByRole('button', { name: 'Include all', exact: true }).click(); await page.waitForTimeout(1500); for (let i = 0; i < 2400 && (pidsOf('takewhale.exe').length || (await changes(page)).unstaged > 0); i++) await page.waitForTimeout(250); await page.waitForTimeout(2000) })
   rec.check((await changes(page)).staged === files.length, 'the retry stages every file', `${JSON.stringify(await changes(page))} | ${await alerts(page)}`)
   const cm = await rec.cli(dir, ['commit', '-m', 'after a killed add'])
   rec.check(cm.code === 0, 'the version saves', flat(cm.stdout + cm.stderr).slice(-200))
@@ -161,23 +161,23 @@ test('R-05 + R-06 Watcher within 3 s, and a second app launch', async () => {
   await timed('rename a tracked file', () => renameSync(join(dir, 'notes.txt'), join(dir, 'notes-renamed.txt')), 4)
   rec.note(`rows now: ${flat(await page.locator('#app').innerText()).slice(-350)}`)
   await timed('put everything back (no changes left)', () => { renameSync(join(dir, 'notes-renamed.txt'), join(dir, 'notes.txt')); writeFileSync(join(dir, 'notes.txt'), 'base\n'); cpSync(join(CORPUS, 'freepik__talk__71826.jpeg'), join(dir, 'art/photo.jpeg')); cpSync(join(CORPUS, 'creative-pairs/ai/banner_v1.ai'), join(dir, 'art/banner.ai')) }, 0, 5000)
-  const cpu0 = pidsOf('mediagit.exe').length
+  const cpu0 = pidsOf('takewhale.exe').length
   await timed('save 500 small files at once', () => { mkdirSync(join(dir, 'frames'), { recursive: true }); for (let i = 0; i < 500; i++) writeFileSync(join(dir, 'frames', `f${String(i).padStart(4, '0')}.txt`), `frame ${i}\n`) }, 500, 6000)
   let spawned = 0
-  for (let i = 0; i < 50; i++) { spawned = Math.max(spawned, pidsOf('mediagit.exe').length); await page.waitForTimeout(100) }
+  for (let i = 0; i < 50; i++) { spawned = Math.max(spawned, pidsOf('takewhale.exe').length); await page.waitForTimeout(100) }
   rec.note(`refresh storm check: most CLI processes alive at once in the 5 s after the 500-file burst: ${spawned} (before: ${cpu0})`)
   rec.check(spawned <= 3, 'no refresh storm: at most a few CLI calls at once after a 500-file burst', String(spawned))
   await page.waitForTimeout(4000)
-  const idle = (() => { try { return execFileSync('powershell', ['-NoProfile', '-Command', "$a=(Get-Process mediagit-desktop,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum; Start-Sleep 5; $b=(Get-Process mediagit-desktop,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum; [math]::Round(($b-$a)/5*100/[Environment]::ProcessorCount,2)"], { encoding: 'utf8' }).trim() } catch { return '?' } })()
+  const idle = (() => { try { return execFileSync('powershell', ['-NoProfile', '-Command', "$a=(Get-Process takewhale-desktop,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum; Start-Sleep 5; $b=(Get-Process takewhale-desktop,msedgewebview2 -ErrorAction SilentlyContinue | Measure-Object CPU -Sum).Sum; [math]::Round(($b-$a)/5*100/[Environment]::ProcessorCount,2)"], { encoding: 'utf8' }).trim() } catch { return '?' } })()
   rec.note(`idle CPU of the app and its WebView2 processes over 5 s, 500 changes listed: ${idle}% of the machine`)
   rec.check(Number(idle) < 1, 'idle CPU is under 1%', `${idle}%`)
   rmSync(join(dir, 'frames'), { recursive: true, force: true })
 
-  const before = pidsOf('mediagit-desktop.exe')
-  const env = { ...process.env, ...CLI_ENV, MEDIAGIT_DESKTOP_CLI: CLI, MEDIAGIT_DESKTOP_SERVER: SERVER, MEDIAGIT_DESKTOP_SERVER_DIR: join(WORK, 'app-server'), MEDIAGIT_DESKTOP_STATE_DIR: join(WORK, 'app-state'), WEBVIEW2_USER_DATA_FOLDER: join(WORK, 'webview2'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` }
+  const before = pidsOf('takewhale-desktop.exe')
+  const env = { ...process.env, ...CLI_ENV, TAKEWHALE_DESKTOP_CLI: CLI, TAKEWHALE_DESKTOP_SERVER: SERVER, TAKEWHALE_DESKTOP_SERVER_DIR: join(WORK, 'app-server'), TAKEWHALE_DESKTOP_STATE_DIR: join(WORK, 'app-state'), WEBVIEW2_USER_DATA_FOLDER: join(WORK, 'webview2'), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}` }
   const second = spawn(DESKTOP, [], { env, stdio: 'ignore', detached: true }); second.unref()
   await page.waitForTimeout(6000)
-  const after = pidsOf('mediagit-desktop.exe')
+  const after = pidsOf('takewhale-desktop.exe')
   await rec.shot('after a second launch')
   rec.note(`R-06 second launch: app processes before ${before.length}, 6 s after the second start ${after.length} (${after.join(',')})`)
   rec.check(after.length === before.length, 'a second launch does not leave a second app running (single instance)', `${before.length} to ${after.length}`)
@@ -194,7 +194,7 @@ test('R-07 + R-08 + R-09 Dark theme, 1024 px wide, keyboard only', async () => {
   const rec = await Recorder.start('R-07', 'theme-size-keys', { gui: true })
   const page = rec.page!
   const dir = workDir('R-05')
-  if (!existsSync(join(dir, '.mediagit'))) throw new Error('needs the repository made by R-05')
+  if (!existsSync(join(dir, '.takewhale'))) throw new Error('needs the repository made by R-05')
   writeFileSync(join(dir, 'notes.txt'), 'changed for the screenshots\n')
   const ROUTES = ['files/all', 'files/changes', 'history/versions', 'history/compare', 'history/tags', 'branches/branches', 'branches/merge', 'branches/sync', 'branches/stash', 'team/locks', 'team/remote', 'team/server', 'settings/general', 'settings/storage', 'settings/maintenance', 'settings/security', 'settings/advanced']
   await rec.step('Open the repository', () => open(page, dir, 'files/all'))

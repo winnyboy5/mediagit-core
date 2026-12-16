@@ -41,7 +41,7 @@ const cli = ref<PathStatus | null>(null)
 const cliBusy = ref(false)
 const cliError = ref('')
 onMounted(() => void Promise.resolve().then(() => api.pathStatus()).then((s) => (cli.value = s), () => {}))
-const CLI_LABEL = { missing: 'Add mediagit to PATH', linked: '', update: 'Update', broken: 'Repair', blocked: '' } as const
+const CLI_LABEL = { missing: 'Add takewhale to PATH', linked: '', update: 'Update', broken: 'Repair', blocked: '' } as const
 const cliLabel = computed(() => (cli.value ? CLI_LABEL[cli.value.state] : ''))
 async function installCli() {
   cliBusy.value = true
@@ -177,9 +177,9 @@ const leaveGo = () => {
 
       <section v-if="cli && cli.kind !== 'none'" class="card" aria-labelledby="cli-h" data-testid="command-line">
         <h2 id="cli-h">Command line</h2>
-        <p v-if="cli.state === 'linked'" class="muted">The mediagit command is set up ({{ cli.link }}).</p>
-        <p v-else-if="cli.state === 'blocked'" class="muted">Something else is already at {{ cli.link }}, so it was left alone. Remove it to set up the mediagit command from this app.</p>
-        <p v-else class="muted">Lets you run mediagit from any terminal, using the version that came with this app.</p>
+        <p v-if="cli.state === 'linked'" class="muted">The takewhale command is set up ({{ cli.link }}).</p>
+        <p v-else-if="cli.state === 'blocked'" class="muted">Something else is already at {{ cli.link }}, so it was left alone. Remove it to set up the takewhale command from this app.</p>
+        <p v-else class="muted">Lets you run takewhale from any terminal, using the version that came with this app.</p>
         <p v-if="cli.state === 'broken'" class="muted">The existing link points to a file that is gone.</p>
         <p v-if="cli.state !== 'blocked' && !cli.binDirOnPath" class="muted" data-testid="path-line">Add this line to your shell profile so terminals find it: <code>{{ cli.pathLine }}</code></p>
         <p v-if="cliError" class="muted" role="alert">{{ cliError }}</p>
@@ -193,7 +193,7 @@ const leaveGo = () => {
         <form v-else class="form" @submit.prevent="saveAuthor">
           <TextField v-model="name" label="Name" placeholder="Mira Okafor" />
           <TextField v-model="email" label="Email" placeholder="mira@studio.example" :error="emailError" />
-          <p class="muted">Also used to recognise your file locks. If this computer sets MEDIAGIT_AUTHOR_NAME or MEDIAGIT_AUTHOR_EMAIL, those are used instead.</p>
+          <p class="muted">Also used to recognise your file locks. If this computer sets TAKEWHALE_AUTHOR_NAME or TAKEWHALE_AUTHOR_EMAIL, those are used instead.</p>
           <Button type="submit" variant="primary" :disabled="!canSave" :loading="rs.busy && !rs.running">Save</Button>
         </form>
         <p v-if="userWide" class="muted" data-testid="user-wide-identity">

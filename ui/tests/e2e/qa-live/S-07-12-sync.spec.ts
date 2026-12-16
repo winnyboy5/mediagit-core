@@ -15,7 +15,7 @@ interface Commit { oid: string; parents: string[]; summary: string }
 const banner = (n: number) => `creative-pairs/ai/banner_v${n}.ai`
 const P1 = 'freepik__talk__71826.jpeg'
 const P2 = 'freepik__talk__72772.jpeg'
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 let srv: LocalServer | null = null
 async function server(...repos: string[]): Promise<LocalServer> {
   if (!srv) srv = await startServer(join(WORK, 'S-07-srv'))
@@ -30,7 +30,7 @@ function kit(rec: Recorder, repo: string) {
   const save = async (message: string) => { await cli('add', '--all'); const r = await cli('commit', '-m', message); if (r.code !== 0) rec.note(`setup commit failed: ${message}: ${flat(r.stdout + r.stderr).slice(-200)}`); return (await log())[0]!.oid }
   const read = (f: string) => (existsSync(join(repo, f)) ? readFileSync(join(repo, f), 'utf8') : '(missing)')
   const hash = (f: string) => sha256(join(repo, f))
-  const state = () => ['MERGE_HEAD', 'MERGE_MSG', 'rebase-apply'].filter((n) => existsSync(join(repo, '.mediagit', n)))
+  const state = () => ['MERGE_HEAD', 'MERGE_MSG', 'rebase-apply'].filter((n) => existsSync(join(repo, '.takewhale', n)))
   const init = async () => { rmSync(repo, { recursive: true, force: true }); mkdirSync(repo, { recursive: true }); await cli('init') }
   return { repo, cli, loud, put, log, save, read, hash, state, init }
 }
@@ -60,7 +60,7 @@ async function options(page: Page, verb: 'Fetch' | 'Get latest' | 'Send') {
   await page.waitForTimeout(400)
   return more
 }
-const keychain = () => { try { return execFileSync('cmdkey', ['/list'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => /target/i.test(l) && /mediagit/i.test(l)).map((l) => l.trim()) } catch { return ['(cmdkey failed)'] } }
+const keychain = () => { try { return execFileSync('cmdkey', ['/list'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => /target/i.test(l) && /takewhale/i.test(l)).map((l) => l.trim()) } catch { return ['(cmdkey failed)'] } }
 
 test('S-07 Remotes: add with a token, rename, change address, remove', async () => {
   const rec = await Recorder.start('S-07', 'remotes', { gui: true })
@@ -70,7 +70,7 @@ test('S-07 Remotes: add with a token, rename, change address, remove', async () 
   await k.init(); k.put('art/banner.ai', { from: banner(1) }); await k.save('first')
   const TOKEN = 'qa-live-fake-token-0123456789abcdef'
   const before = keychain()
-  rec.note(`keychain entries for mediagit before: ${JSON.stringify(before)}`)
+  rec.note(`keychain entries for takewhale before: ${JSON.stringify(before)}`)
   const dlg = page.getByRole('dialog')
   await rec.step('Open Branches > Sync (no remote yet)', () => open(page, k.repo, 'branches/sync'))
   rec.check(/No remote yet/.test(await page.locator('#app').innerText()), 'the empty state says "No remote yet"')
@@ -91,11 +91,11 @@ test('S-07 Remotes: add with a token, rename, change address, remove', async () 
   })
   const rl = await k.loud('remote', 'list', '--verbose')
   rec.check(rl.stdout.includes('origin') && rl.stdout.includes(s.url('show')), 'origin is in `remote list` with its address', flat(rl.stdout).slice(0, 200))
-  const cfg = readFileSync(join(k.repo, '.mediagit', 'config.toml'), 'utf8')
+  const cfg = readFileSync(join(k.repo, '.takewhale', 'config.toml'), 'utf8')
   rec.note(`config.toml remote section: ${flat(cfg.slice(cfg.indexOf('[remotes'))).slice(0, 300).replace(TOKEN, '<TOKEN IN CLEAR TEXT>')}`)
-  rec.check(!cfg.includes(TOKEN), 'the token is NOT in .mediagit\\config.toml')
-  const inRepo = walk(join(k.repo, '.mediagit'), () => false).filter((f) => statSync(f).size < 5e6 && readFileSync(f).includes(TOKEN))
-  rec.check(inRepo.length === 0, 'the token is in no file under .mediagit', inRepo.join(', '))
+  rec.check(!cfg.includes(TOKEN), 'the token is NOT in .takewhale\\config.toml')
+  const inRepo = walk(join(k.repo, '.takewhale'), () => false).filter((f) => statSync(f).size < 5e6 && readFileSync(f).includes(TOKEN))
+  rec.check(inRepo.length === 0, 'the token is in no file under .takewhale', inRepo.join(', '))
   const after = keychain()
   const added = after.filter((e) => !before.includes(e))
   rec.note(`keychain entries added: ${JSON.stringify(added)}`)
@@ -383,7 +383,7 @@ test('S-12 Remote files: browse, preview, download a small and a large file', as
   rec.note(`CLI download twin: exit ${dl.code} ${flat(dl.stdout + dl.stderr).slice(0, 300)} | files now ${walk(out, () => false).concat(walk(k.repo).filter((f) => /photo\.jpeg$/.test(f))).map((f) => f.split(/[\\/]/).slice(-2).join('/')).join(', ')}`)
 
   const big = ensureBig((s) => rec.note(s))
-  const bigFiles = existsSync(join(big, '.mediagit')) ? walk(big).map((f) => ({ f, n: statSync(f).size })).filter((x) => x.n > 1e9).sort((x, y) => x.n - y.n) : []
+  const bigFiles = existsSync(join(big, '.takewhale')) ? walk(big).map((f) => ({ f, n: statSync(f).size })).filter((x) => x.n > 1e9).sort((x, y) => x.n - y.n) : []
   if (!bigFiles.length) rec.note('no repository with files over 1 GB under work/big: the large download is NOT tested')
   else {
     const pick = bigFiles[0]!

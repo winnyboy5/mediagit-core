@@ -1,11 +1,11 @@
-# MediaGit Use Cases
+# Takewhale Use Cases
 
 **Version**: 0.3.0-rc.5
 
 Concrete command sequences for four industry workflows. Each is grounded in
 the QA-suite persona scripts that exercise it end-to-end
 (`dev-tests/qa-suite/scripts/03_persona_*.ps1`) — the commands below are
-ones MediaGit actually runs in CI, not illustrative pseudocode. Storage/perf
+ones Takewhale actually runs in CI, not illustrative pseudocode. Storage/perf
 figures are cited from [BENCHMARKS.md](BENCHMARKS.md); see that
 doc for full methodology.
 
@@ -38,22 +38,22 @@ flowchart LR
 ### Command sequence
 
 ```bash
-mediagit init shot010 && cd shot010
-mediagit add exr/*.exr
-mediagit commit -m "shot010: 48 frames"
+takewhale init shot010 && cd shot010
+takewhale add exr/*.exr
+takewhale commit -m "shot010: 48 frames"
 
 # re-grade 12 of 48 frames; only the changed chunks cost storage
-mediagit add exr/*.exr
-mediagit commit -m "regrade 12 frames"
+takewhale add exr/*.exr
+takewhale commit -m "regrade 12 frames"
 
 # review-only checkout: keep exr/, drop video/ dailies from the working tree
-mediagit sparse-checkout set exr
-mediagit sparse-checkout disable   # restore full tree when done
+takewhale sparse-checkout set exr
+takewhale sparse-checkout disable   # restore full tree when done
 
 # frame_001 is corrupted somewhere in the last 10 commits
-mediagit bisect start <bad-commit> <good-commit>
-mediagit bisect good     # or: mediagit bisect bad — repeat until located
-mediagit bisect reset
+takewhale bisect start <bad-commit> <good-commit>
+takewhale bisect good     # or: takewhale bisect bad — repeat until located
+takewhale bisect reset
 ```
 
 ### Payoff
@@ -101,37 +101,37 @@ sequenceDiagram
 ### Command sequence
 
 ```bash
-mediagit init game-assets && cd game-assets
-mediagit add -A
-mediagit commit -m "import game assets"
-mediagit stats
+takewhale init game-assets && cd game-assets
+takewhale add -A
+takewhale commit -m "import game assets"
+takewhale stats
 
 # feature branch, rebased onto an advancing main
-mediagit branch create feature/art
-mediagit branch switch feature/art
+takewhale branch create feature/art
+takewhale branch switch feature/art
 # ... edit model.fbx across 3 commits ...
-mediagit rebase main
+takewhale rebase main
 
 # cherry-pick a texture fix from release-1 onto release-2
-mediagit branch switch release-2
-mediagit cherry-pick <fix-commit>
+takewhale branch switch release-2
+takewhale cherry-pick <fix-commit>
 
 # two artists edit the same .glb -> real binary conflict, not overwrite
-mediagit merge side-b
+takewhale merge side-b
 # resolve by choosing one side's bytes, then:
-mediagit add model.glb
-mediagit merge --continue
+takewhale add model.glb
+takewhale merge --continue
 
 # ship to the team; teammate pulls only assets/
-mediagit remote add origin http://host:3000/game-assets
-mediagit push -u origin main
-mediagit clone http://host:3000/game-assets client-checkout
-cd client-checkout && mediagit sparse-checkout set assets
+takewhale remote add origin http://host:3000/game-assets
+takewhale push -u origin main
+takewhale clone http://host:3000/game-assets client-checkout
+cd client-checkout && takewhale sparse-checkout set assets
 
 # protect main; recover from an accidental reset --hard via reflog
-mediagit branch protect main
-mediagit reflog
-mediagit reset --hard <lost-oid>
+takewhale branch protect main
+takewhale reflog
+takewhale reset --hard <lost-oid>
 ```
 
 ### Payoff
@@ -139,7 +139,7 @@ mediagit reset --hard <lost-oid>
 The `.glb` chain in the same fixture set dedups to **100%** delta
 efficiency; the general similarity-delta band for GLB/FBX binary assets is
 **20–52%** (README §Performance). Real binary conflicts (no silent
-data loss on concurrent edits) are the fix for the exact bug class MediaGit's
+data loss on concurrent edits) are the fix for the exact bug class Takewhale's
 QA campaign targeted in the game-dev persona.
 
 ---
@@ -169,37 +169,37 @@ flowchart TD
 ### Command sequence
 
 ```bash
-mediagit init training && cd training
+takewhale init training && cd training
 
 # checkpoint chain: only changed weights cost storage
-mediagit add model.safetensors
-mediagit commit -m "checkpoint v1"
+takewhale add model.safetensors
+takewhale commit -m "checkpoint v1"
 # ... repeat add + commit for v2..v5 ...
 
 # dataset append: only the new tail is new storage
-mediagit add data.parquet
-mediagit commit -m "dataset v2 (appended)"
+takewhale add data.parquet
+takewhale commit -m "dataset v2 (appended)"
 
 # stage only modified tracked files across a large tree
-mediagit add -u
+takewhale add -u
 
 # 3 parallel experiments, merge the winner, tag the reproducible release
-mediagit branch switch -c exp-1
-mediagit branch switch -c exp-2
-mediagit branch switch -c exp-3
-mediagit branch switch main
-mediagit merge exp-2
-mediagit tag create model-v1
+takewhale branch switch -c exp-1
+takewhale branch switch -c exp-2
+takewhale branch switch -c exp-3
+takewhale branch switch main
+takewhale merge exp-2
+takewhale tag create model-v1
 
 # push the full experiment history + tag to cloud storage
-mediagit remote add origin http://host:3000/training
-mediagit push -u origin main --tags
-mediagit clone http://host:3000/training training-clone
+takewhale remote add origin http://host:3000/training
+takewhale push -u origin main --tags
+takewhale clone http://host:3000/training training-clone
 
 # maintenance: repack and full integrity check
-mediagit gc --repack -y
-mediagit fsck --full
-mediagit stats --json
+takewhale gc --repack -y
+takewhale fsck --full
+takewhale stats --json
 ```
 
 ### Payoff
@@ -209,7 +209,7 @@ chain), **NPZ 76.7%** (v1→v3 checkpoint chain) — see
 [BENCHMARKS.md](BENCHMARKS.md#summary-per-format-and-mixed-corpus-savings).
 Mixed-corpus aggregate across a realistic project is **~26.5%**.
 
-Experimental, opt-in (v0.6.0-rc.1): `MEDIAGIT_TENSOR_DELTA=1` stores each 1 MiB safetensors chunk as an XOR-of-float-planes delta against the previous version, measured at -12% to -49% stored on checkpoint chains. Binaries older than v0.6.0-rc.1 cannot read these deltas.
+Experimental, opt-in (v0.6.0-rc.1): `TAKEWHALE_TENSOR_DELTA=1` stores each 1 MiB safetensors chunk as an XOR-of-float-planes delta against the previous version, measured at -12% to -49% stored on checkpoint chains. Binaries older than v0.6.0-rc.1 cannot read these deltas.
 
 ---
 
@@ -249,34 +249,34 @@ sequenceDiagram
 ### Command sequence
 
 ```bash
-mediagit init hdri-library && cd hdri-library
-mediagit add env_courtyard.hdr
-mediagit commit -m "v1 base environment"
+takewhale init hdri-library && cd hdri-library
+takewhale add env_courtyard.hdr
+takewhale commit -m "v1 base environment"
 
 # two departments edit the same environment file, offline, on branches
-mediagit branch create lighting-pass
-mediagit branch create color-pass
-mediagit branch switch lighting-pass
-mediagit add env_courtyard.hdr && mediagit commit -m "lighting edit"
-mediagit branch switch color-pass
-mediagit add env_courtyard.hdr && mediagit commit -m "color edit"
+takewhale branch create lighting-pass
+takewhale branch create color-pass
+takewhale branch switch lighting-pass
+takewhale add env_courtyard.hdr && takewhale commit -m "lighting edit"
+takewhale branch switch color-pass
+takewhale add env_courtyard.hdr && takewhale commit -m "color edit"
 
 # reconcile back on main: binary conflict surfaced, not silently overwritten
-mediagit branch switch main
-mediagit merge lighting-pass
-mediagit merge color-pass        # conflict: resolve, then...
-mediagit add env_courtyard.hdr
-mediagit merge --continue
+takewhale branch switch main
+takewhale merge lighting-pass
+takewhale merge color-pass        # conflict: resolve, then...
+takewhale add env_courtyard.hdr
+takewhale merge --continue
 
 # shelve an in-progress edit without committing
-mediagit stash push -m wip-relight
+takewhale stash push -m wip-relight
 
 # approved build: signed tag, push to cloud, verify after sync
-MEDIAGIT_SIGN=1 MEDIAGIT_SIGN_KEY=~/.ssh/id_ed25519 \
-  mediagit tag create -a -m "release v1.0" v1.0
-mediagit remote add origin http://host:3000/hdri-library
-mediagit push origin main --tags
-mediagit tag verify v1.0
+TAKEWHALE_SIGN=1 TAKEWHALE_SIGN_KEY=~/.ssh/id_ed25519 \
+  takewhale tag create -a -m "release v1.0" v1.0
+takewhale remote add origin http://host:3000/hdri-library
+takewhale push origin main --tags
+takewhale tag verify v1.0
 ```
 
 ### Payoff

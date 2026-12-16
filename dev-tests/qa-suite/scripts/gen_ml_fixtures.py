@@ -1,4 +1,4 @@
-"""Generate ML-engineer fixture set (edit chains) for MediaGit delta-compression testing.
+"""Generate ML-engineer fixture set (edit chains) for Takewhale delta-compression testing.
 
 Produces:
   model_v1..v5.safetensors    ~150MB each, ~30% of tensors gaussian-perturbed per version
@@ -179,7 +179,7 @@ def gen_onnx():
         graph_input = helper.make_tensor_value_info("input", TensorProto.FLOAT, [batch, dim])
         graph_output = helper.make_tensor_value_info("output", TensorProto.FLOAT, [batch, out_dim_last])
         graph = helper.make_graph(nodes, "synthetic_ml_model", [graph_input], [graph_output], initializers)
-        model = helper.make_model(graph, producer_name="mediagit-fixture-gen")
+        model = helper.make_model(graph, producer_name="takewhale-fixture-gen")
         model.opset_import[0].version = 17
         onnx.checker.check_model(model)
         return model

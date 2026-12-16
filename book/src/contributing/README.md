@@ -1,4 +1,4 @@
-# Contributing to MediaGit
+# Contributing to Takewhale
 
 See [CONTRIBUTING.md](../../../CONTRIBUTING.md) in repository root for complete contribution guidelines.
 

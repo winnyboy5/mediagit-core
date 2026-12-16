@@ -1,4 +1,4 @@
-"""Generate the SCALE-tier many-small-files corpus for MediaGit phase 10.
+"""Generate the SCALE-tier many-small-files corpus for Takewhale phase 10.
 
 Produces (fixtures-synthetic/scale/manyfiles/):
   A nested tree of MG_QA_FILECOUNT seeded files (default 10000), 0.5-8 KB each,

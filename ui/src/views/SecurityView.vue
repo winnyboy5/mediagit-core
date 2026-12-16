@@ -207,7 +207,7 @@ const sourceText = (s: string | null) => s ?? 'No key available on this machine'
               <dt>Recovery code</dt><dd>{{ k.recovery_slot ? 'Set up' : 'Not set up' }}</dd>
             </dl>
             <p v-if="!k.source" class="muted">This machine has no key for it, so its files cannot be read here. Recover it with your recovery code.</p>
-            <p v-if="isUnlocked" class="who" data-testid="unlocked"><LockOpen :size="18" aria-hidden="true" /> Unlocked for this session. MediaGit keeps the passphrase in memory only.</p>
+            <p v-if="isUnlocked" class="who" data-testid="unlocked"><LockOpen :size="18" aria-hidden="true" /> Unlocked for this session. Takewhale keeps the passphrase in memory only.</p>
             <div class="btns">
               <Button v-if="isUnlocked" @click="unlock.lock(repo.path!)"><Lock :size="16" aria-hidden="true" /> Lock now</Button>
               <Button :disabled="sec.busy" @click="recoverOpen = true">Recover with a code…</Button>
@@ -229,9 +229,9 @@ const sourceText = (s: string | null) => s ?? 'No key available on this machine'
       </section>
     </div>
 
-    <Dialog v-model:open="loginOpen" title="Sign in" description="Sign in to a MediaGit server to share this project.">
+    <Dialog v-model:open="loginOpen" title="Sign in" description="Sign in to a Takewhale server to share this project.">
       <form id="login-form" class="form" autocomplete="off" @submit.prevent="login">
-        <TextField v-model="server" label="Server address (optional)" placeholder="https://mediagit.studio.example" hint="Leave empty to use this repository's remote" :error="serverError" />
+        <TextField v-model="server" label="Server address (optional)" placeholder="https://takewhale.studio.example" hint="Leave empty to use this repository's remote" :error="serverError" />
         <TextField v-model="username" label="Username or email" />
         <TextField v-model="password" label="Password" type="password" />
       </form>
@@ -241,9 +241,9 @@ const sourceText = (s: string | null) => s ?? 'No key available on this machine'
       </template>
     </Dialog>
 
-    <Dialog v-model:open="regOpen" title="Create account" description="Make an account on a MediaGit server that allows sign-up. Then sign in with it.">
+    <Dialog v-model:open="regOpen" title="Create account" description="Make an account on a Takewhale server that allows sign-up. Then sign in with it.">
       <form id="reg-form" class="form" autocomplete="off" @submit.prevent="register">
-        <TextField v-model="regServer" label="Server address (optional)" placeholder="https://mediagit.studio.example" hint="Leave empty to use this repository's remote (--server)" :error="regServerError" />
+        <TextField v-model="regServer" label="Server address (optional)" placeholder="https://takewhale.studio.example" hint="Leave empty to use this repository's remote (--server)" :error="regServerError" />
         <TextField v-model="regUser" label="Username" />
         <TextField v-model="regEmail" label="Email" type="email" />
         <TextField v-model="regPass" label="Password" type="password" />
@@ -257,7 +257,7 @@ const sourceText = (s: string | null) => s ?? 'No key available on this machine'
 
     <Dialog v-model:open="pwOpen" title="Change password" description="Your old password stops working at once on that server.">
       <form id="pw-form" class="form" autocomplete="off" @submit.prevent="changePassword">
-        <TextField v-model="pwServer" label="Server address (optional)" placeholder="https://mediagit.studio.example" hint="Leave empty to use this repository's remote (--server)" :error="pwServerError" />
+        <TextField v-model="pwServer" label="Server address (optional)" placeholder="https://takewhale.studio.example" hint="Leave empty to use this repository's remote (--server)" :error="pwServerError" />
         <TextField v-model="pwCurrent" label="Current password" type="password" />
         <TextField v-model="pwNew" label="New password" type="password" />
         <TextField v-model="pwAgain" label="Repeat new password" type="password" :error="pwMismatch" />
@@ -319,7 +319,7 @@ const sourceText = (s: string | null) => s ?? 'No key available on this machine'
       </template>
     </Dialog>
 
-    <Dialog v-model:open="showCode" :dismissable="false" title="Save your recovery code" description="This is the only time it is shown. MediaGit does not keep it. Store it somewhere safe, like a password manager.">
+    <Dialog v-model:open="showCode" :dismissable="false" title="Save your recovery code" description="This is the only time it is shown. Takewhale does not keep it. Store it somewhere safe, like a password manager.">
       <div class="code" data-testid="recovery-code"><code class="mono">{{ sec.recoveryCode }}</code></div>
       <p v-if="sec.keySource" class="muted" data-testid="key-source">On this computer the key unlocks with: {{ sec.keySource }}.</p>
       <div class="row">

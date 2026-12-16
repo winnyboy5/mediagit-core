@@ -1,10 +1,10 @@
 # Repository Migration
 
-Migrating from other version control systems to MediaGit.
+Migrating from other version control systems to Takewhale.
 
 ## From Git-LFS
 
-If you currently use Git-LFS to store large media files, you can migrate your assets to MediaGit while keeping source code in Git.
+If you currently use Git-LFS to store large media files, you can migrate your assets to Takewhale while keeping source code in Git.
 
 ### Step 1: Pull all LFS content locally
 
@@ -14,17 +14,17 @@ git lfs pull
 
 This downloads all LFS-tracked files to your working tree.
 
-### Step 2: Initialize a MediaGit repository
+### Step 2: Initialize a Takewhale repository
 
 ```bash
-mediagit init
+takewhale init
 ```
 
 ### Step 3: Add all media files
 
 ```bash
 # For parallel ingestion (recommended)
-mediagit add --jobs $(nproc) --all
+takewhale add --jobs $(nproc) --all
 ```
 
 This processes all files in the current directory. For large collections (hundreds of GB), expect several minutes to several hours depending on file count, file types, and hardware.
@@ -32,31 +32,31 @@ This processes all files in the current directory. For large collections (hundre
 ### Step 4: Commit
 
 ```bash
-mediagit commit -m "Initial import from Git-LFS"
+takewhale commit -m "Initial import from Git-LFS"
 ```
 
 ### Step 5: Configure a remote and push
 
 ```bash
-# In .mediagit/config.toml
+# In .takewhale/config.toml
 [remotes.origin]
 url = "http://media-server.example.com/my-project"
 ```
 
 ```bash
-mediagit push origin main
+takewhale push origin main
 ```
 
 ### Ongoing workflow
 
-After migration, continue tracking code with Git and assets with MediaGit:
+After migration, continue tracking code with Git and assets with Takewhale:
 
 ```
 project/
 ├── .git/       ← Git repository for code
-├── .mediagit/  ← MediaGit repository for assets
+├── .takewhale/  ← Takewhale repository for assets
 ├── src/        ← tracked by Git
-└── assets/     ← tracked by MediaGit
+└── assets/     ← tracked by Takewhale
 ```
 
 Remove large files from Git-LFS tracking in `.gitattributes` and stop using `git lfs track`.
@@ -85,14 +85,14 @@ cp assets/video.mp4 ../media-export/
 cp assets/textures/ ../media-export/ -r
 ```
 
-### Step 3: Import into MediaGit
+### Step 3: Import into Takewhale
 
 ```bash
 mkdir ../my-media-repo
 cd ../my-media-repo
-mediagit init
-mediagit add --jobs $(nproc) ../media-export/
-mediagit commit -m "Initial import from Git"
+takewhale init
+takewhale add --jobs $(nproc) ../media-export/
+takewhale commit -m "Initial import from Git"
 ```
 
 ### Step 4: Remove large files from Git history (optional)
@@ -111,17 +111,17 @@ git filter-repo --strip-blobs-bigger-than 10M
 If your media assets are on a file system with no version control:
 
 ```bash
-mediagit init
-mediagit add --jobs $(nproc) /path/to/media/
-mediagit commit -m "Initial import"
+takewhale init
+takewhale add --jobs $(nproc) /path/to/media/
+takewhale commit -m "Initial import"
 ```
 
 For very large collections (TB-scale), run add in batches by directory:
 
 ```bash
 for dir in /media/project/*/; do
-  mediagit add --jobs 16 "$dir"
-  mediagit commit -m "Import $(basename "$dir")"
+  takewhale add --jobs 16 "$dir"
+  takewhale commit -m "Import $(basename "$dir")"
 done
 ```
 
@@ -133,16 +133,16 @@ After migration, verify all files were ingested correctly:
 
 ```bash
 # Check object integrity
-mediagit fsck
+takewhale fsck
 
 # Review statistics
-mediagit stats
+takewhale stats
 ```
 
-`mediagit verify` has no per-file spot-check: its `--path` flag selects the
+`takewhale verify` has no per-file spot-check: its `--path` flag selects the
 *repository* root (same as `-C`), not a file inside it, and `[COMMIT]` takes a
-commit-ish, not a file path (`mediagit verify --help`). For a fuller report use
-`mediagit verify --detailed`; there is no flag to verify a single file's
+commit-ish, not a file path (`takewhale verify --help`). For a fuller report use
+`takewhale verify --detailed`; there is no flag to verify a single file's
 checksum in isolation.
 
 ---
@@ -171,14 +171,14 @@ rows above because real repositories are dominated by pre-compressed bytes —
 video and JPEG pull the average down no matter how well PSD and WAV do. Estimate
 your own result from your *format mix*, not from the best row in this table.
 
-Run `mediagit stats` after committing multiple versions to see your actual
+Run `takewhale stats` after committing multiple versions to see your actual
 compression and deduplication ratios.
 
 ---
 
 ## See Also
 
-- [MediaGit vs Git-LFS](../reference/vs-git-lfs.md)
+- [Takewhale vs Git-LFS](../reference/vs-git-lfs.md)
 - [Performance Optimization](../guides/performance.md)
 - [Large File Optimization](./large-files.md)
 - [Storage Backend Configuration](../guides/storage-config.md)

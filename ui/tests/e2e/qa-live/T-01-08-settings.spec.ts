@@ -15,10 +15,10 @@ const alerts = async (page: Page) => JSON.stringify(await visibleErrors(page)).s
 const raw = (s: string) => /os error|panicked|exit code|stderr|\bErr\(|protocol|unexpected output|failed with status/i.test(s)
 const put = (dir: string, file: string, body: string | { from: string }) => { mkdirSync(dirname(join(dir, file)), { recursive: true }); if (typeof body === 'string') writeFileSync(join(dir, file), body); else cpSync(join(CORPUS, body.from), join(dir, file)) }
 async function open(page: Page, dir: string, route: string) { await toWelcome(page); await openRepo(page, dir); await go(page, route); await page.waitForTimeout(2500) }
-const need = () => { if (!existsSync(join(repo, '.mediagit'))) throw new Error('needs the repository made by T-01') }
+const need = () => { if (!existsSync(join(repo, '.takewhale'))) throw new Error('needs the repository made by T-01') }
 const row = (page: Page, key: string) => page.locator(`form.setting[data-key="${key}"]`)
 const cfg = async (rec: Recorder, dir: string, key: string) => { const r = await rec.cli(dir, ['config', 'get', key], { quietFrame: true }); return (r.stdout + r.stderr).trim() }
-const storeBytes = (dir: string) => walk(join(dir, '.mediagit'), () => false).reduce((n, f) => n + statSync(f).size, 0)
+const storeBytes = (dir: string) => walk(join(dir, '.takewhale'), () => false).reduce((n, f) => n + statSync(f).size, 0)
 async function hashes(dir: string): Promise<Record<string, string>> { const out: Record<string, string> = {}; for (const f of walk(dir)) out[f.slice(dir.length + 1).replace(/\\/g, '/')] = await sha256(f); return out }
 
 test('T-01 + T-02 + T-03 Settings form, unsaved-change guard, appearance and name', async () => {
@@ -80,10 +80,10 @@ test('T-01 + T-02 + T-03 Settings form, unsaved-change guard, appearance and nam
   rec.check(!shown.includes(SECRET) && (await row(page, secret).locator('input').inputValue()) !== SECRET, 'after saving, the secret is not shown and not left in the field', flat(await row(page, secret).innerText()).slice(0, 200))
   const g = await rec.cli(repo, ['config', 'get', secret])
   const l2 = await rec.cli(repo, ['config', 'list'], { quietFrame: true })
-  rec.note(`config get secret: exit ${g.code} "${flat(g.stdout + g.stderr).slice(0, 80).replace(SECRET, '<SECRET IN CLEAR>')}" | in config list: ${l2.stdout.includes(SECRET) ? 'IN CLEAR' : 'masked or absent'} | in config.toml: ${readFileSync(join(repo, '.mediagit', 'config.toml'), 'utf8').includes(SECRET) ? 'clear text' : 'not in clear text'}`)
+  rec.note(`config get secret: exit ${g.code} "${flat(g.stdout + g.stderr).slice(0, 80).replace(SECRET, '<SECRET IN CLEAR>')}" | in config list: ${l2.stdout.includes(SECRET) ? 'IN CLEAR' : 'masked or absent'} | in config.toml: ${readFileSync(join(repo, '.takewhale', 'config.toml'), 'utf8').includes(SECRET) ? 'clear text' : 'not in clear text'}`)
   rec.check(!l2.stdout.includes(SECRET), '`config list` does not print the secret')
   await row(page, secret).getByRole('button', { name: `Reset ${secret}` }).click().catch(() => {}); await page.waitForTimeout(1500)
-  rec.check(!readFileSync(join(repo, '.mediagit', 'config.toml'), 'utf8').includes(SECRET), 'Reset removes the secret from config.toml')
+  rec.check(!readFileSync(join(repo, '.takewhale', 'config.toml'), 'utf8').includes(SECRET), 'Reset removes the secret from config.toml')
 
   const text = 'storage.region'
   await rec.step('T-02: type into storage.region, do not save, switch to Storage', async () => { await row(page, text).scrollIntoViewIfNeeded(); await row(page, text).locator('input').fill('eu-test-1'); await page.waitForTimeout(400); rec.note(`row shows: ${flat(await row(page, text).innerText()).slice(-80)}`); await go(page, 'settings/storage'); await page.waitForTimeout(1000) })
@@ -115,7 +115,7 @@ test('T-01 + T-02 + T-03 Settings form, unsaved-change guard, appearance and nam
   rec.check(again.attr === dark.attr && again.bg === dark.bg, 'the theme survives a reload', JSON.stringify(again))
   await rec.step('Save a version from the app; who is the author?', async () => { put(repo, 'notes.txt', 'author check\n'); await go(page, 'files/changes'); await refocus(page); await page.waitForTimeout(2500); await page.getByRole('button', { name: /Include all/ }).first().click().catch(() => {}); await page.waitForTimeout(1500); await page.getByPlaceholder(/What changed|Describe|message/i).first().fill('author check').catch(() => {}); await page.keyboard.press('Control+Enter'); await page.waitForTimeout(4000) })
   const who = await rec.cli(repo, ['log', '-n', '1'])
-  rec.note(`last version: ${who.stdout.slice(0, 400)} | note: the harness sets MEDIAGIT_AUTHOR_NAME=QA Live in the app's environment`)
+  rec.note(`last version: ${who.stdout.slice(0, 400)} | note: the harness sets TAKEWHALE_AUTHOR_NAME=QA Live in the app's environment`)
   rec.note(`author in the app's version: ${/Mira Okafor/.test(who.stdout) ? 'Mira Okafor (config wins)' : /QA Live/.test(who.stdout) ? 'QA Live (the environment variable wins over the name typed in Settings)' : 'neither'}`)
   await rec.step('Theme back to Light', async () => { await go(page, 'settings/general'); await page.waitForTimeout(1200); await page.getByLabel('Theme').getByText('Light', { exact: true }).click(); await page.waitForTimeout(600) })
   await intCheck(rec, repo)
@@ -158,7 +158,7 @@ test('T-05 Maintenance: clean up storage', async () => {
   rec.check(old.code === 0 && (await sha256(join(WORK, 'T-05-old-banner.ai'))) === (await sha256(join(CORPUS, banner(1)))), 'an older version\'s file still comes out of the store by hash', flat(old.stdout + old.stderr).slice(-160))
   rmSync(join(WORK, 'T-05-old-banner.ai'), { force: true })
   await rec.step('More options: Pack loose data together (--repack), Clean up, confirm', async () => { await card.getByText('More options').click().catch(() => {}); await page.waitForTimeout(300); await card.getByText('Pack loose data together').click(); await page.waitForTimeout(300); await rec.shot('repack ticked'); await card.getByRole('button', { name: 'Clean up…' }).click(); await page.waitForTimeout(600); await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up' }).click(); await page.waitForTimeout(1000); await wait(); await page.waitForTimeout(2500) })
-  rec.note(`repack: ${await result()} | store now ${(storeBytes(repo) / 1e6).toFixed(2)} MB | packs: ${existsSync(join(repo, '.mediagit', 'objects', 'pack')) ? readdirSync(join(repo, '.mediagit', 'objects', 'pack')).length : 0} files | alerts ${await alerts(page)}`)
+  rec.note(`repack: ${await result()} | store now ${(storeBytes(repo) / 1e6).toFixed(2)} MB | packs: ${existsSync(join(repo, '.takewhale', 'objects', 'pack')) ? readdirSync(join(repo, '.takewhale', 'objects', 'pack')).length : 0} files | alerts ${await alerts(page)}`)
   await cli('reset', '--hard', 'HEAD')
   const packed = await hashes(repo)
   for (const f of Object.keys(want)) rmSync(join(repo, f), { force: true })
@@ -201,7 +201,7 @@ test('T-06 + T-07 Check integrity and verify: clean, then a damaged copy, then r
   await verCard.getByLabel('Check only this version').fill(''); await page.getByRole('button', { name: 'Dismiss' }).click().catch(() => {})
 
   // Damage the copy: flip one byte in the largest object file, and delete another object file.
-  const objs = walk(join(bad, '.mediagit', 'objects'), () => false).map((f) => ({ f, n: statSync(f).size })).filter((o) => o.n > 2000).sort((x, y) => y.n - x.n)
+  const objs = walk(join(bad, '.takewhale', 'objects'), () => false).map((f) => ({ f, n: statSync(f).size })).filter((o) => o.n > 2000).sort((x, y) => y.n - x.n)
   const flip = objs[0]!; const gone = objs[Math.min(3, objs.length - 1)]!
   const buf = readFileSync(flip.f); buf[Math.floor(buf.length / 2)]! ^= 0xff; writeFileSync(flip.f, buf); rmSync(gone.f)
   rec.note(`damage in the copy: flipped one byte in ${flip.f.slice(bad.length + 1)} (${flip.n} B), deleted ${gone.f.slice(bad.length + 1)} (${gone.n} B)`)
@@ -246,7 +246,7 @@ test('T-08 Security: encryption on, lock, wrong passphrase, recovery code', asyn
   put(dir, 'art/photo.jpeg', { from: 'freepik__talk__71826.jpeg' }); put(dir, 'notes.txt', 'first file\n')
   const PASS = 'Qa-Live!passphrase-2026'
   const enc = page.getByTestId('encryption'); const dlg = page.getByRole('dialog')
-  const leaks = (needle: string) => [...walk(join(dir, '.mediagit'), () => false), ...walk(join(WORK, 'logs'), () => false)].filter((f) => { try { return statSync(f).size < 20e6 && readFileSync(f).includes(needle) } catch { return false } })
+  const leaks = (needle: string) => [...walk(join(dir, '.takewhale'), () => false), ...walk(join(WORK, 'logs'), () => false)].filter((f) => { try { return statSync(f).size < 20e6 && readFileSync(f).includes(needle) } catch { return false } })
   await rec.step('Open Settings > Security', () => open(page, dir, 'settings/security'))
   rec.note(`encryption card: ${flat(await enc.innerText())} | account card: ${flat(await page.getByTestId('account').innerText()).slice(0, 200)}`)
   const ks0 = await rec.cli(dir, ['key', 'status'])
@@ -262,14 +262,14 @@ test('T-08 Security: encryption on, lock, wrong passphrase, recovery code', asyn
   rec.note(`card now: ${flat(await enc.innerText())}`)
   rec.check(/This repository is encrypted/.test(await enc.innerText()), 'the card says the repository is encrypted')
   rec.check(!(await page.locator('#app').innerText()).includes(code), 'the recovery code is gone from the page')
-  rec.check(leaks(PASS).length === 0, 'the passphrase is in no file under .mediagit or the app log', leaks(PASS).join(', '))
-  rec.check(code.length < 16 || leaks(code).length === 0, 'the recovery code is in no file under .mediagit or the app log', leaks(code).join(', '))
+  rec.check(leaks(PASS).length === 0, 'the passphrase is in no file under .takewhale or the app log', leaks(PASS).join(', '))
+  rec.check(code.length < 16 || leaks(code).length === 0, 'the recovery code is in no file under .takewhale or the app log', leaks(code).join(', '))
   const MARK = 'TOP-SECRET-STORYBOARD-LINE-93417'
   put(dir, 'secret.txt', `${MARK}\n`.repeat(200)); put(dir, 'art/second.jpeg', { from: 'freepik__talk__72772.jpeg' })
   await rec.step('Save a version after encryption is on (from the app)', async () => { await go(page, 'files/changes'); await refocus(page); await page.waitForTimeout(2500); const ud = page.getByRole('dialog'); if (await ud.isVisible().catch(() => false)) { await ud.locator('input[type="password"]').first().fill(PASS); await ud.getByRole('button').last().click(); await page.waitForTimeout(3000) } await page.getByRole('button', { name: /Include all/ }).first().click(); await page.waitForTimeout(2000); await page.getByPlaceholder(/What changed|Describe|message/i).first().fill('after encryption'); await page.keyboard.press('Control+Enter'); await page.waitForTimeout(5000) })
   const lg = await rec.cli(dir, ['--machine', '--secret-stdin', 'log', '-n', '1'], { quietFrame: true, input: PASS + '\n' })
   rec.check(/after encryption/.test(lg.stdout), 'the version was saved', `${lg.stdout.slice(0, 200)} | ${await alerts(page)}`)
-  const plain = walk(join(dir, '.mediagit', 'objects'), () => false).filter((f) => { try { return readFileSync(f).includes(MARK) } catch { return false } })
+  const plain = walk(join(dir, '.takewhale', 'objects'), () => false).filter((f) => { try { return readFileSync(f).includes(MARK) } catch { return false } })
   rec.check(plain.length === 0, 'the new file\'s text is not readable in any object file on disk', plain.map((f) => f.slice(dir.length + 1)).join(', '))
   await rec.step('Lock now', async () => { await go(page, 'settings/security'); await page.waitForTimeout(2000); rec.note(`card: ${flat(await enc.innerText())}`); await enc.getByRole('button', { name: 'Lock now' }).click().catch(() => rec.note('no "Lock now" button (the key is not held unlocked)')); await page.waitForTimeout(1500) })
   rec.note(`after lock: ${flat(await enc.innerText())}`)
@@ -316,7 +316,7 @@ test('T-08 Security: encryption on, lock, wrong passphrase, recovery code', asyn
   await rec.cli(dir, ['--machine', '--secret-stdin', 'show', 'HEAD:secret.txt', '--output', outO], { input: PASS + '\n', quietFrame: true })
   rec.check(existsSync(outN) && readFileSync(outN, 'utf8').startsWith(MARK), 'after recovery the new passphrase reads the data', flat(viaNew.stderr).slice(0, 200))
   rec.note(`the old passphrase after recovery: ${existsSync(outO) && readFileSync(outO, 'utf8').startsWith(MARK) ? 'STILL works' : 'no longer works'}`)
-  rec.check(leaks(NEW).length === 0 && leaks(PASS).length === 0, 'no passphrase is in any file under .mediagit or the app log', [...leaks(NEW), ...leaks(PASS)].join(', '))
+  rec.check(leaks(NEW).length === 0 && leaks(PASS).length === 0, 'no passphrase is in any file under .takewhale or the app log', [...leaks(NEW), ...leaks(PASS)].join(', '))
   const f = await rec.cli(dir, ['--machine', '--secret-stdin', 'fsck', '--full'], { input: NEW + '\n' })
   const v = await rec.cli(dir, ['--machine', '--secret-stdin', 'verify', '--checksums'], { input: NEW + '\n' })
   rec.check(f.code === 0 && v.code === 0, 'fsck --full and verify --checksums pass on the encrypted repository', `${flat(f.stdout + f.stderr).slice(-150)} | ${flat(v.stdout + v.stderr).slice(-150)}`)

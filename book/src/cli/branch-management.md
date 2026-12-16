@@ -18,13 +18,13 @@ Commands for working with branches.
 
 ```bash
 # Create feature branch and switch to it
-mediagit branch switch -c feature-new-asset
+takewhale branch switch -c feature-new-asset
 
 # Work on feature...
-mediagit add new-asset.psd
-mediagit commit -m "Add new asset"
+takewhale add new-asset.psd
+takewhale commit -m "Add new asset"
 
 # Merge back to main
-mediagit branch switch main
-mediagit merge feature-new-asset
+takewhale branch switch main
+takewhale merge feature-new-asset
 ```

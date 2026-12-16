@@ -201,7 +201,7 @@ function go(kind: TransferKind) {
       <ErrorState :code="sync.error.code" :message="sync.error.message" :details="sync.error.details" @retry="sync.refresh()" />
     </div>
     <div v-else-if="!sync.remotes.length" class="pad">
-      <EmptyState title="No remote yet" description="Add the address of your studio’s MediaGit server or bucket to share versions.">
+      <EmptyState title="No remote yet" description="Add the address of your studio’s Takewhale server or bucket to share versions.">
         <template #icon><Cloud :size="24" /></template>
         <Button variant="primary" @click="openAdd">Add remote</Button>
       </EmptyState>

@@ -1,13 +1,13 @@
 # Core Concepts
 
-MediaGit-Core is built on several fundamental concepts that enable efficient version control for large media files.
+Takewhale-Core is built on several fundamental concepts that enable efficient version control for large media files.
 
 ## Content-Addressable Storage (CAS)
 
 ### What is CAS?
 Content-addressable storage identifies objects by their content (via cryptographic hash) rather than by name or location.
 
-### How MediaGit Uses CAS
+### How Takewhale Uses CAS
 ```
 File Content → BLAKE3 Hash → Object ID (OID)
    content   →   5891b5b522... (illustrative)  →  objects/58/91b5b522...
@@ -26,7 +26,7 @@ Every object (blob, tree, commit) is stored under its BLAKE3 hash:
 
 ## Object Model
 
-MediaGit uses a four-object model (blob, tree, commit, tag) inspired by Git:
+Takewhale uses a four-object model (blob, tree, commit, tag) inspired by Git:
 
 ```mermaid
 graph LR
@@ -90,7 +90,7 @@ Refs are plain files, not objects.
 
 ## Delta Encoding
 
-MediaGit uses zstd dictionary-based delta encoding to store only differences between versions:
+Takewhale uses zstd dictionary-based delta encoding to store only differences between versions:
 
 ### When Deltas Are Used
 - **Scenario**: Large file with small changes
@@ -112,7 +112,7 @@ Version 3: project.psd (100 MB) → Stored as delta from v2 (3 MB)
 
 ## Compression Strategy
 
-MediaGit employs intelligent compression based on file type:
+Takewhale employs intelligent compression based on file type:
 
 ### Compression Algorithms
 1. **zstd** (default): Fastest, good ratio for all file types
@@ -134,7 +134,7 @@ MediaGit employs intelligent compression based on file type:
 
 ## Branching Model
 
-MediaGit supports lightweight branches similar to Git:
+Takewhale supports lightweight branches similar to Git:
 
 ### Branch Storage
 - Branches are just files in `refs/heads/`
@@ -160,12 +160,12 @@ gitGraph
 ```
 
 ### Branch Protection
-- Branches can be marked as protected with `mediagit branch protect`
+- Branches can be marked as protected with `takewhale branch protect`
 - A protected branch cannot be deleted with `branch delete`, not even with `--force`; unprotect it first
 
 ## Merge Strategies
 
-MediaGit provides multiple merge strategies:
+Takewhale provides multiple merge strategies:
 
 ### 1. Fast-Forward Merge
 - **When**: Target branch is direct ancestor
@@ -182,11 +182,11 @@ MediaGit provides multiple merge strategies:
 ### 3. Media-Aware Conflict Detection (not an auto-merge)
 - **When**: Merging structured media (PSD, video, audio)
 - **Action**: Parse file format, compare layers/tracks/channels to detect whether edits overlap
-- **Result**: A conflict is reported; MediaGit checks out one side into the
+- **Result**: A conflict is reported; Takewhale checks out one side into the
   working tree so the file stays valid (conflict markers can't be inlined
   into binary content). It cannot **write** a merged file back — PSD writing
   is unsupported by the parser it uses, and video/audio would need
-  re-encoding. You resolve by producing the file you want and `mediagit add`
+  re-encoding. You resolve by producing the file you want and `takewhale add`
   it.
 - **Use**: Detecting whether concurrent media edits actually conflict, before manual resolution
 
@@ -204,16 +204,16 @@ Layer 1: Blue Background
 ```
 
 ### Media Conflicts
-MediaGit's `mediagit media info` can report which PSD layers (or video/audio
-tracks) changed on each side, but `mediagit merge` itself does not present an
+Takewhale's `takewhale media info` can report which PSD layers (or video/audio
+tracks) changed on each side, but `takewhale merge` itself does not present an
 interactive resolution menu. On a conflicting binary file it checks out one
 side into the working tree; you resolve by producing the file you want
-(e.g. by opening it in Photoshop) and running `mediagit add` on it, which
+(e.g. by opening it in Photoshop) and running `takewhale add` on it, which
 clears the conflict.
 
 ## Storage Abstraction
 
-MediaGit separates storage interface from implementation:
+Takewhale separates storage interface from implementation:
 
 ```mermaid
 graph TB
@@ -268,19 +268,19 @@ Over time, unreachable objects accumulate (orphaned by branch deletion, rebases,
 3. **Repack Phase** (only with `--repack`): move loose objects into a pack and store older versions as differences from the next newer version
 
 ### Safety
-- Dry-run mode to preview deletions (`mediagit gc --dry-run`)
+- Dry-run mode to preview deletions (`takewhale gc --dry-run`)
 - Backup recommended before aggressive GC
 - gc aborts, deleting nothing, if a reachable chunk manifest is unreadable or
   vanished, and keeps every base on the delta chain of every reachable chunk.
 - Prune grace period: `gc` skips anything written within
-  `MEDIAGIT_GC_GRACE_SECS` (default 3600) — objects, chunks, manifests and
+  `TAKEWHALE_GC_GRACE_SECS` (default 3600) — objects, chunks, manifests and
   deltas, on every backend — and a recent manifest keeps its chunks alive.
   An object whose age cannot be read is kept.
 
 ## Repository Structure
 
 ```
-.mediagit/
+.takewhale/
 ├── config.toml             # Repository configuration
 ├── HEAD                    # Current branch pointer
 ├── refs/

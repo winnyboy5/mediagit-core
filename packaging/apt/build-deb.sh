@@ -1,29 +1,29 @@
 #!/bin/bash
-# Build Debian package for MediaGit
+# Build Debian package for Takewhale
 
 set -e
 
 VERSION="${VERSION:-0.1.0}"
 ARCH="${ARCH:-amd64}"  # amd64 or arm64
-MAINTAINER="MediaGit Contributors <hello@mediagit.dev>"
+MAINTAINER="Takewhale Contributors <hello@takewhale.com>"
 
 # Create package structure
-PKG_DIR="mediagit_${VERSION}_${ARCH}"
+PKG_DIR="takewhale_${VERSION}_${ARCH}"
 mkdir -p "${PKG_DIR}/DEBIAN"
 mkdir -p "${PKG_DIR}/usr/bin"
-mkdir -p "${PKG_DIR}/usr/share/doc/mediagit"
+mkdir -p "${PKG_DIR}/usr/share/doc/takewhale"
 mkdir -p "${PKG_DIR}/usr/share/man/man1"
 
 # Create control file
 cat > "${PKG_DIR}/DEBIAN/control" << EOF
-Package: mediagit
+Package: takewhale
 Version: ${VERSION}
 Section: vcs
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: ${MAINTAINER}
 Description: Git-based version control for large media files
- MediaGit is a modern version control system optimized for managing
+ Takewhale is a modern version control system optimized for managing
  large binary files such as images, videos, 3D models, and machine
  learning datasets.
  .
@@ -33,52 +33,52 @@ Description: Git-based version control for large media files
   * Media-aware merge capabilities
   * Support for multiple cloud storage backends
   * Git-compatible workflow
-Homepage: https://mediagit.dev
+Homepage: https://takewhale.com
 EOF
 
 # Copy binary (should be downloaded from release)
-if [ -f "mediagit" ]; then
-    cp mediagit "${PKG_DIR}/usr/bin/"
-    chmod 755 "${PKG_DIR}/usr/bin/mediagit"
+if [ -f "takewhale" ]; then
+    cp takewhale "${PKG_DIR}/usr/bin/"
+    chmod 755 "${PKG_DIR}/usr/bin/takewhale"
 else
-    echo "Error: mediagit binary not found"
+    echo "Error: takewhale binary not found"
     exit 1
 fi
 
 # Copy documentation
-cat > "${PKG_DIR}/usr/share/doc/mediagit/README" << 'EOF'
-MediaGit - Git-based Version Control for Large Media Files
+cat > "${PKG_DIR}/usr/share/doc/takewhale/README" << 'EOF'
+Takewhale - Git-based Version Control for Large Media Files
 
-For full documentation, visit: https://winnyboy5.github.io/mediagit-core
+For full documentation, visit: https://winnyboy5.github.io/takewhale-core
 
 Quick Start:
-  mediagit init           Initialize a new repository
-  mediagit add <file>     Add files to staging
-  mediagit commit         Create a commit
-  mediagit branch <name>  Create a new branch
-  mediagit merge <branch> Merge branches
+  takewhale init           Initialize a new repository
+  takewhale add <file>     Add files to staging
+  takewhale commit         Create a commit
+  takewhale branch <name>  Create a new branch
+  takewhale merge <branch> Merge branches
 
 For more information:
-  mediagit --help
+  takewhale --help
 EOF
 
 # Create changelog
-cat > "${PKG_DIR}/usr/share/doc/mediagit/changelog.Debian" << EOF
-mediagit (${VERSION}) unstable; urgency=medium
+cat > "${PKG_DIR}/usr/share/doc/takewhale/changelog.Debian" << EOF
+takewhale (${VERSION}) unstable; urgency=medium
 
   * Release version ${VERSION}
 
  -- ${MAINTAINER}  $(date -R)
 EOF
 
-gzip -9 "${PKG_DIR}/usr/share/doc/mediagit/changelog.Debian"
+gzip -9 "${PKG_DIR}/usr/share/doc/takewhale/changelog.Debian"
 
 # Copy copyright
-cat > "${PKG_DIR}/usr/share/doc/mediagit/copyright" << 'EOF'
+cat > "${PKG_DIR}/usr/share/doc/takewhale/copyright" << 'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: mediagit
-Upstream-Contact: Aswin Krishnamoorthy <licensing@mediagit.dev>
-Source: https://github.com/winnyboy5/mediagit-core
+Upstream-Name: takewhale
+Upstream-Contact: Aswin Krishnamoorthy <licensing@takewhale.com>
+Source: https://github.com/winnyboy5/takewhale-core
 
 Files: *
 Copyright: 2025-2026 Aswin Krishnamoorthy
@@ -99,9 +99,9 @@ License: BUSL-1.1
  later.
  .
  The full licence text is installed alongside this file as LICENSE, and is
- available at https://github.com/winnyboy5/mediagit-core/blob/main/LICENSE
+ available at https://github.com/winnyboy5/takewhale-core/blob/main/LICENSE
  .
- For commercial licensing, contact licensing@mediagit.dev
+ For commercial licensing, contact licensing@takewhale.com
 EOF
 
 # Build package

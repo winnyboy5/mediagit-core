@@ -80,7 +80,7 @@ function Run-V1 {
 
   Invoke-MG $repo @("add", "-A") $Phase | Out-Null
   $c1 = Invoke-MG $repo @("commit", "-m", "shot010 48 frames") $Phase
-  $odb1 = Get-DirMB (Join-Path $repo ".mediagit")
+  $odb1 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-1" "add -A + commit (48 frames)" "exit 0" $c1.Exit $(if ($c1.Exit -eq 0) { "PASS" } else { "FAIL" }) $c1.Sec "odb_mb=$odb1"
 
   # Modify 12 frames: prefer real regrade variants, else byte-edit.
@@ -98,7 +98,7 @@ function Run-V1 {
 
   Invoke-MG $repo @("add", "-A") $Phase | Out-Null
   $c2 = Invoke-MG $repo @("commit", "-m", "regrade 12 frames") $Phase
-  $odb2 = Get-DirMB (Join-Path $repo ".mediagit")
+  $odb2 = Get-DirMB (Join-Path $repo ".takewhale")
   $growth = [math]::Round($odb2 - $odb1, 2)
   Add-Row $id "commit-2" "commit (12 regraded frames)" "exit 0" $c2.Exit $(if ($c2.Exit -eq 0) { "PASS" } else { "FAIL" }) $c2.Sec "odb_growth_mb=$growth modified_frames_mb=$modMB dedup_evidence=$(if ($modMB -gt 0) { [math]::Round(100 * (1 - $growth / $modMB), 1) } else { 0 })pct"
 
@@ -167,12 +167,12 @@ function Run-V2 {
     Copy-Item -LiteralPath $orig -Destination $d2 -Force
     Invoke-MG $repo2 @("add", $d2) $Phase | Out-Null
     Invoke-MG $repo2 @("commit", "-m", "original") $Phase | Out-Null
-    $odbA = Get-DirMB (Join-Path $repo2 ".mediagit")
+    $odbA = Get-DirMB (Join-Path $repo2 ".takewhale")
 
     Copy-Item -LiteralPath $remux -Destination $d2 -Force
     Invoke-MG $repo2 @("add", $d2) $Phase | Out-Null
     $rc = Invoke-MG $repo2 @("commit", "-m", "remux variant") $Phase
-    $odbB = Get-DirMB (Join-Path $repo2 ".mediagit")
+    $odbB = Get-DirMB (Join-Path $repo2 ".takewhale")
     $remuxMB = [math]::Round((Get-Item $remux).Length / 1MB, 2)
     $growth = [math]::Round($odbB - $odbA, 2)
     $savedPct = if ($remuxMB -gt 0) { [math]::Round(100 * (1 - $growth / $remuxMB), 1) } else { 0 }
@@ -199,7 +199,7 @@ function Run-V3 {
   Copy-Item -LiteralPath $orig -Destination $dest -Force
   Invoke-MG $repo @("add", $dest) $Phase | Out-Null
   $c1 = Invoke-MG $repo @("commit", "-m", "v1 original") $Phase
-  $odbPrev = Get-DirMB (Join-Path $repo ".mediagit")
+  $odbPrev = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v1" "commit original" "exit 0" $c1.Exit $(if ($c1.Exit -eq 0) { "PASS" } else { "FAIL" }) $c1.Sec "odb_mb=$odbPrev"
 
   # v2: real trimmed variant if present, else 60 pct byte truncation of original
@@ -211,7 +211,7 @@ function Run-V3 {
   }
   Invoke-MG $repo @("add", $dest) $Phase | Out-Null
   $c2 = Invoke-MG $repo @("commit", "-m", "v2 trim") $Phase
-  $odb2 = Get-DirMB (Join-Path $repo ".mediagit")
+  $odb2 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v2" "commit trim" "exit 0" $c2.Exit $(if ($c2.Exit -eq 0) { "PASS" } else { "FAIL" }) $c2.Sec "odb_growth_mb=$([math]::Round($odb2 - $odbPrev, 2)) src=$(if ($trimmed) { 'real-trimmed' } else { 'synthetic-truncate' })"
 
   # v3: synthetic tighter trim (first 80 pct of v2 bytes) - delta evidence
@@ -219,7 +219,7 @@ function Run-V3 {
   if ($bytes.Length -gt 100) { [IO.File]::WriteAllBytes($dest, $bytes[0..([int]($bytes.Length * 0.8) - 1)]) }
   Invoke-MG $repo @("add", $dest) $Phase | Out-Null
   $c3 = Invoke-MG $repo @("commit", "-m", "v3 tighter trim") $Phase
-  $odb3 = Get-DirMB (Join-Path $repo ".mediagit")
+  $odb3 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v3" "commit tighter trim" "exit 0" $c3.Exit $(if ($c3.Exit -eq 0) { "PASS" } else { "FAIL" }) $c3.Sec "odb_growth_mb=$([math]::Round($odb3 - $odb2, 2))"
 
   Test-FsckGate $id $repo
@@ -249,7 +249,7 @@ function Run-V4 {
 
   # record pre-hash of every file for full-restore parity
   $preHashes = @{}
-  Get-ChildItem $repo -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.mediagit\\' } | ForEach-Object {
+  Get-ChildItem $repo -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.takewhale\\' } | ForEach-Object {
     $rel = $_.FullName.Substring($repo.Length + 1)
     $preHashes[$rel] = Get-QaHash $_.FullName
   }

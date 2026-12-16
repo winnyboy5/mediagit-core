@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/takewhale", "binaries/takewhale-server"]
+  }
+}

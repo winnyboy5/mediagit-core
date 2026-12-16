@@ -1,14 +1,14 @@
 # Configuration Reference
 
-Complete reference for `.mediagit/config.toml`. All sections are optional — MediaGit uses sensible defaults for any missing values.
+Complete reference for `.takewhale/config.toml`. All sections are optional — Takewhale uses sensible defaults for any missing values.
 
 ## File Location
 
 ```
-<repo-root>/.mediagit/config.toml
+<repo-root>/.takewhale/config.toml
 ```
 
-Edit values with `mediagit config set <key> <value>`; `mediagit config schema` lists every settable key with its type and default.
+Edit values with `takewhale config set <key> <value>`; `takewhale config schema` lists every settable key with its type and default.
 
 ## Minimal Configuration
 
@@ -49,7 +49,7 @@ prevent_deletion = true
 
 ## Top-Level — Repository Identity & Layout
 
-Written once at `mediagit init`/`clone`; not meant to be edited by hand.
+Written once at `takewhale init`/`clone`; not meant to be edited by hand.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -63,7 +63,7 @@ Written once at `mediagit init`/`clone`; not meant to be edited by hand.
 
 ## Removed in `config_version` 4
 
-On 2026-09-18 a sweep for **read sites outside `mediagit-config`** — rather than
+On 2026-09-18 a sweep for **read sites outside `takewhale-config`** — rather than
 for symbol names — found twenty-four keys that were parsed, validated and read
 by nothing. They are gone:
 
@@ -79,7 +79,7 @@ from the rewritten file.
 
 **Unknown keys are now an error.** Previously a typo like `cors_orgins` parsed,
 validated, reported success and did nothing — indistinguishable from a key that
-had been removed, and from one that never existed. Put keys MediaGit should not
+had been removed, and from one that never existed. Put keys Takewhale should not
 interpret under `[custom]`:
 
 ```toml
@@ -91,17 +91,17 @@ Where the settings that sound load-bearing actually live:
 
 | Removed | The thing that works |
 |---|---|
-| `[security] cors_origins` | `cors_allowed_origins` in `mediagit-server.toml` |
+| `[security] cors_origins` | `cors_allowed_origins` in `takewhale-server.toml` |
 | `[security.rate_limiting]` | `enable_rate_limiting` / `rate_limit_rps` / `rate_limit_burst`, same file |
-| `[security] tls_cert_path` / `tls_key_path` | the same keys in `mediagit-server.toml` |
-| `[security] api_key` | `[remotes.<name>].api_key`, or `MEDIAGIT_API_KEY` |
-| `[security] auth_enabled` | `enable_auth` in `mediagit-server.toml` |
-| `[observability.metrics]` | `MEDIAGIT_METRICS_ADDR` — see [Environment Variables](environment.md) |
+| `[security] tls_cert_path` / `tls_key_path` | the same keys in `takewhale-server.toml` |
+| `[security] api_key` | `[remotes.<name>].api_key`, or `TAKEWHALE_API_KEY` |
+| `[security] auth_enabled` | `enable_auth` in `takewhale-server.toml` |
+| `[observability.metrics]` | `TAKEWHALE_METRICS_ADDR` — see [Environment Variables](environment.md) |
 | `[performance.cache]`, `buffer_size`, `[app]` | nothing; no read site ever existed |
 
 `encryption_at_rest` / `encryption_key_path` were removed the same way earlier.
-At-rest encryption is per repository via `mediagit key init`; the server side is
-`[encryption]` in `mediagit-server`'s own config.
+At-rest encryption is per repository via `takewhale key init`; the server side is
+`[encryption]` in `takewhale-server`'s own config.
 
 See [Authentication](./authentication.md) for the auth model and
 `CONFIGURATION.md` Part 2 at the repo root for every server key.
@@ -110,7 +110,7 @@ See [Authentication](./authentication.md) for the auth model and
 
 ## `[author]` — Author Identity
 
-Used when creating commits. Override with `MEDIAGIT_AUTHOR_NAME` / `MEDIAGIT_AUTHOR_EMAIL` env vars or `--author` CLI flag.
+Used when creating commits. Override with `TAKEWHALE_AUTHOR_NAME` / `TAKEWHALE_AUTHOR_EMAIL` env vars or `--author` CLI flag.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -137,7 +137,7 @@ file_permissions = "0644"
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `backend` | string | `"filesystem"` | Must be `"filesystem"` |
-| `base_path` | string | `"./data"` | Storage root directory. A relative path resolves against the repository root; `init` writes `.mediagit/objects` |
+| `base_path` | string | `"./data"` | Storage root directory. A relative path resolves against the repository root; `init` writes `.takewhale/objects` |
 | `create_dirs` | bool | `true` | Auto-create directories |
 | `sync` | bool | `false` | Sync writes to disk (slower, safer) |
 | `file_permissions` | string | `"0644"` | Octal file permission string |
@@ -239,9 +239,9 @@ Compression is decided entirely by `SmartCompressor`, per file type:
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `upload_concurrency` | integer | unset | Override for client-side parallel chunk uploads. Precedence: `MEDIAGIT_UPLOAD_CONCURRENCY` env var, then this key, then internal default (`32`). |
-| `download_concurrency` | integer | unset | Override for client-side parallel chunk downloads. Precedence: `MEDIAGIT_DOWNLOAD_CONCURRENCY` env var, then this key, then internal default (`32` per-chunk path, `24` pack range-GET path). |
-| `pack_workers` | integer | unset | Override for server-side concurrent pack-write workers. Precedence: `MEDIAGIT_PACK_WORKERS` env var, then this key, then internal default (`8`). |
+| `upload_concurrency` | integer | unset | Override for client-side parallel chunk uploads. Precedence: `TAKEWHALE_UPLOAD_CONCURRENCY` env var, then this key, then internal default (`32`). |
+| `download_concurrency` | integer | unset | Override for client-side parallel chunk downloads. Precedence: `TAKEWHALE_DOWNLOAD_CONCURRENCY` env var, then this key, then internal default (`32` per-chunk path, `24` pack range-GET path). |
+| `pack_workers` | integer | unset | Override for server-side concurrent pack-write workers. Precedence: `TAKEWHALE_PACK_WORKERS` env var, then this key, then internal default (`8`). |
 
 Those three are the whole table. Each is an `Option` with an environment
 variable and an internal default behind it, which is why an empty
@@ -270,7 +270,7 @@ url = "http://backup-server.example.com/my-project"
 | `url` | string | — | **Required.** Remote server URL |
 | `fetch` | string | `url` | Fetch URL if different from `url` |
 | `push` | string | `url` | Push URL if different from `url` |
-| `token` | string | — | JWT bearer token. `mediagit remote add --token` (or `--token-stdin`) keeps the token in the OS keychain, not in this file; with `MEDIAGIT_NO_KEYRING` set it fails with `keychain_unavailable`. A `token` written by hand or by `config set remotes.<name>.token` is stored in plain text and used as the second credential tier |
+| `token` | string | — | JWT bearer token. `takewhale remote add --token` (or `--token-stdin`) keeps the token in the OS keychain, not in this file; with `TAKEWHALE_NO_KEYRING` set it fails with `keychain_unavailable`. A `token` written by hand or by `config set remotes.<name>.token` is stored in plain text and used as the second credential tier |
 | `api_key` | string | — | API key for this remote; `token` wins if both are set |
 
 ---
@@ -283,7 +283,7 @@ remote = "origin"
 merge = "refs/heads/main"
 ```
 
-Set automatically by `mediagit push -u origin main`. Rarely edited manually.
+Set automatically by `takewhale push -u origin main`. Rarely edited manually.
 
 ---
 

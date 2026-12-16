@@ -19,7 +19,7 @@ repaired: number | null,
  */
 restored: number | null, 
 /**
- * `--repair`: damaged objects moved to `.mediagit/quarantine`.
+ * `--repair`: damaged objects moved to `.takewhale/quarantine`.
  */
 quarantined: number | null, 
 /**
@@ -35,7 +35,7 @@ unrestorable_files: Array<string>,
  */
 repair_errors: Array<string>, 
 /**
- * Damaged copies held in `.mediagit/quarantine`.
+ * Damaged copies held in `.takewhale/quarantine`.
  */
 quarantine_count: number, 
 /**

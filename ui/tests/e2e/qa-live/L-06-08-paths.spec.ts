@@ -152,7 +152,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
     writeFileSync(join(full, 'my-notes.txt'), 'keep me\n')
     r = await rec.cli(root, ['clone', srv.url('show'), full])
     rec.check(r.code !== 0, 'clone into a non-empty folder is refused', `exit ${r.code} ${out(r).slice(-300)}`)
-    rec.check(existsSync(join(full, 'my-notes.txt')) && !existsSync(join(full, '.mediagit')) && readdirSync(full).length === 1, 'the non-empty folder is untouched', readdirSync(full).join(','))
+    rec.check(existsSync(join(full, 'my-notes.txt')) && !existsSync(join(full, '.takewhale')) && readdirSync(full).length === 1, 'the non-empty folder is untouched', readdirSync(full).join(','))
 
     const empty = join(root, 'empty-ok')
     mkdirSync(empty, { recursive: true })
@@ -166,7 +166,7 @@ test('L-07 Clone: CLI and app, branch, non-empty folder, wrong URL, server down'
 
     r = await rec.cli(root, ['clone', srv.url('show')])
     rec.note(`clone with no directory: exit ${r.code}, made ${existsSync(join(root, 'show'))} ${out(r).slice(-200)}`)
-    rec.check(r.code === 0 && existsSync(join(root, 'show', '.mediagit')), 'clone with no directory uses the repository name')
+    rec.check(r.code === 0 && existsSync(join(root, 'show', '.takewhale')), 'clone with no directory uses the repository name')
 
     // --- the app
     const openClone = async () => {

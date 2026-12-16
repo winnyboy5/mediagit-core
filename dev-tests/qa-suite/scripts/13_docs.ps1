@@ -24,7 +24,7 @@ $BASELINE = Join-Path $QA.Root "baselines\docs-invented-flags.tsv"
 $TSV      = Join-Path $QA.Logs "docs_flags.tsv"
 $HEADER   = @("page", "invented", "undocumented", "flags")
 
-# Pages that document a topic rather than one command; there is no `mediagit
+# Pages that document a topic rather than one command; there is no `takewhale
 # <page>` to compare against.
 $TOPIC_PAGES = @(
   "README", "core-commands", "branch-management", "remote-operations",
@@ -157,7 +157,7 @@ if ($detail.Count -gt 0) { foreach ($d in $detail) { Write-QaLog $Phase "FINDING
 # Everything above compares documented CLI FLAGS against `--help`. NOTHING has
 # ever checked env knobs - which is how env-knobs.md (129) and
 # book/src/reference/environment.md (101) drifted 28 apart without a single gate
-# noticing, and how MEDIAGIT_STORAGE_STREAMING sat documented-and-dead from B7
+# noticing, and how TAKEWHALE_STORAGE_STREAMING sat documented-and-dead from B7
 # until C2.
 #
 # Same shape as docs-invented-flag-regression above: count-NOT-GROWING against a
@@ -167,10 +167,10 @@ if ($detail.Count -gt 0) { foreach ($d in $detail) { Write-QaLog $Phase "FINDING
 #
 # Both halves have to work: this must go RED when a knob is added to the code
 # without a row in env-knobs.md, and stay quiet otherwise. To prove it by hand,
-# add a `MEDIAGIT_ZZZ_PROBE` reference to any .rs file and re-run this phase.
+# add a `TAKEWHALE_ZZZ_PROBE` reference to any .rs file and re-run this phase.
 $KNOB_BASELINE = Join-Path $QA.Root "baselines\docs-undocumented-knobs.tsv"
 $KNOB_TSV      = Join-Path $QA.Logs "docs_knobs.tsv"
-$knobRx        = [regex]'MEDIAGIT_[A-Z0-9_]+'
+$knobRx        = [regex]'TAKEWHALE_[A-Z0-9_]+'
 
 $codeKnobs = @{}
 Get-ChildItem -Path (Join-Path $QA.RepoRoot "crates") -Filter *.rs -Recurse -File |
@@ -238,13 +238,13 @@ foreach ($k in $undocumented) { Write-QaLog $Phase "FINDING: knob in code but no
 #     (still present in dev-tests\qa-suite\config\backends\minio.toml, inert)
 #   flat account_name/account_key under [storage] - the rejected pre-v3 shape
 #
-# What makes this class invisible without a gate: `mediagit-config` does NOT set
+# What makes this class invisible without a gate: `takewhale-config` does NOT set
 # `deny_unknown_fields`. A config carrying `encryption = true` AND
 # `totally_made_up_key = 42` loads completely clean - verified against the
 # shipping binary. So nothing at runtime, and no reader, can tell an invented
 # key from a real one. Only a diff against the schema can.
 #
-# Scope: TOML fences in tracked docs, under any table belonging to MediaGit's
+# Scope: TOML fences in tracked docs, under any table belonging to Takewhale's
 # own config, compared against the field names serde actually accepts. Nested
 # inline tables (Azure's tagged `auth = { ... }`) are not descended into - the
 # outer key is what gets checked.
@@ -252,20 +252,20 @@ foreach ($k in $undocumented) { Write-QaLog $Phase "FINDING: knob in code but no
 # The table list is READ FROM the Config struct rather than hardcoded, so a new
 # config section cannot quietly fall outside the gate. It also stops the gate
 # reading Cargo.toml/docker examples that share a doc: a `[dependencies]` block
-# is not MediaGit config and its keys are not inventions.
+# is not Takewhale config and its keys are not inventions.
 #
 # First cut only scanned [storage] and [security] and a seeded fault under
 # [performance.timeouts] sailed straight through - a gate that passes because it
 # never looked. Widened after that, then re-proven.
 # BOTH config surfaces, or the gate cries wolf. `schema.rs` is the CLIENT
-# config (.mediagit/config.toml); the SERVER has its own
-# (mediagit-server.toml, config.rs) carrying enable_auth/jwt_secret/etc. A doc
+# config (.takewhale/config.toml); the SERVER has its own
+# (takewhale-server.toml, config.rs) carrying enable_auth/jwt_secret/etc. A doc
 # showing a server `[security]` block is not inventing anything, so both files
 # are unioned. Checked on the first run: without config.rs this reported five
 # false positives from a single server-config example.
 $SCHEMA_FILES = @(
-  (Join-Path $QA.RepoRoot "crates\mediagit-config\src\schema.rs"),
-  (Join-Path $QA.RepoRoot "crates\mediagit-server\src\config.rs")
+  (Join-Path $QA.RepoRoot "crates\takewhale-config\src\schema.rs"),
+  (Join-Path $QA.RepoRoot "crates\takewhale-server\src\config.rs")
 )
 $schemaFields = @{}
 foreach ($sf in $SCHEMA_FILES) {

@@ -1,13 +1,13 @@
 # Security
 
-MediaGit security model and best practices.
+Takewhale security model and best practices.
 
 ## Authentication
 - **Local**: File system permissions
 - **Server mode**: JWT tokens + API key authentication, both off by
   default (`enable_auth = false`). A non-loopback server refuses to start
-  with auth disabled unless `MEDIAGIT_ALLOW_INSECURE_BIND=1` is set.
-- **Cloud**: credentials in `config.toml` (S3, B2, Spaces, Azure); GCS also accepts Application Default Credentials; the server also reads `MEDIAGIT_S3_ACCESS_KEY_ID`/`MEDIAGIT_S3_SECRET_ACCESS_KEY`
+  with auth disabled unless `TAKEWHALE_ALLOW_INSECURE_BIND=1` is set.
+- **Cloud**: credentials in `config.toml` (S3, B2, Spaces, Azure); GCS also accepts Application Default Credentials; the server also reads `TAKEWHALE_S3_ACCESS_KEY_ID`/`TAKEWHALE_S3_SECRET_ACCESS_KEY`
 
 See the [Authentication reference](../reference/authentication.md) for the
 full model: endpoints, JWT/API key mechanics, and the client credential
@@ -21,7 +21,7 @@ under the server's auth store directory, written via tmp+rename on every
 mutation. A corrupt or unparsable store file is a **hard error at
 startup** rather than silently starting empty — "no users registered" and
 "storage is broken" must never look the same. Set
-`MEDIAGIT_AUTH_PERSIST=0` to force in-memory-only behavior.
+`TAKEWHALE_AUTH_PERSIST=0` to force in-memory-only behavior.
 
 ### Per-Repo Grants
 
@@ -31,24 +31,24 @@ server supports per-repo grants (`{user_id, repo, level}`, levels ordered
 repositories. Enforcement is decided **per repository**: a repo with no
 grants recorded behaves exactly like the flat role check, regardless of how
 many grants exist on other repos, so onboarding one tenant cannot change how
-any other repo is authorized. `MEDIAGIT_GRANTS_ENFORCE=0` disables grants
+any other repo is authorized. `TAKEWHALE_GRANTS_ENFORCE=0` disables grants
 everywhere; `=strict` enforces on every repo including ungranted ones, which
 then deny rather than falling back. Admin-role users (`user:manage`) always
 bypass grant checks.
 
 ### File Locking
 
-[`mediagit lock`](../cli/lock.md) is a security-adjacent feature that sits
+[`takewhale lock`](../cli/lock.md) is a security-adjacent feature that sits
 on top of the same auth identity: a lock's owner is the authenticated user
 when auth is enabled, and push-time enforcement
-(`MEDIAGIT_LOCKS_ENFORCE`, on by default) rejects pushes that touch a path
+(`TAKEWHALE_LOCKS_ENFORCE`, on by default) rejects pushes that touch a path
 locked by someone else. With auth disabled, a push can never prove it owns
 a lock, so any touched, locked path rejects the push unconditionally.
 
 ## Data Integrity
 - BLAKE3 hashing for all objects (content-addressed OIDs)
 - Cryptographic verification on read
-- `mediagit verify` for repository health
+- `takewhale verify` for repository health
 
 ## Path-Traversal Hardening
 
@@ -65,19 +65,19 @@ write outside a repo's namespace — a cross-tenant escape on a
 multi-repo server.
 
 ## Encryption
-- **At-rest (MediaGit's own)**: **implemented, including push and clone.**
-  `mediagit-security` implements XAES-256-GCM with Argon2id key derivation, and
+- **At-rest (Takewhale's own)**: **implemented, including push and clone.**
+  `takewhale-security` implements XAES-256-GCM with Argon2id key derivation, and
   `SmartCompressor` seals every object it writes and opens every sealed object it
   reads (`MGEN` v2, specified in `docs/FORMATS.md` §10b — a local-only working
   doc, gitignored and absent from a fresh clone). Key management is implemented
-  (`mediagit key init/status/recover/rotate-master`) — a master key from a
+  (`takewhale key init/status/recover/rotate-master`) — a master key from a
   passphrase (Argon2id), the OS keychain, or a keyfile/env var.
 
   Push and clone work through **key escrow** (DC-7 D4). On the first push the
   client hands its repository key to the server over `PUT /{repo}/encryption-key`;
   the server wraps it under its own master key — read from the file named by
-  `[encryption] master_key_path` in `mediagit-server.toml`, not from an
-  environment variable — and keeps it in `<repo>/.mediagit/key.json`. A server
+  `[encryption] master_key_path` in `takewhale-server.toml`, not from an
+  environment variable — and keeps it in `<repo>/.takewhale/key.json`. A server
   started with `[encryption] enabled = true` and no readable master key
   refuses to bind at all, rather than accepting escrow requests it could not
   honour and letting the operator hear about it from a user. It needs the key because
@@ -113,15 +113,15 @@ multi-repo server.
   These docs previously described this as "a *different, real* thing" from the above.
   It is different; it is not real. The 2026-07-29 correction fixed the client-side claim
   and introduced this one in its place. Verified 2026-08-05.
-  Bucket-level encryption configured **outside** MediaGit (an S3 bucket default, an
+  Bucket-level encryption configured **outside** Takewhale (an S3 bucket default, an
   Azure storage-account policy) does of course still apply — it simply has nothing to do
   with these config keys.
-- **In-transit**: TLS 1.3 on the server's TLS listener by default; set `tls_min_version = "1.2"` in `mediagit-server.toml` as an escape hatch for TLS 1.2-only clients/proxies (any other value fails config load). Client certificates (mTLS) are **not** wired — `TlsConfig` carries the fields but the server has no knob to set them and builds with `with_no_client_auth`.
+- **In-transit**: TLS 1.3 on the server's TLS listener by default; set `tls_min_version = "1.2"` in `takewhale-server.toml` as an escape hatch for TLS 1.2-only clients/proxies (any other value fails config load). Client certificates (mTLS) are **not** wired — `TlsConfig` carries the fields but the server has no knob to set them and builds with `with_no_client_auth`.
 
 ## Best Practices
 1. Use a dedicated bucket-scoped access key and keep `config.toml` owner-only (0600); rotate it regularly
 2. Enable bucket versioning
-3. Regular `mediagit verify` checks
+3. Regular `takewhale verify` checks
 4. Restrict branch protection rules
 5. Audit logs for sensitive repositories
 6. Prefer per-repo grants over the flat role system on multi-tenant servers
@@ -129,5 +129,5 @@ multi-repo server.
 ## See Also
 
 - [Authentication](../reference/authentication.md) - full auth model, endpoints, persistence, and client credential resolution
-- [mediagit lock](../cli/lock.md) - server-enforced file locking
+- [takewhale lock](../cli/lock.md) - server-enforced file locking
 - [Configuration Reference](../reference/config.md) - security settings

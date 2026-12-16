@@ -2,32 +2,32 @@ metric	value
 undocumented_knobs	0
 # 2 -> 0 on 2026-09-18. Five real knobs documented, defaults read from the
 # parsing code rather than a nearby comment:
-#   MEDIAGIT_CHECKOUT_READAHEAD_BYTES   default 16 MiB  odb/chunks.rs:52
-#   MEDIAGIT_PACK_VERIFY_QUIET_SECS     default 5       handlers/repo.rs:1556
-#   MEDIAGIT_PACK_VERIFY_MAX_DEFER_SECS default 900     handlers/repo.rs:1566
-#   MEDIAGIT_PACK_VERIFY_ASSUMED_MBPS   default 2       handlers/repo.rs:1537
-#   MEDIAGIT_S3_ATTEST                  AWS-gated       minio.rs:738
-# (MEDIAGIT_LOG_FORMAT was added in the same cycle and documented with it.)
+#   TAKEWHALE_CHECKOUT_READAHEAD_BYTES   default 16 MiB  odb/chunks.rs:52
+#   TAKEWHALE_PACK_VERIFY_QUIET_SECS     default 5       handlers/repo.rs:1556
+#   TAKEWHALE_PACK_VERIFY_MAX_DEFER_SECS default 900     handlers/repo.rs:1566
+#   TAKEWHALE_PACK_VERIFY_ASSUMED_MBPS   default 2       handlers/repo.rs:1537
+#   TAKEWHALE_S3_ATTEST                  AWS-gated       minio.rs:738
+# (TAKEWHALE_LOG_FORMAT was added in the same cycle and documented with it.)
 #
 # The other two were NOT knobs and were not documented as any -- documenting
 # a phantom to turn a gate green is the defect this gate exists to catch:
-#   MEDIAGIT_AUTHOR_        the glob `MEDIAGIT_AUTHOR_*` in three comments.
-#                           The regex is MEDIAGIT_[A-Z0-9_]+, so it stops at
+#   TAKEWHALE_AUTHOR_        the glob `TAKEWHALE_AUTHOR_*` in three comments.
+#                           The regex is TAKEWHALE_[A-Z0-9_]+, so it stops at
 #                           the `*`. Comments now name both real vars.
-#   MEDIAGIT_COMMIT_EDITMSG_ a temp FILE name in commit.rs, never an env var.
+#   TAKEWHALE_COMMIT_EDITMSG_ a temp FILE name in commit.rs, never an env var.
 #                           Renamed to a lowercase prefix so it no longer
 #                           reads as one.
 # 8 -> 3 on 2026-09-10. Four real knobs were documented in env-knobs.md that
 # gate run, each with its default read from the parsing code rather than a
 # nearby comment:
-#   MEDIAGIT_AUTO_GC_INTERVAL              default 100   auto_gc.rs:158
-#   MEDIAGIT_PACK_VERIFY_CONCURRENCY       default 16    handlers/repo.rs:1163
-#   MEDIAGIT_PACK_VERIFY_PACK_CONCURRENCY  default 1     handlers/repo.rs:1485
-#   MEDIAGIT_PACK_VERIFY_BUDGET_SECS       default 300   handlers/repo.rs:1448
-# (MEDIAGIT_ALLOW_MULTI_INSTANCE was added in the same pass.)
+#   TAKEWHALE_AUTO_GC_INTERVAL              default 100   auto_gc.rs:158
+#   TAKEWHALE_PACK_VERIFY_CONCURRENCY       default 16    handlers/repo.rs:1163
+#   TAKEWHALE_PACK_VERIFY_PACK_CONCURRENCY  default 1     handlers/repo.rs:1485
+#   TAKEWHALE_PACK_VERIFY_BUDGET_SECS       default 300   handlers/repo.rs:1448
+# (TAKEWHALE_ALLOW_MULTI_INSTANCE was added in the same pass.)
 #
 # THE REMAINING 3 ARE FALSE POSITIVES of a lexical scan, verified individually:
-#   MEDIAGIT_APP_  MEDIAGIT_AUTHOR_  MEDIAGIT_COMMIT_EDITMSG_
+#   TAKEWHALE_APP_  TAKEWHALE_AUTHOR_  TAKEWHALE_COMMIT_EDITMSG_
 # Each is a FAMILY STEM captured without its suffix, not a variable anyone can
 # set. Documenting them would mean inventing three knobs to satisfy a metric.
 #
@@ -38,9 +38,9 @@ undocumented_knobs	0
 # entirely inert, and green here throughout. See the blind-spot note in
 # 14_docs_surface.ps1.
 #
-# 3 -> 2 on 2026-09-11 (v0.4.0). Not a documentation change: `MEDIAGIT_APP_`
+# 3 -> 2 on 2026-09-11 (v0.4.0). Not a documentation change: `TAKEWHALE_APP_`
 # stopped appearing in the code at all. It was a stem captured from
-# MEDIAGIT_APP_NAME/_PORT/_HOST/_ENVIRONMENT/_DEBUG inside `apply_env_overrides`,
+# TAKEWHALE_APP_NAME/_PORT/_HOST/_ENVIRONMENT/_DEBUG inside `apply_env_overrides`,
 # and that function was deleted along with the 14 inert knobs it was the sole
 # reader of (FUTURE_TODOS items 22/23). So one of the three accepted false
 # positives went away by deleting the dead code that produced it.
@@ -49,9 +49,9 @@ undocumented_knobs	0
 # baseline held above the real number stops catching regressions in the gap.
 #
 # The remaining 2 are still FAMILY STEMS, not settable variables:
-#   MEDIAGIT_AUTHOR_  MEDIAGIT_COMMIT_EDITMSG_
+#   TAKEWHALE_AUTHOR_  TAKEWHALE_COMMIT_EDITMSG_
 #
 # If this number RISES, a knob was added without documenting it.
-# It nearly did this release: MEDIAGIT_GC_GRACE_SECS shipped in the gc prune
+# It nearly did this release: TAKEWHALE_GC_GRACE_SECS shipped in the gc prune
 # grace period documented only in CHANGELOG and code comments, and was added to
 # env-knobs.md before the campaign rather than after a 2.5h run found it.

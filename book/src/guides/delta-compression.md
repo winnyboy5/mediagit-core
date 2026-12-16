@@ -1,6 +1,6 @@
 # Delta Compression Guide
 
-Complete guide to understanding and optimizing delta compression in MediaGit.
+Complete guide to understanding and optimizing delta compression in Takewhale.
 
 ## What is Delta Compression?
 
@@ -20,7 +20,7 @@ Delta Compression:
   Total: 523 MB (65% savings!)
 ```
 
-## How MediaGit Applies Delta Compression
+## How Takewhale Applies Delta Compression
 
 ### Automatic Detection
 
@@ -47,7 +47,7 @@ in three stages — a candidate has to clear all three:
    formats at 0.50, everything else at the same 0.80 default).
 3. **Did it actually help?** The encoded delta must come out below a
    codec-aware threshold of the full object (`delta_ratio_threshold` in
-   `crates/mediagit-versioning/src/odb/mod.rs`): 0.60 for ProRes/DNxHR/JPEG2000/raw
+   `crates/takewhale-versioning/src/odb/mod.rs`): 0.60 for ProRes/DNxHR/JPEG2000/raw
    video, 0.90 for subtitle/metadata chunks, **0.80 for everything else**.
    At or above the threshold the delta is discarded and the object is stored
    whole — a delta that barely saves anything is not worth the
@@ -83,28 +83,28 @@ closer to InDesign than to a flat JPEG. And the 0.70 on JPG/PNG never applies
 in practice — stage 1 skips those types outright.
 
 These thresholds are compile-time constants in
-`crates/mediagit-versioning/src/similarity.rs`. **They are not configurable**,
+`crates/takewhale-versioning/src/similarity.rs`. **They are not configurable**,
 by config file or by environment variable; making them so is a tracked backlog
 item, not a current feature.
 
 ## Checking Delta Status
 
-MediaGit has no per-object delta inspector — no `show --similarity`, no
+Takewhale has no per-object delta inspector — no `show --similarity`, no
 `stats --delta-report`, no `verify --check-deltas`. What exists is aggregate
 and repository-wide:
 
 ```bash
 # Compression metrics across the repository
-$ mediagit stats --compression
+$ takewhale stats --compression
 
 # Everything stats knows, as JSON
-$ mediagit stats --all --json
+$ takewhale stats --all --json
 ```
 
 To watch the decision for a single file, turn on the log for the add path:
 
 ```bash
-$ MEDIAGIT_LOG=warn,mediagit=debug mediagit add large-file.psd
+$ TAKEWHALE_LOG=warn,takewhale=debug takewhale add large-file.psd
 ```
 
 Keep the leading `warn,` — a bare target directive silences every other
@@ -117,7 +117,7 @@ One override exists, and it only goes one way:
 
 ```bash
 # Skip delta for this file
-$ mediagit add --no-delta huge-video.mp4
+$ takewhale add --no-delta huge-video.mp4
 ```
 
 There is no force-on counterpart. If the type gate, the similarity threshold,
@@ -133,9 +133,9 @@ Base (v1) -> d2 -> d3 -> d4 -> d5
 ```
 
 Reconstruction applies the deltas in sequence, so a deep chain costs more to
-read than a shallow one. MediaGit bounds this for you: `MAX_DELTA_DEPTH` is
+read than a shallow one. Takewhale bounds this for you: `MAX_DELTA_DEPTH` is
 **10**, enforced on both the write and the read side
-(`crates/mediagit-versioning/src/odb/mod.rs`). A chain that would exceed it
+(`crates/takewhale-versioning/src/odb/mod.rs`). A chain that would exceed it
 gets a fresh base instead, and `get_chunk` refuses to reconstruct past it.
 
 Two consequences:
@@ -145,7 +145,7 @@ Two consequences:
   unreachable.
 - **There is no chain-optimization command**, because there is no unbounded
   chain to optimize.
-- **`mediagit gc --repack` stores older versions as differences from the next
+- **`takewhale gc --repack` stores older versions as differences from the next
   newer version** (a second kind of difference, called ZP). It runs only when
   you ask for it, never on `add` or auto-gc. The newest version stays whole,
   chains are at most 10 deep, a difference is kept only if it is smaller, and
@@ -158,14 +158,14 @@ Two consequences:
   configured, only a version that every remote already has is converted. `push`
   sends such a version as chunks again, so a remote never stores differences.
   The freed chunks are deleted by a later `gc`, after
-  `MEDIAGIT_GC_GRACE_SECS` (default 3600). See
-  [`mediagit gc`](../cli/gc.md#large-files-stored-as-differences).
+  `TAKEWHALE_GC_GRACE_SECS` (default 3600). See
+  [`takewhale gc`](../cli/gc.md#large-files-stored-as-differences).
 
 To check that chains are actually intact, use the integrity checker:
 
 ```bash
 # Full check, including delta chain reconstruction
-$ mediagit fsck --full
+$ takewhale fsck --full
 ```
 
 ## Performance Tuning
@@ -178,12 +178,12 @@ schema.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `MEDIAGIT_DELTA_LEVEL` | `19` | zstd dictionary compression level for delta encoding. Valid `1`-`22`; outside that range is rejected with a warning and the default used. |
-| `MEDIAGIT_DELTA_ENABLED` | — | Legacy toggle; set to `0`/`false` to force delta off for the whole repo, overriding repo config. Candidacy is otherwise decided per file. |
-| `MEDIAGIT_TENSOR_DELTA` | off | `1` stores `.safetensors` chunks as an XOR of their float byte-planes against the previous version's chunk at the same offset (falling back to the dictionary delta, then a full chunk). Measured: checkpoint chains 12–49% smaller, `add` 4–10x faster, peak `add` memory ~35% lower; checkout of the newest version up to ~1 s slower on deep chains. Binaries older than 0.6.0-rc.1 cannot read these deltas. |
+| `TAKEWHALE_DELTA_LEVEL` | `19` | zstd dictionary compression level for delta encoding. Valid `1`-`22`; outside that range is rejected with a warning and the default used. |
+| `TAKEWHALE_DELTA_ENABLED` | — | Legacy toggle; set to `0`/`false` to force delta off for the whole repo, overriding repo config. Candidacy is otherwise decided per file. |
+| `TAKEWHALE_TENSOR_DELTA` | off | `1` stores `.safetensors` chunks as an XOR of their float byte-planes against the previous version's chunk at the same offset (falling back to the dictionary delta, then a full chunk). Measured: checkpoint chains 12–49% smaller, `add` 4–10x faster, peak `add` memory ~35% lower; checkout of the newest version up to ~1 s slower on deep chains. Binaries older than 0.6.0-rc.1 cannot read these deltas. |
 
 Parallelism is not delta-specific — it is `add`'s file-level parallelism, and
-the only control is `mediagit add --no-parallel` to turn it off.
+the only control is `takewhale add --no-parallel` to turn it off.
 
 ## Troubleshooting
 
@@ -202,7 +202,7 @@ finds nothing.
 **Did it clear similarity and benefit?** Run the add with logging on:
 
 ```bash
-$ MEDIAGIT_LOG=warn,mediagit=debug mediagit add large-file.psd
+$ TAKEWHALE_LOG=warn,takewhale=debug takewhale add large-file.psd
 ```
 
 A file that was genuinely rewritten between versions has low similarity, and a
@@ -216,7 +216,7 @@ Chain depth is capped at 10, so it is very unlikely to be the cause. Confirm
 the repository is actually healthy first:
 
 ```bash
-$ mediagit fsck --full
+$ takewhale fsck --full
 ```
 
 If fsck is clean, look at storage-layout and transfer concurrency rather than
@@ -227,7 +227,7 @@ at delta — see [Performance Optimization](./performance.md).
 There is no delta-specific memory knob. Reduce concurrency instead:
 
 ```bash
-$ mediagit add --no-parallel large-file.psd
+$ takewhale add --no-parallel large-file.psd
 ```
 
 ## Best Practices
@@ -235,12 +235,12 @@ $ mediagit add --no-parallel large-file.psd
 1. **Let it decide.** The type gate, similarity thresholds and the benefit
    gate are all tuned per format. The one useful manual override is `--no-delta`
    for a file you know was fully rewritten.
-2. **Run `mediagit gc` periodically** to reclaim unreachable objects, and
+2. **Run `takewhale gc` periodically** to reclaim unreachable objects, and
    `gc --repack` to consolidate loose objects into packs and store older
    versions as differences from newer ones.
-3. **Run `mediagit fsck --full` after bulk imports**, which is the check that
+3. **Run `takewhale fsck --full` after bulk imports**, which is the check that
    actually reconstructs delta chains.
-4. **Measure with `mediagit stats --compression`** rather than reasoning about
+4. **Measure with `takewhale stats --compression`** rather than reasoning about
    what the thresholds should produce.
 
 ## Related Documentation

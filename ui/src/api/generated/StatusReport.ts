@@ -16,13 +16,13 @@ export type StatusReport = {
  */
 format_version: number, 
 /**
- * Repository root (the folder holding `.mediagit`), however deep the
+ * Repository root (the folder holding `.takewhale`), however deep the
  * command was run from.
  */
 root: string, branch: BranchReport, staged: Array<StagedFileReport>, modified: Array<string>, deleted: Array<string>, untracked: Array<string>, ignored: Array<string>, 
 /**
  * Media metadata lines for modified/staged media files (M5 T3),
- * gated by `MEDIAGIT_MEDIA_META`. Additive — empty unless the knob is
+ * gated by `TAKEWHALE_MEDIA_META`. Additive — empty unless the knob is
  * on and at least one changed file is a recognized media type.
  */
 media: Array<MediaLineReport>, summary: StatusSummaryReport, 
@@ -32,6 +32,6 @@ media: Array<MediaLineReport>, summary: StatusSummaryReport,
 operation: OperationReport | null, 
 /**
  * Paths of the stopped operation that still need a decision
- * (`mediagit add <path>` accepts one).
+ * (`takewhale add <path>` accepts one).
  */
 unresolved: Array<string>, };

@@ -1,6 +1,6 @@
 # Core Commands
 
-Essential commands for daily MediaGit workflows.
+Essential commands for daily Takewhale workflows.
 
 ## Commands
 
@@ -16,17 +16,17 @@ Essential commands for daily MediaGit workflows.
 
 ```bash
 # Initialize repository
-mediagit init
+takewhale init
 
 # Stage files
-mediagit add large-file.psd
+takewhale add large-file.psd
 
 # Create commit
-mediagit commit -m "Add initial PSD file"
+takewhale commit -m "Add initial PSD file"
 
 # Check status
-mediagit status
+takewhale status
 
 # View history
-mediagit log
+takewhale log
 ```

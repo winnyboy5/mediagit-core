@@ -41,7 +41,7 @@ test.describe('Changes: states', () => {
     await mockIpc(page, { commands: healthy({ repo_status: fixture('status_error') }), storage: REPO })
     await page.goto('/#/changes')
     const alert = page.getByRole('alert')
-    await expect(alert.getByRole('heading')).toContainText('Not a MediaGit repository')
+    await expect(alert.getByRole('heading')).toContainText('Not a Takewhale repository')
     await expect(alert).not.toContainText('error')
     await expect(alert.getByRole('button', { name: 'Retry' })).toHaveCount(0)
     await expectNoAxeViolations(page)

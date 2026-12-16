@@ -12,7 +12,7 @@ const SIZES = [
 ]
 const THEMES = ['light', 'dark'] as const
 const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
-const TWO = { remotes: [{ name: 'origin', url: 'https://mediagit.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
+const TWO = { remotes: [{ name: 'origin', url: 'https://takewhale.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
 
 async function shot(page: Page, name: string, theme: string, w: number) {
   mkdirSync('.impeccable/review', { recursive: true })

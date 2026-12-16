@@ -26,8 +26,8 @@ param(
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 
 $Phase = "12_safety"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "safety_results.tsv"
 $script:AllPass = $true
@@ -46,7 +46,7 @@ function Rec([string]$Check, [string]$Op, $Pass, [string]$Detail) {
 }
 
 # Inventory every file under $Root except the repository's own metadata.
-# Returns a hashtable of relative path -> SHA256. `.mediagit` is excluded
+# Returns a hashtable of relative path -> SHA256. `.takewhale` is excluded
 # because commands legitimately rewrite it; the working tree is what must not
 # change behind the user's back.
 function Get-TreeInventory([string]$Root) {
@@ -54,7 +54,7 @@ function Get-TreeInventory([string]$Root) {
   $rootFull = (Resolve-Path $Root).Path
   Get-ChildItem -Path $Root -Recurse -File -Force -EA SilentlyContinue | ForEach-Object {
     $rel = $_.FullName.Substring($rootFull.Length).TrimStart('\', '/')
-    if ($rel -like ".mediagit*") { return }
+    if ($rel -like ".takewhale*") { return }
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
     $inv[$rel] = $hash
   }
@@ -244,18 +244,18 @@ if (ShouldRun "SAFE11") {
   $sb = New-SafetySandbox "SAFE11"
   Push-Location $sb
   try {
-    $savedName = $env:MEDIAGIT_AUTHOR_NAME
-    $savedEmail = $env:MEDIAGIT_AUTHOR_EMAIL
-    Remove-Item Env:MEDIAGIT_AUTHOR_NAME -EA SilentlyContinue
-    Remove-Item Env:MEDIAGIT_AUTHOR_EMAIL -EA SilentlyContinue
+    $savedName = $env:TAKEWHALE_AUTHOR_NAME
+    $savedEmail = $env:TAKEWHALE_AUTHOR_EMAIL
+    Remove-Item Env:TAKEWHALE_AUTHOR_NAME -EA SilentlyContinue
+    Remove-Item Env:TAKEWHALE_AUTHOR_EMAIL -EA SilentlyContinue
 
     Set-Content -LiteralPath (Join-Path $sb "another.bin") -Value "x" -NoNewline
     & $QA.MG add "another.bin" 2>&1 | Out-Null
     $out = & $QA.MG commit -m "no identity" 2>&1
     $exit = $LASTEXITCODE
 
-    $env:MEDIAGIT_AUTHOR_NAME = $savedName
-    $env:MEDIAGIT_AUTHOR_EMAIL = $savedEmail
+    $env:TAKEWHALE_AUTHOR_NAME = $savedName
+    $env:TAKEWHALE_AUTHOR_EMAIL = $savedEmail
 
     # Authorship is immutable, so guessing it is permanent. Refusing is correct.
     $refused = ($exit -ne 0)
@@ -267,7 +267,7 @@ if (ShouldRun "SAFE11") {
 # --- gc must never turn "cannot read a reachable object" into "delete it" ------
 #
 # Both checks run gc with the prune grace window and the reflog roots switched OFF
-# (MEDIAGIT_GC_GRACE_SECS=0, MEDIAGIT_GC_REFLOG_HORIZON_DAYS=0). With the defaults
+# (TAKEWHALE_GC_GRACE_SECS=0, TAKEWHALE_GC_REFLOG_HORIZON_DAYS=0). With the defaults
 # every object is under the one-hour grace and gc deletes nothing, so a gc that
 # loses data would pass: the gate would be unable to fail.
 
@@ -285,7 +285,7 @@ if (ShouldRun "SAFE12") {
     Invoke-MG $repo @("add", "asset.bin") $Phase | Out-Null
     Invoke-MG $repo @("commit", "-m", "chunked blob") $Phase | Out-Null
 
-    $objFiles = @(Get-ChildItem (Join-Path $repo ".mediagit\objects") -Recurse -File -EA SilentlyContinue)
+    $objFiles = @(Get-ChildItem (Join-Path $repo ".takewhale\objects") -Recurse -File -EA SilentlyContinue)
     $manifest = $objFiles | Where-Object { $_.FullName -match '\\manifests\\' } | Sort-Object Length -Descending | Select-Object -First 1
     $chunkCount = @($objFiles | Where-Object { $_.FullName -match '\\chunks\\' }).Count
     if (-not $manifest -or $chunkCount -eq 0) {
@@ -293,7 +293,7 @@ if (ShouldRun "SAFE12") {
     } else {
       [IO.File]::WriteAllBytes($manifest.FullName, [byte[]](0xFF, 0xFE, 0xFD, 0xFC, 0x00, 0x01, 0x02, 0x03, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF))
       $gc = Invoke-QaGcHarsh $repo $Phase
-      $chunksAfter = @(Get-ChildItem (Join-Path $repo ".mediagit\objects") -Recurse -File -EA SilentlyContinue |
+      $chunksAfter = @(Get-ChildItem (Join-Path $repo ".takewhale\objects") -Recurse -File -EA SilentlyContinue |
         Where-Object { $_.FullName -match '\\chunks\\' }).Count
       # non-zero for the RIGHT reason: an unrelated early failure must not pass this gate.
       $pass = ($gc.Exit -ne 0) -and ($gc.Out -match "cannot read reachable chunk manifest") -and ($chunksAfter -eq $chunkCount)
@@ -310,12 +310,12 @@ if (ShouldRun "SAFE12") {
 # them: v2 must still check out byte-exact and fsck must stay clean.
 #   c0 (base.txt) <- c1 (v1.psd, dropped by reset) ; c0 <- c2 (v2 = edited copy of v1)
 #
-# NON-VACUITY. gc roots (crates\mediagit-cli\src\commands\gc.rs build_reachability_set):
+# NON-VACUITY. gc roots (crates\takewhale-cli\src\commands\gc.rs build_reachability_set):
 #   HEAD :341, local branches :353, tags :358, reflog :405 (off when
-#   MEDIAGIT_GC_REFLOG_HORIZON_DAYS=0), remotes/* :454, STASH_LIST :476 (stash_roots :528),
+#   TAKEWHALE_GC_REFLOG_HORIZON_DAYS=0), remotes/* :454, STASH_LIST :476 (stash_roots :528),
 #   in-progress state files :490 (in_progress_roots :559: rebase-apply\state.json,
 #   CHERRY_PICK_STATE, REVERT_STATE, BISECT_STATE, MERGE_HEAD, ORIG_HEAD), staged index :505;
-#   plus the prune grace window (past_grace, MEDIAGIT_GC_GRACE_SECS=0 disables).
+#   plus the prune grace window (past_grace, TAKEWHALE_GC_GRACE_SECS=0 disables).
 # reset.rs writes only the reflog (:204-215) and never ORIG_HEAD; this test has no tags,
 # remotes, stash or v1 index entries, and deletes the state files anyway. Proof that c1
 # really became unreachable is behavioural: at least one object file that c1 added to the
@@ -334,7 +334,7 @@ if (ShouldRun "SAFE13") {
       Invoke-MG $repo @("add", "base.txt") $Phase | Out-Null
       $c0 = Invoke-MG $repo @("commit", "-m", "c0") $Phase
       $oid0 = if ($c0.Out -match "Created commit ([0-9a-fA-F]{8,})") { $Matches[1] } else { $null }
-      $objRoot = Join-Path $repo ".mediagit\objects"
+      $objRoot = Join-Path $repo ".takewhale\objects"
       $snap = { @(Get-ChildItem $objRoot -Recurse -File -EA SilentlyContinue | ForEach-Object { $_.FullName.Substring($objRoot.Length) }) }
       $snap0 = & $snap
 
@@ -357,9 +357,9 @@ if (ShouldRun "SAFE13") {
 
       # belt and braces: clear every state-file root so none can hold c1.
       foreach ($f in @("ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_STATE", "REVERT_STATE", "BISECT_STATE", "STASH_LIST")) {
-        Remove-Item -LiteralPath (Join-Path $repo ".mediagit\$f") -Force -EA SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $repo ".takewhale\$f") -Force -EA SilentlyContinue
       }
-      Remove-Item -LiteralPath (Join-Path $repo ".mediagit\rebase-apply") -Recurse -Force -EA SilentlyContinue
+      Remove-Item -LiteralPath (Join-Path $repo ".takewhale\rebase-apply") -Recurse -Force -EA SilentlyContinue
 
       $chain = Get-QaChainStats $repo
       if (-not $oid0 -or -not $oid1 -or $rs.Exit -ne 0 -or $c1Only.Count -eq 0) {
@@ -420,7 +420,7 @@ function New-ObjRepo([string]$Name) {
 
 # The largest object file in the store = the blob of big.bin.
 function Get-BigObject([string]$Repo) {
-  return (Get-ChildItem -Recurse -File -LiteralPath (Join-Path $Repo ".mediagit\objects") |
+  return (Get-ChildItem -Recurse -File -LiteralPath (Join-Path $Repo ".takewhale\objects") |
     Where-Object { $_.FullName -match '\\objects\\[0-9a-f]{2}\\' } |
     Sort-Object Length -Descending | Select-Object -First 1)
 }
@@ -473,7 +473,7 @@ if (ShouldRun "SAFE16") {
   $rep = Invoke-MG $r @("fsck", "--repair") $Phase
   $after = Invoke-MG $r @("fsck", "--full") $Phase
   $ver = Invoke-MG $r @("verify") $Phase
-  $q = Join-Path $r ".mediagit\quarantine"
+  $q = Join-Path $r ".takewhale\quarantine"
   $kept = (Test-Path -LiteralPath $q) -and (@(Get-ChildItem -Recurse -File -LiteralPath $q).Count -ge 1)
   $pass = ($after.Exit -ne 0) -and ($after.Out -notmatch "integrity:\s*PERFECT") -and ($ver.Exit -ne 0) -and $kept
   Rec "SAFE16" "fsck --repair with no good source keeps failing and quarantines" $pass ("after-exit={0} verify-exit={1} quarantined={2}" -f $after.Exit, $ver.Exit, $kept)
@@ -632,7 +632,7 @@ if (ShouldRun "SAFE22") {
   Invoke-MG $r @("add", "s.txt") $Phase | Out-Null
   $m = Invoke-MG $r @("merge", "feat") $Phase
   $intact = (Test-Path -LiteralPath (Join-Path $r "s.txt")) -and ([IO.File]::ReadAllText((Join-Path $r "s.txt")) -eq "staged")
-  $noMerge = (Get-HeadId $r) -eq $head -and -not (Test-Path -LiteralPath (Join-Path $r ".mediagit\MERGE_HEAD")) -and -not (Test-Path -LiteralPath (Join-Path $r "g.txt"))
+  $noMerge = (Get-HeadId $r) -eq $head -and -not (Test-Path -LiteralPath (Join-Path $r ".takewhale\MERGE_HEAD")) -and -not (Test-Path -LiteralPath (Join-Path $r "g.txt"))
   $pass = ($m.Exit -ne 0) -and $intact -and $noMerge
   Rec "SAFE22" "merge refuses with a staged change" $pass ("exit={0} staged-file-intact={1} nothing-merged={2}" -f $m.Exit, $intact, $noMerge)
 }
@@ -643,10 +643,10 @@ if (ShouldRun "SAFE23") {
   $r = New-ForkRepo "SAFE23" -Conflict
   $head = Get-HeadId $r
   $m = Invoke-MG $r @("merge", "feat") $Phase
-  $stopped = Test-Path -LiteralPath (Join-Path $r ".mediagit\MERGE_HEAD")
+  $stopped = Test-Path -LiteralPath (Join-Path $r ".takewhale\MERGE_HEAD")
   $c = Invoke-MG $r @("commit", "-m", "should-be-refused") $Phase
   $still = (Get-HeadId $r) -eq $head
-  $keepsState = Test-Path -LiteralPath (Join-Path $r ".mediagit\MERGE_HEAD")
+  $keepsState = Test-Path -LiteralPath (Join-Path $r ".takewhale\MERGE_HEAD")
   $ab = Invoke-MG $r @("merge", "--abort") $Phase
   $pass = $stopped -and ($c.Exit -ne 0) -and $still -and $keepsState -and ($ab.Exit -eq 0)
   Rec "SAFE23" "commit during a stopped merge is refused" $pass ("merge-stopped={0} commit-exit={1} head-unchanged={2} merge-state-kept={3} abort-exit={4}" -f $stopped, $c.Exit, $still, $keepsState, $ab.Exit)
@@ -675,10 +675,10 @@ if (ShouldRun "SAFE25") {
   $r = New-ForkRepo "SAFE25"
   $head = Get-HeadId $r
   $m = Invoke-MG $r @("merge", "--no-commit", "feat") $Phase
-  $pending = Test-Path -LiteralPath (Join-Path $r ".mediagit\MERGE_HEAD")
+  $pending = Test-Path -LiteralPath (Join-Path $r ".takewhale\MERGE_HEAD")
   $mid = (Get-HeadId $r) -eq $head
   $cont = Invoke-MG $r @("merge", "--continue") $Phase
-  $done = ((Get-HeadId $r) -ne $head) -and -not (Test-Path -LiteralPath (Join-Path $r ".mediagit\MERGE_HEAD"))
+  $done = ((Get-HeadId $r) -ne $head) -and -not (Test-Path -LiteralPath (Join-Path $r ".takewhale\MERGE_HEAD"))
   $files = (Test-Path -LiteralPath (Join-Path $r "g.txt")) -and (Test-Path -LiteralPath (Join-Path $r "m.txt"))
   $pass = ($m.Exit -eq 0) -and $pending -and $mid -and ($cont.Exit -eq 0) -and $done -and $files
   Rec "SAFE25" "merge --no-commit is finished by merge --continue" $pass ("no-commit-exit={0} pending={1} head-held={2} continue-exit={3} merge-commit-made={4} both-sides-present={5}" -f $m.Exit, $pending, $mid, $cont.Exit, $done, $files)
@@ -698,7 +698,7 @@ if (ShouldRun "SAFE26") {
   $over = Invoke-MG $r @("branch", "rename", "-f", "x", "main") $Phase
   $names = (Invoke-MG $r @("branch", "list") $Phase).Out
   $unchanged = ($names -match "(?m)^\s*\*?\s*feat\s*$") -and ($names -notmatch "feat-renamed") -and ($names -match "(?m)^\s*\*?\s*x\s*$") -and ((Get-HeadId $r) -eq $mainTip) -and ((& $tipOf "x") -eq $xTip) -and ((& $tipOf "feat") -eq $featTip)
-  $cfgText = [IO.File]::ReadAllText((Join-Path $r ".mediagit\config.toml"))
+  $cfgText = [IO.File]::ReadAllText((Join-Path $r ".takewhale\config.toml"))
   $stillProtected = ($cfgText -match "\[protected_branches\.feat\]") -and ($cfgText -match "\[protected_branches\.main\]")
   $says = ($away.Out -match "(?i)protected") -and ($over.Out -match "(?i)protected")
   $pass = ($p1.Exit -eq 0) -and ($p2.Exit -eq 0) -and ($away.Exit -ne 0) -and ($over.Exit -ne 0) -and $unchanged -and $stillProtected -and $says

@@ -21,7 +21,7 @@
 # SCOPE. This only ever RECORDS. It never trips, never kills anything, and never
 # fails a phase -- that is the watchdog's job. Its output exists so that a human
 # reading a failed run can answer "product or link?" from the run's own record.
-# It must never let a mediagit bug be waved away as "bad network": a clean link
+# It must never let a takewhale bug be waved away as "bad network": a clean link
 # report is evidence AGAINST the network, which is just as useful.
 
 $script:QaLinkProbeJob = $null

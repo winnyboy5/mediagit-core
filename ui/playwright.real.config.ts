@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 
 // Real-app suite (gate G4): Playwright attaches over CDP to the actual Tauri app
-// (WebView2) running against a real fixture repo, a real local mediagit-server and
+// (WebView2) running against a real fixture repo, a real local takewhale-server and
 // the real CLI. tests/e2e/real/setup.ts owns every process, so there is no webServer.
 // Windows only. Run: pnpm e2e:real  (debug builds of cli, server and desktop first).
 export default defineConfig({

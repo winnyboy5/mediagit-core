@@ -39,10 +39,10 @@ test.describe('errors are plain words', () => {
 
   test('a 401 with a server reason shows the reason and the sign-in action', async ({ page }) => {
     await boot(page, '/#/branches', 'Branches', {
-      branch_list: { __error: { code: 'not_signed_in', message: 'Invalid credentials. Sign in and try again (mediagit auth login <server>).' } },
+      branch_list: { __error: { code: 'not_signed_in', message: 'Invalid credentials. Sign in and try again (takewhale auth login <server>).' } },
     })
     await expect(page.getByRole('alert').getByRole('heading')).toHaveText('Invalid credentials')
     await expect(page.getByRole('alert').locator('p')).toHaveText('Sign in and try again.')
-    await expectPlain(page, 'not_signed_in', 'mediagit auth login')
+    await expectPlain(page, 'not_signed_in', 'takewhale auth login')
   })
 })

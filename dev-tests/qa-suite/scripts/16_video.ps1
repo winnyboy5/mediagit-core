@@ -1,7 +1,7 @@
 # Phase 16: video frame-chunker gates (dedup chain, round-trip, >16 GiB, RSS). ASCII-only, PS 5.1.
 #
 # Standalone by design - NOT in run_all's default phase list, for the same reason
-# as 11_memprofile / 15_packmem: peak-RSS sampling reads `Get-Process mediagit`
+# as 11_memprofile / 15_packmem: peak-RSS sampling reads `Get-Process takewhale`
 # process-wide, so a concurrent campaign pollutes every number, and the >16 GiB
 # stage writes ~20 GB of scratch. It is in run_ga.ps1's explicit list. Run alone:
 #
@@ -32,8 +32,8 @@
 #   MG_QA_VIDEO_FREE_GB      free disk required before the big stage, default 25
 #   MG_QA_VIDEO_INJECT_CORRUPT=1  RED-PROOF HOOK, test-only: flip one byte in the largest stored object
 #                            after each commit stage, so roundtrip / fsck gates must go red.
-#   MEDIAGIT_VIDEO_CHUNKER=cdc    product knob, forces the old chunker: video_dedup_chain must go red.
-# The environment pins MEDIAGIT_CDC_SEED so chunk boundaries are reproducible.
+#   TAKEWHALE_VIDEO_CHUNKER=cdc    product knob, forces the old chunker: video_dedup_chain must go red.
+# The environment pins TAKEWHALE_CDC_SEED so chunk boundaries are reproducible.
 
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 
@@ -46,7 +46,7 @@ $bigMinGiB = [double](_Env "MG_QA_VIDEO_BIG_MIN_GIB" "16")
 $freeNeedGB = [double](_Env "MG_QA_VIDEO_FREE_GB" "25")
 $inject = (_Env "MG_QA_VIDEO_INJECT_CORRUPT" "0") -eq "1"
 
-if (-not $env:MEDIAGIT_CDC_SEED) { $env:MEDIAGIT_CDC_SEED = "20260716" }
+if (-not $env:TAKEWHALE_CDC_SEED) { $env:TAKEWHALE_CDC_SEED = "20260716" }
 
 $fixDir = Join-Path $QA.TestFiles "video-implementation\NLE-pairs"
 $fixU0 = Join-Path $fixDir "U0_v1.mov"
@@ -59,7 +59,7 @@ $bigRepo = Join-Path $QA.Work "video-big"
 $showTmp = Join-Path $QA.Work "video-show.tmp"
 
 function Get-OdbMB([string]$Repo) {
-  $s = (Get-ChildItem (Join-Path $Repo ".mediagit") -Recurse -File -Force -EA SilentlyContinue | Measure-Object Length -Sum).Sum
+  $s = (Get-ChildItem (Join-Path $Repo ".takewhale") -Recurse -File -Force -EA SilentlyContinue | Measure-Object Length -Sum).Sum
   return [math]::Round(([double]$s) / 1MB, 2)
 }
 
@@ -71,7 +71,7 @@ function Set-HardLink([string]$Link, [string]$Target) {
 # Red-proof hook: flip one byte in the middle of the largest stored object.
 function Invoke-InjectCorruption([string]$Repo) {
   if (-not $inject) { return }
-  $f = Get-ChildItem (Join-Path $Repo ".mediagit\objects") -Recurse -File -Force |
+  $f = Get-ChildItem (Join-Path $Repo ".takewhale\objects") -Recurse -File -Force |
     Sort-Object Length -Descending | Select-Object -First 1
   $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite)
   try {
@@ -122,7 +122,7 @@ try {
   foreach ($d in @($chainRepo, $bigRepo)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d -EA SilentlyContinue } }
   Remove-Item $showTmp, ($showTmp + ".err") -Force -EA SilentlyContinue
   Write-QaLog $Phase ("=== 16_video start: rssCeil={0}MB wsCeil={1}MB growthCeil={2}MB bigCopies={3} minGiB={4} inject={5} chunker={6} ===" -f `
-      $rssCeilMB, $wsCeilMB, $growthCeilMB, $bigCopies, $bigMinGiB, $inject, $(if ($env:MEDIAGIT_VIDEO_CHUNKER) { $env:MEDIAGIT_VIDEO_CHUNKER } else { "default" }))
+      $rssCeilMB, $wsCeilMB, $growthCeilMB, $bigCopies, $bigMinGiB, $inject, $(if ($env:TAKEWHALE_VIDEO_CHUNKER) { $env:TAKEWHALE_VIDEO_CHUNKER } else { "default" }))
 
   # ---------------- stage 1: dedup chain + round-trip ----------------
   if (-not $haveFix) {

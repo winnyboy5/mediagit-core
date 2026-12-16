@@ -28,7 +28,7 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$repo = "D:\own\saas\mediagit-core"
+$repo = "D:\own\saas\takewhale-core"
 $qa   = Join-Path $repo "dev-tests\qa-suite"
 $mc   = "C:\Users\Admin\silo\mcli.exe"
 Set-Location $repo
@@ -41,7 +41,7 @@ if (Test-Path $work) {
     $mb = [math]::Round((Get-ChildItem $work -Recurse -Force -EA SilentlyContinue |
           Measure-Object -Property Length -Sum).Sum / 1GB, 2)
     Say "work/ = $mb GB - removing"
-    Get-Process mediagit-server, mediagit -EA SilentlyContinue | ForEach-Object {
+    Get-Process takewhale-server, takewhale -EA SilentlyContinue | ForEach-Object {
         Say "  killing leftover $($_.ProcessName) pid=$($_.Id)"
         Stop-Process -Id $_.Id -Force -EA SilentlyContinue
     }
@@ -89,7 +89,7 @@ if ($owner -ne "silo") { Say "FATAL: expected native 'silo' on :$Port, found '$o
 & $mc alias set qa http://127.0.0.1:$Port minioadmin minioadmin | Out-Null
 if ($LASTEXITCODE -ne 0) { Say "FATAL: mcli could not reach Silo"; exit 93 }
 
-$buckets = @("mediagit-qa-suite", "mediagit-repos", "mediagit-test")
+$buckets = @("takewhale-qa-suite", "takewhale-repos", "takewhale-test")
 foreach ($b in $buckets) {
     $before = @(& $mc ls --recursive "qa/$b" 2>$null).Count
     Say "$b - $before object(s) before"

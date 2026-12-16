@@ -60,7 +60,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onKey)
   try {
     const info = await api.engineInfo()
-    version.value = `mediagit ${info.version} · engine contract v${info.contract}`
+    version.value = `takewhale ${info.version} · engine contract v${info.contract}`
   } catch {
     // The startup gate already reports engine problems.
   }

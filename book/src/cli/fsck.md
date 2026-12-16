@@ -1,11 +1,11 @@
-# mediagit fsck
+# takewhale fsck
 
 Verify integrity and connectivity of objects in repository.
 
 ## Synopsis
 
 ```bash
-mediagit fsck [OPTIONS]
+takewhale fsck [OPTIONS]
 ```
 
 ## Description
@@ -37,7 +37,7 @@ connectivity and chunk-delta checks.
 | `--no-dangling` | Don't check for dangling objects |
 | `--repair` | Repair damaged and missing files (restore, or quarantine; never delete) |
 | `--dry-run` | Dry run (show what would be repaired without making changes) |
-| `--purge-quarantine` | Delete every copy in `.mediagit/quarantine` (asks first; runs no check and no repair) |
+| `--purge-quarantine` | Delete every copy in `.takewhale/quarantine` (asks first; runs no check and no repair) |
 | `--yes` | Do not ask for confirmation (with `--purge-quarantine`; required with `--machine`) |
 | `--max-objects <N>` | Limit number of objects to check (0 = unlimited) [default: 0] |
 | `-q`, `--quiet` | Quiet mode (only errors) |
@@ -51,8 +51,8 @@ connectivity and chunk-delta checks.
 ### Basic fsck
 
 ```bash
-$ mediagit fsck
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck
+🔍 Checking repository integrity at .takewhale
 
 📊 Statistics:
   • Objects checked: 156
@@ -64,8 +64,8 @@ $ mediagit fsck
 ### Full check including dangling objects
 
 ```bash
-$ mediagit fsck --full
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck --full
+🔍 Checking repository integrity at .takewhale
 
 📊 Statistics:
   • Objects checked: 156
@@ -80,8 +80,8 @@ $ mediagit fsck --full
 ### Quick check
 
 ```bash
-$ mediagit fsck --quick
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck --quick
+🔍 Checking repository integrity at .takewhale
 
 📊 Statistics:
   • Objects checked: 156
@@ -96,8 +96,8 @@ $ mediagit fsck --quick
 `(Repairable with --repair)` marker to each reported issue:
 
 ```bash
-$ mediagit fsck -v
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck -v
+🔍 Checking repository integrity at .takewhale
 ⚙ Configuration:
   • Check objects: true
   • Check references: true
@@ -114,13 +114,13 @@ $ mediagit fsck -v
 ### Repair mode
 
 ```bash
-$ mediagit fsck --repair --dry-run
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck --repair --dry-run
+🔍 Checking repository integrity at .takewhale
 ...
 ℹ [DRY RUN] Would repair 2 of 2 issue(s)
 
-$ mediagit fsck --repair
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck --repair
+🔍 Checking repository integrity at .takewhale
 ...
 🔧 Attempting to repair 2 issue(s)...
 ✅ Successfully repaired 2 issue(s)
@@ -136,7 +136,7 @@ looks for a good copy, in this order:
 3. The remote (`origin`, or the only remote), if one is configured.
 
 If none has a good copy, the damaged bytes are moved to
-`.mediagit/quarantine/<kind>/<object id>`. The object is then missing, so
+`.takewhale/quarantine/<kind>/<object id>`. The object is then missing, so
 `fsck` stays red and exits non-zero, and the output lists the files that have
 a saved version that can no longer be restored. The file in your working
 folder may be fine; it is the saved version that is lost:
@@ -158,21 +158,21 @@ After repair, fsck checks again and reports only what the second check
 confirms. The exit code describes the repository as it is afterwards.
 
 Broken branch and tag references are removed, after their value is saved to
-`.mediagit/quarantine/refs/<name>`. `HEAD` and remote-tracking references
+`.takewhale/quarantine/refs/<name>`. `HEAD` and remote-tracking references
 (`refs/remotes/*`) are never removed. Dangling objects are not repaired:
-`mediagit gc` owns them.
+`takewhale gc` owns them.
 
 ### Branches that are not downloaded yet
 
 A clone downloads the main branch only. The other branches stay on the server,
-and the clone lists them in `.mediagit/lazy-refs`. For each one fsck prints a
+and the clone lists them in `.takewhale/lazy-refs`. For each one fsck prints a
 note, and the check still passes:
 
 ```text
 ℹ Branch origin/look-dev is not downloaded yet. Switch to it, or run fetch, to get it.
 ```
 
-`mediagit branch switch look-dev` or `mediagit fetch origin look-dev` downloads
+`takewhale branch switch look-dev` or `takewhale fetch origin look-dev` downloads
 the branch and the note goes away. A missing commit that is not on this list is
 still an error.
 
@@ -188,7 +188,7 @@ folder.
 A reference that repair removed comes back when the remote delivers its
 commit.
 
-`mediagit fsck --purge-quarantine` deletes every copy. It asks first. Without
+`takewhale fsck --purge-quarantine` deletes every copy. It asks first. Without
 a terminal it refuses unless you pass `--yes`. With `--machine` it always
 needs `--yes`. It prints how many copies and bytes it deleted and repeats the
 files that can no longer be restored. It runs no repair. With `--dry-run` it
@@ -197,7 +197,7 @@ other files you put in the folder.
 
 ### Machine output
 
-`mediagit --machine fsck` adds `quarantine_count` and `quarantine_bytes`.
+`takewhale --machine fsck` adds `quarantine_count` and `quarantine_bytes`.
 After `--repair` it also reports `restored`, `quarantined`, `refs_removed`,
 `unrestorable_files` and `repair_errors`. `--purge-quarantine` reports `deleted_count`,
 `deleted_bytes` and `unrestorable_files`.
@@ -205,8 +205,8 @@ After `--repair` it also reports `restored`, `quarantined`, `refs_removed`,
 ### Errors found
 
 ```bash
-$ mediagit fsck
-🔍 Checking repository integrity at .mediagit
+$ takewhale fsck
+🔍 Checking repository integrity at .takewhale
 
 ❌ Errors found:
   • Missing object referenced by tree d6f0a3c1: blob c5e9f2b4
@@ -217,31 +217,31 @@ $ mediagit fsck
 
 ✗ Repository integrity: FAILED (1 error(s), 0 warning(s))
 
-💡 1 issue(s) can be repaired with: mediagit fsck --repair
+💡 1 issue(s) can be repaired with: takewhale fsck --repair
 ```
 
 fsck exits non-zero whenever errors are found, even with `--quiet`.
 
 ## Built-in Help
 
-`mediagit fsck --help` includes this additional guidance verbatim:
+`takewhale fsck --help` includes this additional guidance verbatim:
 
 ```
 EXAMPLES:
     # Basic integrity check
-    mediagit fsck
+    takewhale fsck
 
     # Full check including dangling objects
-    mediagit fsck --full
+    takewhale fsck --full
 
     # Quick check (objects and refs only)
-    mediagit fsck --quick
+    takewhale fsck --quick
 
     # Repair mode (fix repairable issues)
-    mediagit fsck --repair
+    takewhale fsck --repair
 
     # Dry-run repair to see what would be fixed
-    mediagit fsck --repair --dry-run
+    takewhale fsck --repair --dry-run
 
 FSCK vs VERIFY:
     fsck    - Comprehensive integrity check (full graph analysis)
@@ -254,7 +254,7 @@ FSCK vs VERIFY:
             - Use for quick health checks and CI pipelines
 
 SEE ALSO:
-    mediagit-verify(1), mediagit-gc(1)
+    takewhale-verify(1), takewhale-gc(1)
 ```
 
 ## Exit Status
@@ -267,6 +267,6 @@ has no commit yet is not reported.
 
 ## See Also
 
-- [mediagit gc](./gc.md) - Garbage collection and optimization
-- [mediagit verify](./verify.md) - Verify commits and signatures
-- [mediagit stats](./stats.md) - Repository statistics
+- [takewhale gc](./gc.md) - Garbage collection and optimization
+- [takewhale verify](./verify.md) - Verify commits and signatures
+- [takewhale stats](./stats.md) - Repository statistics

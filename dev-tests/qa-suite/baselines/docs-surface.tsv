@@ -19,7 +19,7 @@ ref	1
 #
 # THE REMAINING 1 IS A VERIFIED FALSE POSITIVE, not deferred debt:
 #   book/src/contributing/development.md:215 names
-#   `crates/mediagit-cli/src/commands/mycommand.rs`
+#   `crates/takewhale-cli/src/commands/mycommand.rs`
 # That is a placeholder in a "how to add a command" tutorial -- the file is
 # one the READER creates. Correct as written. Rewording accurate documentation
 # to satisfy a metric would make it worse, so it stays and the baseline is 1.

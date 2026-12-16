@@ -5,17 +5,17 @@ project is in beta). When a change touches a persisted format, **regenerate
 this fixture in the same commit** with the build that makes the change, and say
 why in the message. Do not "fix" the fixture back to older bytes: a failing
 `02_compat` after a format change means the fixture is stale, not that the build
-is wrong. The fixture still has to read clean with `mediagit fsck`.
+is wrong. The fixture still has to read clean with `takewhale fsck`.
 
 Last regenerated for large chunked versions stored as ZP deltas in `deltas/` (`gc --repack`, Hook 2).
 
 ## What it holds
 
-`repo/.mediagit/` is a real local MediaGit repository: 4 commits of a 6 MB
+`repo/.takewhale/` is a real local Takewhale repository: 4 commits of a 6 MB
 chunked safetensors file (`model.safetensors`, a 64 KiB block repeated, 64
-bytes edited per version, added with `MEDIAGIT_DELTA_ENABLED=0`), a second 6 MB
+bytes edited per version, added with `TAKEWHALE_DELTA_ENABLED=0`), a second 6 MB
 file (`weights2.bin`, added with chunk deltas on) and a small text file, then
-`gc --repack` with `MEDIAGIT_GC_GRACE_SECS=0`. It is built to contain one
+`gc --repack` with `TAKEWHALE_GC_GRACE_SECS=0`. It is built to contain one
 instance of each persisted format:
 
 | Format | Where | Spec (`docs/FORMATS.md` section, local-only) |
@@ -39,6 +39,6 @@ Not covered here (covered elsewhere, no frozen bytes needed):
 ## The gate
 
 `dev-tests/qa-suite/scripts/02_compat.ps1` copies this repo, asserts each format
-above is present, then runs `mediagit fsck` on the copy. fsck parses every
+above is present, then runs `takewhale fsck` on the copy. fsck parses every
 persisted format, so a reader regression (e.g. a pack v4 that a v3 reader
 misparses, or a manifest envelope change) fails the gate. Runs on every campaign.

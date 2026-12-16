@@ -24,7 +24,7 @@ test('F-11 Rename a 1.7 GB file and move a folder', async () => {
   for (const f of before) want[f.path] = await sha256(join(repo, f.path))
   const big = before.reduce((a, b) => (b.size > a.size ? b : a))
   const folder = dirname(before.find((f) => f.path !== big.path && dirname(f.path) !== dirname(big.path))?.path ?? before[0]!.path)
-  const store0 = dirSize(join(repo, '.mediagit'))
+  const store0 = dirSize(join(repo, '.takewhale'))
   const newBig = join(dirname(big.path), `renamed_${big.path.split('/').pop()}`).replace(/\\/g, '/')
   rec.note(`biggest file: ${big.path} (${mb(big.size)}); folder to move: ${folder}; store ${mb(store0)}`)
 
@@ -58,7 +58,7 @@ test('F-11 Rename a 1.7 GB file and move a folder', async () => {
   rec.check(!/^( D|\?\?)/m.test(st2.stdout), 'add --all stages both sides of every rename', st2.stdout.slice(0, 300))
   r = await rec.cli(repo, ['commit', '-m', 'Rename the hero plate, archive a folder'])
   rec.check(r.code === 0, 'commit works', out(r).slice(-200))
-  const store1 = dirSize(join(repo, '.mediagit'))
+  const store1 = dirSize(join(repo, '.takewhale'))
   rec.note(`store after the rename commit: ${mb(store1)} (grew ${mb(store1 - store0)})`)
   rec.check(store1 - store0 < 20 * 1048576, 'a rename stores no new file data (store grows under 20 MB)', mb(store1 - store0))
   r = await rec.cli(repo, ['show', 'HEAD'])
@@ -95,7 +95,7 @@ test('F-12 Edited pairs: v1 to v4 of the same file', async () => {
   const versions: { oid: string; want: Record<string, string> }[] = []
   const table: string[] = []
   let raw = 0
-  const store = () => dirSize(join(repo, '.mediagit'))
+  const store = () => dirSize(join(repo, '.takewhale'))
   for (let v = 0; v < 4; v++) {
     const s0 = store()
     let stepRaw = 0

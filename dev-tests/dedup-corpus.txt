@@ -1,9 +1,9 @@
 # dedup_report corpus manifest
 #
 # One relative path per line. Lines above the `# pairs` marker are resolved
-# against the corpus root (MEDIAGIT_BENCH_CORPUS env var, default:
+# against the corpus root (TAKEWHALE_BENCH_CORPUS env var, default:
 # repo-root `test-files/`). Lines below the marker are resolved against
-# `dev-tests/dedup-pairs/` (fixed, not affected by MEDIAGIT_BENCH_CORPUS) and
+# `dev-tests/dedup-pairs/` (fixed, not affected by TAKEWHALE_BENCH_CORPUS) and
 # are v1/v2 edit pairs used for delta-hit-rate measurement.
 #
 # Curated to stay well under ~3GB so a gate run completes in minutes.

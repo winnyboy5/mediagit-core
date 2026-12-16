@@ -1,6 +1,6 @@
 # Quickstart Guide
 
-Get up and running with MediaGit in 5 minutes!
+Get up and running with Takewhale in 5 minutes!
 
 ## Prerequisites
 
@@ -13,39 +13,39 @@ Get up and running with MediaGit in 5 minutes!
 
 ```bash
 # Linux/macOS — one-liner install
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-Invoke-WebRequest -Uri "https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-windows.zip" -OutFile mediagit.zip
-Expand-Archive mediagit.zip -DestinationPath "$env:LOCALAPPDATA\MediaGit\bin"
+Invoke-WebRequest -Uri "https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-windows.zip" -OutFile takewhale.zip
+Expand-Archive takewhale.zip -DestinationPath "$env:LOCALAPPDATA\Takewhale\bin"
 ```
 
 ### Docker
 
 ```bash
-docker pull ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1
-docker run --rm ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1 mediagit --version
+docker pull ghcr.io/winnyboy5/takewhale-core:0.8.0-rc.1
+docker run --rm ghcr.io/winnyboy5/takewhale-core:0.8.0-rc.1 takewhale --version
 ```
 
 ### From Pre-built Binaries
 
-Download the latest release for your platform from [GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases):
+Download the latest release for your platform from [GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases):
 
 | Platform | Archive |
 |----------|---------|
-| Linux x86_64 | `mediagit-0.8.0-rc.1-x86_64-linux.tar.gz` |
-| Linux ARM64 | `mediagit-0.8.0-rc.1-aarch64-linux.tar.gz` |
-| macOS Intel | `mediagit-0.8.0-rc.1-x86_64-macos.tar.gz` |
-| macOS Apple Silicon | `mediagit-0.8.0-rc.1-aarch64-macos.tar.gz` |
-| Windows x86_64 | `mediagit-0.8.0-rc.1-x86_64-windows.zip` |
+| Linux x86_64 | `takewhale-0.8.0-rc.1-x86_64-linux.tar.gz` |
+| Linux ARM64 | `takewhale-0.8.0-rc.1-aarch64-linux.tar.gz` |
+| macOS Intel | `takewhale-0.8.0-rc.1-x86_64-macos.tar.gz` |
+| macOS Apple Silicon | `takewhale-0.8.0-rc.1-aarch64-macos.tar.gz` |
+| Windows x86_64 | `takewhale-0.8.0-rc.1-x86_64-windows.zip` |
 
 ### From Source
 
 ```bash
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 cargo build --release
 ```
 
@@ -56,31 +56,31 @@ cargo build --release
 ```bash
 mkdir my-media-project
 cd my-media-project
-mediagit init
+takewhale init
 ```
 
 Output:
 ```
-✓ Initialized empty MediaGit repository in .mediagit/
+✓ Initialized empty Takewhale repository in .takewhale/
 ```
 
 ### 2. Add Files
 
 ```bash
 # Add a single file
-mediagit add my-video.mp4
+takewhale add my-video.mp4
 
 # Add multiple files
-mediagit add images/*.jpg videos/*.mp4
+takewhale add images/*.jpg videos/*.mp4
 
 # Add entire directory
-mediagit add assets/
+takewhale add assets/
 ```
 
 ### 3. Check Status
 
 ```bash
-mediagit status
+takewhale status
 ```
 
 Output:
@@ -96,7 +96,7 @@ Changes to be committed:
 ### 4. Commit Changes
 
 ```bash
-mediagit commit -m "Initial commit: Add project media files"
+takewhale commit -m "Initial commit: Add project media files"
 ```
 
 Output:
@@ -110,7 +110,7 @@ Output:
 ### 5. View History
 
 ```bash
-mediagit log
+takewhale log
 ```
 
 Output:
@@ -131,23 +131,23 @@ To collaborate with others, push your repository to a server:
 
 ```bash
 # Initialize a remote server (see deployment guide for production)
-mediagit-server init --non-interactive --data-dir ./repos
+takewhale-server init --non-interactive --data-dir ./repos
 
 # Start the server
-mediagit-server --config mediagit-server.toml
+takewhale-server --config takewhale-server.toml
 
 # From your repo, add a remote and push
-mediagit remote add origin http://127.0.0.1:3000/my-project
-mediagit push origin main
+takewhale remote add origin http://127.0.0.1:3000/my-project
+takewhale push origin main
 ```
 
 ```mermaid
 flowchart LR
-    A["mediagit init<br/>local repo"] --> B["mediagit add files"]
-    B --> C["mediagit commit"]
-    C --> D["mediagit remote add<br/>origin"]
-    D --> E["mediagit push<br/>origin main"]
-    E --> F["mediagit clone<br/>from remote"]
+    A["takewhale init<br/>local repo"] --> B["takewhale add files"]
+    B --> C["takewhale commit"]
+    C --> D["takewhale remote add<br/>origin"]
+    D --> E["takewhale push<br/>origin main"]
+    E --> F["takewhale clone<br/>from remote"]
     
     style A fill:#e3f2fd
     style E fill:#fff3e0
@@ -157,9 +157,9 @@ flowchart LR
 Other users can now clone your repository:
 
 ```bash
-mediagit clone http://127.0.0.1:3000/my-project ./my-project
+takewhale clone http://127.0.0.1:3000/my-project ./my-project
 cd my-project
-mediagit status
+takewhale status
 ```
 
 ## Working with Branches
@@ -167,37 +167,37 @@ mediagit status
 ### Create a Feature Branch
 
 ```bash
-mediagit branch create feature/new-assets
-mediagit branch switch feature/new-assets
+takewhale branch create feature/new-assets
+takewhale branch switch feature/new-assets
 ```
 
 ### Make Changes
 
 ```bash
 # Add new files
-mediagit add new-video.mp4
-mediagit commit -m "Add new promotional video"
+takewhale add new-video.mp4
+takewhale commit -m "Add new promotional video"
 ```
 
 ### Merge Back to Main
 
 ```bash
-mediagit branch switch main
-mediagit merge feature/new-assets
+takewhale branch switch main
+takewhale merge feature/new-assets
 ```
 
 ## Storage Backend Configuration
 
-MediaGit supports multiple storage backends. By default, it uses local filesystem storage.
+Takewhale supports multiple storage backends. By default, it uses local filesystem storage.
 
-**Storage is configured by editing `.mediagit/config.toml` directly.** There is
-no `mediagit config set` command for storage keys — `config set` accepts only
+**Storage is configured by editing `.takewhale/config.toml` directly.** There is
+no `takewhale config set` command for storage keys — `config set` accepts only
 `author.name`, `author.email`, `performance.upload_concurrency` and
 `performance.download_concurrency`, and any other key is rejected.
 
 ### Configure AWS S3 Backend
 
-Open `.mediagit/config.toml` in your editor and replace the `[storage]` section:
+Open `.takewhale/config.toml` in your editor and replace the `[storage]` section:
 
 ```toml
 [storage]
@@ -209,7 +209,7 @@ secret_access_key = "..."
 ```
 
 Backend fields sit **directly under `[storage]`** alongside `backend` — there is
-no nested `[storage.s3]` table. Credentials must be in this file: MediaGit does
+no nested `[storage.s3]` table. Credentials must be in this file: Takewhale does
 not read `AWS_ACCESS_KEY_ID` and has no IAM-role or instance-profile path.
 
 ### Configure Azure Blob Storage
@@ -227,7 +227,7 @@ auth = { type = "account_key", account_name = "my-storage-account", account_key 
 Other `type` values are `connection_string` (with `value`), `sas` (with
 `account_name` and `token`), and `emulator` for local Azurite. Writing
 `account_name`/`account_key` flat under `[storage]` is the pre-v3 layout;
-MediaGit detects it and reports a migration error rather than silently ignoring
+Takewhale detects it and reports a migration error rather than silently ignoring
 it.
 
 See [Storage Backend Configuration](./guides/storage-config.md) for detailed setup instructions.
@@ -236,34 +236,34 @@ See [Storage Backend Configuration](./guides/storage-config.md) for detailed set
 
 ### Format inspection — available now
 
-`mediagit media` parses format structure without altering it:
+`takewhale media` parses format structure without altering it:
 
 ```bash
-mediagit media info design.psd     # layer names, dimensions, colour mode
-mediagit media info sequence.mp4   # streams, codecs, duration
+takewhale media info design.psd     # layer names, dimensions, colour mode
+takewhale media info sequence.mp4   # streams, codecs, duration
 ```
 
 ### Media-aware merging — not yet available
 
 This section previously described layer- and timeline-level auto-merge as
 though it worked. It does not, and the gap is larger than "not wired up":
-MediaGit can *analyse* PSD layers, video timelines and audio tracks and tell
+Takewhale can *analyse* PSD layers, video timelines and audio tracks and tell
 whether edits overlap, but it cannot **write** a merged file back in any of
 those formats — PSD writing is unsupported by the parser it uses, and video or
 audio would need re-encoding. An auto-merge that cannot produce a real file is
 not an auto-merge, so those strategies report an informative conflict instead.
 
-What `mediagit merge` does today with a conflicting binary file:
+What `takewhale merge` does today with a conflicting binary file:
 
 ```bash
-mediagit merge feature/design-updates
+takewhale merge feature/design-updates
 ```
 
 - The conflict is detected and recorded in the index.
 - **One side is checked out** into the working tree so the file stays valid —
   conflict markers are never inlined into binary content, which would corrupt
   it.
-- You resolve by choosing or producing the file you want, then `mediagit add`
+- You resolve by choosing or producing the file you want, then `takewhale add`
   it. Staging is the acknowledgement that clears the conflict.
 
 Deduplication and delta compression still apply to every version involved, so
@@ -285,7 +285,7 @@ like a control.
 ### Delta Encoding
 
 Delta encoding is automatic — there is no `[delta]` config table to enable
-or tune it. When you add a new version of a file, MediaGit compares it
+or tune it. When you add a new version of a file, Takewhale compares it
 against similar stored chunks and stores only the difference once the
 similarity score clears a type-aware threshold (15–95% depending on file
 type; see the [FAQ](./reference/faq.md#how-does-delta-encoding-work)). Delta
@@ -293,11 +293,11 @@ chains are capped at depth 10, a fixed internal limit, not a config option.
 
 ### Deduplication
 
-MediaGit automatically deduplicates identical content:
+Takewhale automatically deduplicates identical content:
 
 ```bash
 # Check deduplication statistics
-mediagit stats
+takewhale stats
 
 # Output:
 # 📊 Repository Statistics
@@ -319,9 +319,9 @@ mediagit stats
 
 ## Getting Help
 
-- 📖 [Documentation](https://winnyboy5.github.io/mediagit-core)
-- 🐛 [Issue Tracker](https://github.com/winnyboy5/mediagit-core/issues)
-- 💬 [Discussions](https://github.com/winnyboy5/mediagit-core/discussions)
+- 📖 [Documentation](https://winnyboy5.github.io/takewhale-core)
+- 🐛 [Issue Tracker](https://github.com/winnyboy5/takewhale-core/issues)
+- 💬 [Discussions](https://github.com/winnyboy5/takewhale-core/discussions)
 
 ## Common Issues
 
@@ -329,27 +329,27 @@ mediagit stats
 
 ```bash
 # Linux/macOS: Use sudo
-sudo sh -c 'curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh'
+sudo sh -c 'curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh'
 
 # Or install to user directory
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh -s -- --no-sudo
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh -s -- --no-sudo
 ```
 
 ### Command Not Found After Install
 
-Add MediaGit to your PATH:
+Add Takewhale to your PATH:
 
 ```bash
 # Linux/macOS (bash)
-echo 'export PATH="$HOME/.mediagit/bin:$PATH"' >> ~/.bashrc
+echo 'export PATH="$HOME/.takewhale/bin:$PATH"' >> ~/.bashrc
 source ~/.bashrc
 
 # macOS (zsh)
-echo 'export PATH="$HOME/.mediagit/bin:$PATH"' >> ~/.zshrc
+echo 'export PATH="$HOME/.takewhale/bin:$PATH"' >> ~/.zshrc
 source ~/.zshrc
 
 # Windows
-# Add %USERPROFILE%\.mediagit\bin to System PATH
+# Add %USERPROFILE%\.takewhale\bin to System PATH
 ```
 
 ### Large File Upload Timeout
@@ -358,9 +358,9 @@ Raise the data-plane transfer budget:
 
 ```bash
 # Data-plane read timeout: the gap allowed between received bytes (default 300s).
-MEDIAGIT_DATA_READ_TIMEOUT_SECS=1800
+TAKEWHALE_DATA_READ_TIMEOUT_SECS=1800
 # Wall-clock budget for retrying a single pack PUT (default 120s).
-MEDIAGIT_RETRY_BUDGET_SECS=300
+TAKEWHALE_RETRY_BUDGET_SECS=300
 ```
 
 These are environment variables, not config keys. `[performance.timeouts]` was

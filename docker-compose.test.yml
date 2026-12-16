@@ -6,7 +6,7 @@ services:
     image: pgsty/silo:RELEASE.2026-08-06T00-00-00Z
     security_opt:
       - "no-new-privileges:true"
-    container_name: mediagit-minio
+    container_name: takewhale-minio
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -23,35 +23,35 @@ services:
     volumes:
       - minio-data:/data
     networks:
-      - mediagit-test
+      - takewhale-test
 
   # MinIO Client - Create test buckets
   minio-init:  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service -- test emulator, writes its data dir
     image: pgsty/mc:RELEASE.2026-08-06T00-00-00Z
     security_opt:
       - "no-new-privileges:true"
-    container_name: mediagit-minio-init
+    container_name: takewhale-minio-init
     depends_on:
       minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
       mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      mc mb myminio/mediagit-test --ignore-existing;
-      mc mb myminio/mediagit-repos --ignore-existing;
-      mc anonymous set download myminio/mediagit-test;
-      mc anonymous set download myminio/mediagit-repos;
+      mc mb myminio/takewhale-test --ignore-existing;
+      mc mb myminio/takewhale-repos --ignore-existing;
+      mc anonymous set download myminio/takewhale-test;
+      mc anonymous set download myminio/takewhale-repos;
       exit 0;
       "
     networks:
-      - mediagit-test
+      - takewhale-test
 
   # Azurite - Azure Blob Storage emulator
   azurite:  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service -- test emulator, writes its data dir
     image: mcr.microsoft.com/azure-storage/azurite:latest
     security_opt:
       - "no-new-privileges:true"
-    container_name: mediagit-azurite
+    container_name: takewhale-azurite
     ports:
       - "10000:10000"  # Blob service
       - "10001:10001"  # Queue service
@@ -60,7 +60,7 @@ services:
     volumes:
       - azurite-data:/data
     networks:
-      - mediagit-test
+      - takewhale-test
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:10000/', (r) => process.exit(r.statusCode === 400 ? 0 : 1)).on('error', () => process.exit(1))\""]
       interval: 5s
@@ -72,7 +72,7 @@ services:
     image: mcr.microsoft.com/azure-cli:latest
     security_opt:
       - "no-new-privileges:true"
-    container_name: mediagit-azurite-init
+    container_name: takewhale-azurite-init
     depends_on:
       azurite:
         condition: service_healthy
@@ -80,26 +80,26 @@ services:
       AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
     entrypoint: >
       /bin/sh -c "
-      az storage container create --name mediagit-test --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" || true;
-      az storage container create --name mediagit-repos --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" || true;
+      az storage container create --name takewhale-test --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" || true;
+      az storage container create --name takewhale-repos --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" || true;
       exit 0;
       "
     networks:
-      - mediagit-test
+      - takewhale-test
 
   # GCS Emulator - Google Cloud Storage
   gcs-emulator:  # nosemgrep: yaml.docker-compose.security.writable-filesystem-service.writable-filesystem-service -- test emulator, writes its data dir
     image: fsouza/fake-gcs-server:latest
     security_opt:
       - "no-new-privileges:true"
-    container_name: mediagit-gcs
+    container_name: takewhale-gcs
     ports:
       - "4443:4443"
     command: -scheme http -host 0.0.0.0 -port 4443 -external-url http://localhost:4443
     volumes:
       - gcs-data:/data
     networks:
-      - mediagit-test
+      - takewhale-test
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:4443/storage/v1/b || exit 1"]
       interval: 5s
@@ -109,7 +109,7 @@ services:
   # LocalStack - Alternative AWS services emulator (optional)
   # localstack:
   #   image: localstack/localstack:latest
-  #   container_name: mediagit-localstack
+  #   container_name: takewhale-localstack
   #   ports:
   #     - "4566:4566"
   #   environment:
@@ -119,7 +119,7 @@ services:
   #   volumes:
   #     - localstack-data:/tmp/localstack
   #   networks:
-  #     - mediagit-test
+  #     - takewhale-test
 
 volumes:
   minio-data:
@@ -132,6 +132,6 @@ volumes:
   #   driver: local
 
 networks:
-  mediagit-test:
+  takewhale-test:
     driver: bridge
-    name: mediagit-test-network
+    name: takewhale-test-network

@@ -1,4 +1,4 @@
-"""Generate VFX fixture set: EXR frame sequence for MediaGit delta/dedup testing.
+"""Generate VFX fixture set: EXR frame sequence for Takewhale delta/dedup testing.
 
 Produces (fixtures-synthetic/vfx/):
   shot010/frame_0001.exr .. frame_0120.exr

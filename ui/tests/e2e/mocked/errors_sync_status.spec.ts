@@ -62,7 +62,7 @@ test.describe('GUI error messages with actions', () => {
   test('no_upstream from the header Send: one toast with Publish branch, which pushes with set-upstream', async ({ page }) => {
     await boot(page, '/changes', {}, {
       repo_push: [
-        { reject: { code: 'no_upstream', message: "Branch 'main' is not on the server yet.\n\nRun: mediagit push -u origin main" } },
+        { reject: { code: 'no_upstream', message: "Branch 'main' is not on the server yet.\n\nRun: takewhale push -u origin main" } },
         { resolve: { remote: 'origin', result: 'pushed', objects_sent: 1, bytes_uploaded: 10 } },
       ],
     })

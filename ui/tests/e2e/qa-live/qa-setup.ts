@@ -14,7 +14,7 @@ function staleBinaryCheck() {
   const [ct, sha, ...subj] = git('log', '-1', '--format=%ct %h %s', '--', 'crates', 'ui/src', 'ui/index.html', 'Cargo.toml', 'Cargo.lock').split(' ')
   const since = Number(ct) * 1000
   const stale: string[] = []
-  for (const [k, p] of [['mediagit.exe', CLI], ['mediagit-server.exe', SERVER], ['mediagit-desktop.exe', DESKTOP], ['ui/dist/index.html', join(uiDir, 'dist', 'index.html')]] as const) {
+  for (const [k, p] of [['takewhale.exe', CLI], ['takewhale-server.exe', SERVER], ['takewhale-desktop.exe', DESKTOP], ['ui/dist/index.html', join(uiDir, 'dist', 'index.html')]] as const) {
     if (!existsSync(p)) { stale.push(`${k} missing`); continue }
     if (statSync(p).mtimeMs < since) stale.push(`${k} built ${new Date(statSync(p).mtimeMs).toISOString()}`)
   }

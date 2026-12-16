@@ -3,7 +3,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
 
-// Tauri loads devUrl http://localhost:5173 (crates/mediagit-desktop/tauri.conf.json),
+// Tauri loads devUrl http://localhost:5173 (crates/takewhale-desktop/tauri.conf.json),
 // so the port is fixed and must fail loudly if taken.
 export default defineConfig({
   plugins: [vue()],

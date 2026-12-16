@@ -50,7 +50,7 @@ const settings = {
       { key: 'performance.download_concurrency', value: null, secret: false },
       { key: 'storage.create_dirs', value: null, secret: false },
       { key: 'storage.secret_access_key', value: 'set', secret: true },
-      { key: 'remotes.origin.url', value: 'https://mediagit.studio.example/hero-film', secret: false },
+      { key: 'remotes.origin.url', value: 'https://takewhale.studio.example/hero-film', secret: false },
       { key: 'remotes.origin.token', value: null, secret: true },
     ],
   },

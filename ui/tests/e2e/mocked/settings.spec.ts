@@ -137,7 +137,7 @@ test.describe('Settings: every setting, from the CLI schema', () => {
     ...(fixture<{ entries: unknown[] }>('config_list').entries ?? []),
     { key: 'storage.create_dirs', value: null, secret: false },
     { key: 'storage.secret_access_key', value: 'set', secret: true },
-    { key: 'remotes.origin.url', value: 'https://mediagit.studio.example/hero-film', secret: false },
+    { key: 'remotes.origin.url', value: 'https://takewhale.studio.example/hero-film', secret: false },
     { key: 'remotes.origin.token', value: null, secret: true },
     { key: 'remotes.backup.url', value: null, secret: false },
   ]
@@ -149,7 +149,7 @@ test.describe('Settings: every setting, from the CLI schema', () => {
     await expect(cfg(page).getByRole('heading', { name: 'Speed' })).toBeVisible()
     await expect(cfg(page).getByRole('heading', { name: 'Storage' })).toBeVisible()
     await expect(cfg(page).getByRole('heading', { name: 'Remote servers' })).toBeVisible()
-    await expect(cfg(page).getByLabel('origin: Server address')).toHaveValue('https://mediagit.studio.example/hero-film')
+    await expect(cfg(page).getByLabel('origin: Server address')).toHaveValue('https://takewhale.studio.example/hero-film')
     await expect(cfg(page).locator('[data-key="remotes.backup.url"]')).toBeVisible()
     await expect(cfg(page).getByRole('checkbox', { name: 'Create missing folders' })).toBeChecked() // unset: the default is true
     const secret = cfg(page).getByLabel('S3 secret key')

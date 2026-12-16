@@ -18,7 +18,7 @@ export function sha256(file: string): Promise<string> {
   })
 }
 
-export function walk(dir: string, skip: (n: string) => boolean = (n) => n === '.mediagit'): string[] {
+export function walk(dir: string, skip: (n: string) => boolean = (n) => n === '.takewhale'): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     skip(e.name) ? [] : e.isDirectory() ? walk(join(dir, e.name), skip) : [join(dir, e.name)])
 }

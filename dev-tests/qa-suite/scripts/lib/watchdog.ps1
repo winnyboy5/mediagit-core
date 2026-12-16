@@ -4,7 +4,7 @@
 # 2026-08-19 (20260819-gagate13). S5's bulk I/O drove Avast's `aswStm` driver
 # ("Gen Stream Filter") to 8,121 kernel events in 47 minutes and wedged the
 # filesystem path WSL2's virtual disk sits on. MinIO stopped answering, Docker's
-# engine API -- a named PIPE, not TCP -- returned 500, and `mediagit push` sat
+# engine API -- a named PIPE, not TCP -- returned 500, and `takewhale push` sat
 # for 41 minutes with no progress. Nothing failed loudly. The campaign simply
 # stopped moving, 201 gates in, and burned the rest of the night.
 #
@@ -14,7 +14,7 @@
 # whether the storm is the cause or a symptom of the same I/O wedge.
 #
 # Scope, deliberately narrow: this watches the HOST, never the product. It must
-# never convert a mediagit bug into "infrastructure, ignore it" -- so it trips
+# never convert a takewhale bug into "infrastructure, ignore it" -- so it trips
 # only on evidence the machine itself is gone (MinIO unreachable, or a driver
 # storm), and it says which one in the marker file.
 
@@ -114,8 +114,8 @@ function Start-QaWatchdog {
         # kill, which exists to stop a 41-minute block.
         $snap = @("", "--- CLIENT STATE AT TRIP (before kill) ---")
         try {
-          $procs = @(Get-Process mediagit -EA SilentlyContinue)
-          if ($procs.Count -eq 0) { $snap += "no mediagit client process was running" }
+          $procs = @(Get-Process takewhale -EA SilentlyContinue)
+          if ($procs.Count -eq 0) { $snap += "no takewhale client process was running" }
           foreach ($p in $procs) {
             $snap += ("pid={0} cpu_s={1} ws_mb={2} threads={3} started={4}" -f `
               $p.Id, [math]::Round($p.CPU, 2), [math]::Round($p.WorkingSet64 / 1MB, 0),
@@ -143,7 +143,7 @@ function Start-QaWatchdog {
         # Kill only the CLIENT. The drill then records a real non-zero exit and
         # the campaign moves on, instead of blocking for 41 minutes. Servers are
         # left alone so their logs stay intact for the post-mortem.
-        Get-Process mediagit -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
+        Get-Process takewhale -EA SilentlyContinue | Stop-Process -Force -EA SilentlyContinue
 
         # ---- 2. Only now gather the slower HOST evidence --------------------
         # Deliberately AFTER the kill so a wedged docker CLI cannot delay it.
@@ -165,7 +165,7 @@ function Start-QaWatchdog {
         } catch { $ev += "power events since armed  : unavailable" }
         # WHAT IS ACTUALLY SERVING THE S3 ENDPOINT.
         #
-        # This used to run `docker inspect mediagit-minio` unconditionally. The
+        # This used to run `docker inspect takewhale-minio` unconditionally. The
         # S3-compatible backend moved from a Docker container to a NATIVE Silo
         # process on 2026-08-21, so on this host there is no such container and
         # frequently no docker daemon at all - the probe then either logs a
@@ -189,7 +189,7 @@ function Start-QaWatchdog {
         # Only meaningful where the backend really is containerised. Bounded, so
         # this block cannot outlive the post-mortem it is writing.
         try {
-          $dj = Start-Job { docker inspect mediagit-minio --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' 2>&1 }
+          $dj = Start-Job { docker inspect takewhale-minio --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' 2>&1 }
           if (Wait-Job $dj -Timeout 20) {
             $out = "" + (Receive-Job $dj)
             # A docker that is absent or not running is the EXPECTED state on a

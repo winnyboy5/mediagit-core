@@ -1,27 +1,27 @@
 # Linux x64 Installation
 
-MediaGit-Core provides pre-built binaries and package manager support for Linux x64 systems.
+Takewhale-Core provides pre-built binaries and package manager support for Linux x64 systems.
 
 ## Quick Install (Recommended)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 This script automatically detects your architecture and downloads the correct binary from
-[GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases).
+[GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases).
 
-The script installs only the `mediagit` client. For `mediagit-server`, download the archive and copy `mediagit-server` out of it.
+The script installs only the `takewhale` client. For `takewhale-server`, download the archive and copy `takewhale-server` out of it.
 
 ### Direct Download (x86_64)
 
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-linux.tar.gz \
+curl -fsSL https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-linux.tar.gz \
   | sudo tar xz -C /usr/local/bin
-mediagit --version
+takewhale --version
 ```
 
-The archive contains both `mediagit` and `mediagit-server` binaries.
+The archive contains both `takewhale` and `takewhale-server` binaries.
 
 ## Distribution-Specific Installation
 
@@ -29,7 +29,7 @@ The archive contains both `mediagit` and `mediagit-server` binaries.
 
 #### Using APT Repository
 
-> **Not published.** There is no APT repository at `apt.mediagit.dev`, and no
+> **Not published.** There is no APT repository at `apt.takewhale.com`, and no
 > step in `.github/workflows` that would populate one. Use the install script
 > or the tarball below.
 
@@ -44,18 +44,18 @@ The archive contains both `mediagit` and `mediagit-server` binaries.
 
 #### Using DNF/YUM
 
-> **Not published.** There is no YUM/DNF repository at `rpm.mediagit.dev`. Use
+> **Not published.** There is no YUM/DNF repository at `rpm.takewhale.com`. Use
 > the install script or the tarball below.
 
 #### Using an .rpm Package
 
 > **Not published.** There is no `.rpm` in the releases, and no repository at
-> `rpm.mediagit.dev`. Use the tarball in
+> `rpm.takewhale.com`. Use the tarball in
 > [Manual Installation](#manual-installation) instead.
 
 ### Arch Linux
 
-> **Not published.** There is no AUR package — `aur.archlinux.org/mediagit-core`
+> **Not published.** There is no AUR package — `aur.archlinux.org/takewhale-core`
 > does not exist, so `yay -S`, `paru -S` and a manual `makepkg` all fail.
 
 ### openSUSE
@@ -69,25 +69,25 @@ If package managers aren't available, install manually:
 
 ```bash
 # Download archive
-wget https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-linux.tar.gz
+wget https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-linux.tar.gz
 
 # Verify checksum
-wget https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-linux.tar.gz.sha256
-sha256sum -c mediagit-0.8.0-rc.1-x86_64-linux.tar.gz.sha256
+wget https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-linux.tar.gz.sha256
+sha256sum -c takewhale-0.8.0-rc.1-x86_64-linux.tar.gz.sha256
 
-# Extract (contains mediagit + mediagit-server)
-tar -xzf mediagit-0.8.0-rc.1-x86_64-linux.tar.gz
+# Extract (contains takewhale + takewhale-server)
+tar -xzf takewhale-0.8.0-rc.1-x86_64-linux.tar.gz
 
 # Move to bin directory
-sudo mv mediagit mediagit-server /usr/local/bin/
+sudo mv takewhale takewhale-server /usr/local/bin/
 
 # Verify installation
-mediagit --version
+takewhale --version
 ```
 
 ## Desktop App
 
-The desktop `.deb` installs `/usr/bin/mediagit`. The AppImage does not touch your PATH: choose **Add mediagit to PATH** in the app's Settings, which copies the CLI to `~/.local/share/mediagit/bin` and links `~/.local/bin/mediagit`. See [Desktop App](../guides/desktop-app.md#installing).
+The desktop `.deb` installs `/usr/bin/takewhale`. The AppImage does not touch your PATH: choose **Add takewhale to PATH** in the app's Settings, which copies the CLI to `~/.local/share/takewhale/bin` and links `~/.local/bin/takewhale`. See [Desktop App](../guides/desktop-app.md#installing).
 
 ## Post-Installation Setup
 
@@ -96,20 +96,20 @@ The desktop `.deb` installs `/usr/bin/mediagit`. The AppImage does not touch you
 #### Bash
 
 ```bash
-mediagit completions bash > ~/.local/share/bash-completion/completions/mediagit
+takewhale completions bash > ~/.local/share/bash-completion/completions/takewhale
 ```
 
 #### Zsh
 
 ```bash
-mediagit completions zsh > ~/.zfunc/_mediagit
+takewhale completions zsh > ~/.zfunc/_takewhale
 echo 'fpath=(~/.zfunc $fpath)' >> ~/.zshrc
 ```
 
 #### Fish
 
 ```bash
-mediagit completions fish > ~/.config/fish/completions/mediagit.fish
+takewhale completions fish > ~/.config/fish/completions/takewhale.fish
 ```
 
 ### Environment Variables
@@ -120,32 +120,32 @@ Add to `~/.bashrc` or `~/.zshrc`:
 
 
 # Optional: Enable debug logging
-export MEDIAGIT_LOG=debug
+export TAKEWHALE_LOG=debug
 ```
 
 Backend and storage location are **per repository**, not global: they are
-set in that repo's `.mediagit/config.toml` (written by `mediagit init`).
+set in that repo's `.takewhale/config.toml` (written by `takewhale init`).
 There is no environment variable for either.
 
 ## Verify Installation
 
 ```bash
 # Check version
-mediagit --version
+takewhale --version
 
 # Verify a repository's integrity (run inside a repo)
-mediagit fsck --full
+takewhale fsck --full
 
 # Create test repository
 mkdir test-repo
 cd test-repo
-mediagit init
+takewhale init
 ```
 
 Expected output:
 ```
-mediagit-core 0.3.0-rc.5
-✓ Initialized empty MediaGit repository in .mediagit/
+takewhale-core 0.3.0-rc.5
+✓ Initialized empty Takewhale repository in .takewhale/
 ```
 
 ## System Requirements
@@ -171,7 +171,7 @@ verified; treat those as untested rather than confirmed.
 
 ```bash
 # If standard install fails, try user-local install
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | INSTALL_DIR=$HOME/.local/bin sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | INSTALL_DIR=$HOME/.local/bin sh
 
 # Add to PATH
 export PATH="$HOME/.local/bin:$PATH"
@@ -196,7 +196,7 @@ sudo apt update && sudo apt upgrade
 
 ```bash
 # Check if binary exists
-which mediagit
+which takewhale
 
 # If not found, add to PATH
 export PATH="/usr/local/bin:$PATH"
@@ -220,12 +220,12 @@ sudo dnf install ca-certificates
 
 ```bash
 # Re-run install script (downloads latest)
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 
 # Or download specific version manually
-wget https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-linux.tar.gz
-tar -xzf mediagit-0.8.0-rc.1-x86_64-linux.tar.gz
-sudo mv mediagit mediagit-server /usr/local/bin/
+wget https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-linux.tar.gz
+tar -xzf takewhale-0.8.0-rc.1-x86_64-linux.tar.gz
+sudo mv takewhale takewhale-server /usr/local/bin/
 ```
 
 ## Uninstalling
@@ -233,12 +233,12 @@ sudo mv mediagit mediagit-server /usr/local/bin/
 There is no package-manager install path (see [Distribution-Specific Installation](#distribution-specific-installation) above), so uninstalling is manual:
 
 ```bash
-sudo rm /usr/local/bin/mediagit /usr/local/bin/mediagit-server
-rm -rf ~/.mediagit
+sudo rm /usr/local/bin/takewhale /usr/local/bin/takewhale-server
+rm -rf ~/.takewhale
 ```
 
 ## Next Steps
 
 - [Quickstart Guide](../quickstart.md) - Get started in 5 minutes
-- [Configuration](../configuration.md) - Customize MediaGit
+- [Configuration](../configuration.md) - Customize Takewhale
 - [CLI Reference](../cli/README.md) - Learn all commands

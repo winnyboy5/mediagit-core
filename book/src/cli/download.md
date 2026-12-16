@@ -1,11 +1,11 @@
-# mediagit download
+# takewhale download
 
 Download a single file from a remote repository by path.
 
 ## Synopsis
 
 ```bash
-mediagit download <REMOTE_PATH> [OPTIONS]
+takewhale download <REMOTE_PATH> [OPTIONS]
 ```
 
 ## Description
@@ -22,7 +22,7 @@ Two ways to invoke it:
 - **Full URL** (no local repository required): the first path segment after
   the host is treated as the repository name, and everything after it is the
   file path within that repository.
-- **Repo-relative path** (run inside a MediaGit repository): resolved
+- **Repo-relative path** (run inside a Takewhale repository): resolved
   against the repository's `origin` remote.
 
 ## Arguments
@@ -56,42 +56,42 @@ Suppress output.
 ### Download by full URL — no local repository needed
 
 ```bash
-$ mediagit download http://media-server.example.com/my-project/textures/rock.png
+$ takewhale download http://media-server.example.com/my-project/textures/rock.png
 ✔ Downloaded 'textures/rock.png' (2145839 bytes) to rock.png
 ```
 
 ### Download a specific ref
 
 ```bash
-$ mediagit download http://media-server.example.com/my-project/scene.blend --ref v1.2
+$ takewhale download http://media-server.example.com/my-project/scene.blend --ref v1.2
 ```
 
 ### Download to a specific path
 
 ```bash
-$ mediagit download http://media-server.example.com/my-project/scene.blend -o /tmp/scene.blend
+$ takewhale download http://media-server.example.com/my-project/scene.blend -o /tmp/scene.blend
 ```
 
 ### From inside a repository, relative to `origin`
 
 ```bash
 $ cd my-project
-$ mediagit download textures/rock.png
+$ takewhale download textures/rock.png
 ```
 
 ## Authentication
 
 In repo-relative mode, `download` resolves credentials exactly like
-`push`/`pull`/`fetch`/`clone`: the `MEDIAGIT_TOKEN` / `MEDIAGIT_API_KEY`
+`push`/`pull`/`fetch`/`clone`: the `TAKEWHALE_TOKEN` / `TAKEWHALE_API_KEY`
 environment variables first, then per-remote `config.toml`
 (`remotes.origin.token` / `.api_key`), then the OS keychain (skipped when
-`MEDIAGIT_NO_KEYRING` is set), then none.
+`TAKEWHALE_NO_KEYRING` is set), then none.
 
 In full-URL mode, credentials are attached **only if the typed URL's host
 matches one of the current repository's configured remotes** (scheme, host,
 and effective port). If there's no local repository, or none of its
 remotes' hosts match the typed URL, no credentials are attached at all —
-`MEDIAGIT_TOKEN` / `MEDIAGIT_API_KEY` are never sent to a host that isn't
+`TAKEWHALE_TOKEN` / `TAKEWHALE_API_KEY` are never sent to a host that isn't
 one of your own configured remotes. A notice is printed when this strips a
 credential that would otherwise have been sent.
 
@@ -120,6 +120,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit clone](./clone.md) - Clone a full repository
-- [mediagit pull](./pull.md) - Fetch and merge into a local repository
-- [mediagit fetch](./fetch.md) - Fetch remote changes without merging
+- [takewhale clone](./clone.md) - Clone a full repository
+- [takewhale pull](./pull.md) - Fetch and merge into a local repository
+- [takewhale fetch](./fetch.md) - Fetch remote changes without merging

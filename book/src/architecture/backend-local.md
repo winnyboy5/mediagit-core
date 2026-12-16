@@ -14,7 +14,7 @@ create_dirs = true
 ## Usage
 
 ```bash
-mediagit init
+takewhale init
 # Automatically uses local backend
 ```
 

@@ -41,25 +41,25 @@ describe('plainError', () => {
   })
 
   it('a CLI error with terminal instructions shows its lead sentence, not a generic line', () => {
-    const msg = 'cannot rename: a branch named "main" already exists.\n\nPick another name:\n\n  mediagit branch rename x y'
+    const msg = 'cannot rename: a branch named "main" already exists.\n\nPick another name:\n\n  takewhale branch rename x y'
     const v = plainError('error', msg)
     expect(v.text).toBe('Cannot rename: a branch named "main" already exists.')
     expect(v.details).toBe(msg)
   })
 
   it('a missing author identity asks for name and email', () => {
-    const v = plainError('author_missing', 'cannot commit: author identity is not configured.\n\nSet it once:\n\n  mediagit config set author.name "Your Name"')
+    const v = plainError('author_missing', 'cannot commit: author identity is not configured.\n\nSet it once:\n\n  takewhale config set author.name "Your Name"')
     expect(v.text).toMatch(/name and email/)
-    expect(v.text).not.toMatch(/mediagit config/)
-    expect(v.details).toContain('mediagit config set author.name')
+    expect(v.text).not.toMatch(/takewhale config/)
+    expect(v.details).toContain('takewhale config set author.name')
     expect(v.retry).toBe(false)
   })
 
   it('a 401 with a server reason shows the reason and the sign-in action, not the CLI hint', () => {
-    const v = plainError('not_signed_in', 'Invalid credentials. Sign in and try again (mediagit auth login <server>).')
+    const v = plainError('not_signed_in', 'Invalid credentials. Sign in and try again (takewhale auth login <server>).')
     expect(v.text).toBe('Invalid credentials. Sign in and try again.')
     expect(plainError('not_signed_in', 'Invalid credentials').text).toBe('Invalid credentials. Sign in and try again.')
-    expect(plainError('not_signed_in', 'You are not signed in, or your sign-in expired. Sign in and try again (mediagit auth login <server>).').text).toBe(
+    expect(plainError('not_signed_in', 'You are not signed in, or your sign-in expired. Sign in and try again (takewhale auth login <server>).').text).toBe(
       'You are not signed in, or your sign-in expired. Sign in and try again.',
     )
   })
@@ -140,7 +140,7 @@ describe('ErrorState actions follow the code and the raw text', () => {
     expect(w.text()).not.toContain('Retry')
   })
   it('a folder that is not a repository offers no Retry', () => {
-    const w = show('error', GENERIC, 'Not a mediagit repository (or any parent up to mount point)')
+    const w = show('error', GENERIC, 'Not a takewhale repository (or any parent up to mount point)')
     expect(w.text()).not.toContain('Retry')
   })
   it('permission_denied keeps Retry, as the table says', () => {

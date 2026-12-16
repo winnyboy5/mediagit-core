@@ -1,10 +1,10 @@
 # Building from Source
 
-Build MediaGit from source when:
+Build Takewhale from source when:
 
 - A pre-built binary is not available for your platform (e.g., Windows ARM64)
 - You want to build with custom feature flags
-- You are contributing to MediaGit development
+- You are contributing to Takewhale development
 - You need to cross-compile for a different target
 
 ## Prerequisites
@@ -54,18 +54,18 @@ Or install the full Visual Studio 2022.
 
 ```bash
 # Clone the repository
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 
 # Build release binaries
-cargo build --release --bin mediagit --bin mediagit-server
+cargo build --release --bin takewhale --bin takewhale-server
 ```
 
 Binaries are written to `target/release/`:
 
-- `target/release/mediagit` (Linux/macOS)
-- `target/release/mediagit.exe` (Windows)
-- `target/release/mediagit-server` / `mediagit-server.exe`
+- `target/release/takewhale` (Linux/macOS)
+- `target/release/takewhale.exe` (Windows)
+- `target/release/takewhale-server` / `takewhale-server.exe`
 
 Build time: 3–8 minutes on first build; incremental rebuilds are much faster.
 
@@ -77,12 +77,12 @@ Build time: 3–8 minutes on first build; incremental rebuilds are much faster.
 
 ```bash
 # Install to ~/.cargo/bin (already on PATH if you used rustup)
-cargo install --path crates/mediagit-cli --locked
-cargo install --path crates/mediagit-server --locked
+cargo install --path crates/takewhale-cli --locked
+cargo install --path crates/takewhale-server --locked
 
 # Or copy manually
-sudo cp target/release/mediagit /usr/local/bin/
-sudo cp target/release/mediagit-server /usr/local/bin/
+sudo cp target/release/takewhale /usr/local/bin/
+sudo cp target/release/takewhale-server /usr/local/bin/
 ```
 
 ### Windows
@@ -91,8 +91,8 @@ sudo cp target/release/mediagit-server /usr/local/bin/
 # Copy to a directory on your PATH
 $dest = "$env:USERPROFILE\bin"
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-Copy-Item "target\release\mediagit.exe" -Destination $dest
-Copy-Item "target\release\mediagit-server.exe" -Destination $dest
+Copy-Item "target\release\takewhale.exe" -Destination $dest
+Copy-Item "target\release\takewhale-server.exe" -Destination $dest
 
 # Add to PATH if not already present
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
@@ -107,8 +107,8 @@ if ($userPath -notlike "*$dest*") {
 ## Verify
 
 ```bash
-mediagit --version
-mediagit-server --version
+takewhale --version
+takewhale-server --version
 ```
 
 ---
@@ -127,7 +127,7 @@ Build:
 
 ```bash
 cross build --release --target aarch64-unknown-linux-gnu \
-  --bin mediagit --bin mediagit-server
+  --bin takewhale --bin takewhale-server
 ```
 
 ### macOS Apple Silicon (from macOS Intel)
@@ -135,7 +135,7 @@ cross build --release --target aarch64-unknown-linux-gnu \
 ```bash
 rustup target add aarch64-apple-darwin
 cargo build --release --target aarch64-apple-darwin \
-  --bin mediagit --bin mediagit-server
+  --bin takewhale --bin takewhale-server
 ```
 
 ### macOS Intel (from macOS Apple Silicon)
@@ -143,7 +143,7 @@ cargo build --release --target aarch64-apple-darwin \
 ```bash
 rustup target add x86_64-apple-darwin
 cargo build --release --target x86_64-apple-darwin \
-  --bin mediagit --bin mediagit-server
+  --bin takewhale --bin takewhale-server
 ```
 
 ### Windows x64 (from Linux)
@@ -155,7 +155,7 @@ On Windows:
 ```bash
 rustup target add x86_64-pc-windows-msvc
 cargo build --release --target x86_64-pc-windows-msvc \
-  --bin mediagit --bin mediagit-server
+  --bin takewhale --bin takewhale-server
 ```
 
 ### Windows ARM64
@@ -166,7 +166,7 @@ See [Windows ARM64 Installation](./windows-arm64.md).
 
 ## Checking MSRV
 
-MediaGit's Minimum Supported Rust Version (MSRV) is **1.97**. Verify compatibility:
+Takewhale's Minimum Supported Rust Version (MSRV) is **1.97**. Verify compatibility:
 
 ```bash
 cargo +1.97 check --workspace --all-features
@@ -197,7 +197,7 @@ AWS_SECRET_ACCESS_KEY=minioadmin \
 AWS_ENDPOINT_URL=http://localhost:9000 \
 AWS_REGION=us-east-1 \
 AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://localhost:10000/devstoreaccount1;" \
-cargo test --ignored -p mediagit-storage -p mediagit-server
+cargo test --ignored -p takewhale-storage -p takewhale-server
 
 docker compose -f docker-compose.test.yml down -v
 ```
@@ -210,8 +210,8 @@ Building on a Windows NTFS filesystem (e.g., `/mnt/d/...`) from WSL2 can cause C
 
 ```bash
 # Clone to WSL2 filesystem
-git clone ... ~/projects/mediagit-core
-cd ~/projects/mediagit-core
+git clone ... ~/projects/takewhale-core
+cd ~/projects/takewhale-core
 cargo build --release
 ```
 

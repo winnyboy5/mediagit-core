@@ -1,11 +1,11 @@
 # Demo video runner: Playwright drives the real release desktop app (ui/tests/e2e/demo),
 # one clip per chapter, then cloud cleanup, Silo wipe and stitch. ASCII-only, PS 5.1.
 #   -Chapters "01,07"   only these chapters (default: all)
-# Output: D:\own\saas\qa-live\demo\NN-slug.mp4 and mediagit-demo.mp4.
+# Output: D:\own\saas\qa-live\demo\NN-slug.mp4 and takewhale-demo.mp4.
 # Exit: 0 ok; 1 playwright failed; 3 cloud or Silo cleanup failed; 4 stitch failed; 73 bad -Chapters.
 # Teardown (demo-setup.ts) stops only the processes this run recorded. The cloud cleaner
-# refuses while ANY mediagit process runs, so a user session left open fails the run (exit 3).
-# Silo wipe: objects under mediagit-qa-suite/demo-video-silo/ on :9000, nothing else. Creds from
+# refuses while ANY takewhale process runs, so a user session left open fails the run (exit 3).
+# Silo wipe: objects under takewhale-qa-suite/demo-video-silo/ on :9000, nothing else. Creds from
 # MG_DEMO_SILO_KEY / MG_DEMO_SILO_SECRET, else the local-only dev pair S-13 uses (read from its
 # spec at run time, never printed). Skipped with a warning when :9000 is down.
 # Cloud variables come from campaign_env.ps1 unless MG_DEMO_NO_ENV is set.
@@ -45,7 +45,7 @@ function Wipe-Silo {
   }
   if (-not $key -or -not $secret) { Say "Silo wipe FAILED: no credentials (set MG_DEMO_SILO_KEY / MG_DEMO_SILO_SECRET)"; return $false }
   $env:MC_HOST_s = "http://${key}:${secret}@127.0.0.1:9000"
-  $target = "s/mediagit-qa-suite/demo-video-silo/"
+  $target = "s/takewhale-qa-suite/demo-video-silo/"
   try {
     & $mcli rm --recursive --force $target *> $null
     $left = @(& $mcli ls --recursive $target 2> $null | Where-Object { $_ }).Count

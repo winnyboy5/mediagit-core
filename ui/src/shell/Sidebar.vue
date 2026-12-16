@@ -74,7 +74,7 @@ const onHub = (h: Hub) => inHub(route.path, h)
 
 <template>
   <nav class="side" aria-label="Main">
-    <div class="brand"><img :src="logo" alt="" width="22" height="22" /><span>MediaGit</span></div>
+    <div class="brand"><img :src="logo" alt="" width="22" height="22" /><span>Takewhale</span></div>
 
     <DropdownMenu :items="menu" @select="onMenu">
       <button type="button" class="switch" data-testid="repo-switcher">

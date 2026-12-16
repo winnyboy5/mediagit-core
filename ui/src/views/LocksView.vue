@@ -117,7 +117,7 @@ function askForce(l: LockReport) {
     <div v-else-if="!shown.length" class="pad">
       <EmptyState
         :title="filter === 'mine' ? 'You have no locks' : 'Nobody else has locks'"
-        :description="filter === 'mine' && !locks.names.length ? 'Sign in or set your name in Settings so MediaGit knows which locks are yours.' : 'Choose All to see every lock.'"
+        :description="filter === 'mine' && !locks.names.length ? 'Sign in or set your name in Settings so Takewhale knows which locks are yours.' : 'Choose All to see every lock.'"
       />
     </div>
 

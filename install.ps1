@@ -1,17 +1,17 @@
-# MediaGit Installation Script for Windows PowerShell
-# Usage: iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.ps1 | iex
+# Takewhale Installation Script for Windows PowerShell
+# Usage: iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.ps1 | iex
 
 param(
     [string]$Version = "latest",
-    [string]$InstallDir = "$env:LOCALAPPDATA\MediaGit\bin"
+    [string]$InstallDir = "$env:LOCALAPPDATA\Takewhale\bin"
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$Repo = "winnyboy5/mediagit-core"
+$Repo = "winnyboy5/takewhale-core"
 
-Write-Host "MediaGit Installation Script" -ForegroundColor Green
+Write-Host "Takewhale Installation Script" -ForegroundColor Green
 Write-Host "==============================" -ForegroundColor Green
 Write-Host ""
 
@@ -53,7 +53,7 @@ if ($Version -eq "latest") {
     }
 }
 
-$Archive = "mediagit-${Version}-${Arch}-windows.zip"
+$Archive = "takewhale-${Version}-${Arch}-windows.zip"
 $Url = "https://github.com/${Repo}/releases/download/v${Version}/${Archive}"
 
 Write-Host "Version: ${Version}" -ForegroundColor Cyan
@@ -66,7 +66,7 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
 # Download archive
 $TempZip = Join-Path $env:TEMP $Archive
-Write-Host "Downloading MediaGit ${Version}..." -ForegroundColor Cyan
+Write-Host "Downloading Takewhale ${Version}..." -ForegroundColor Cyan
 try {
     Invoke-WebRequest -Uri $Url -OutFile $TempZip -UseBasicParsing
 }
@@ -103,20 +103,20 @@ if ($UserPath -notlike "*$InstallDir*") {
 
 # Verify installation
 Write-Host ""
-Write-Host "✓ MediaGit installed successfully!" -ForegroundColor Green
+Write-Host "✓ Takewhale installed successfully!" -ForegroundColor Green
 Write-Host ""
 
-$MediaGitPath = Join-Path $InstallDir "mediagit.exe"
-if (Test-Path $MediaGitPath) {
+$TakewhalePath = Join-Path $InstallDir "takewhale.exe"
+if (Test-Path $TakewhalePath) {
     Write-Host "Installed version:" -ForegroundColor Cyan
-    & $MediaGitPath --version
+    & $TakewhalePath --version
     Write-Host ""
     Write-Host "Get started with:" -ForegroundColor Cyan
-    Write-Host "  mediagit init          # Initialize a new repository"
-    Write-Host "  mediagit --help        # Show all commands"
+    Write-Host "  takewhale init          # Initialize a new repository"
+    Write-Host "  takewhale --help        # Show all commands"
     Write-Host ""
-    Write-Host "Documentation: https://winnyboy5.github.io/mediagit-core" -ForegroundColor Cyan
+    Write-Host "Documentation: https://winnyboy5.github.io/takewhale-core" -ForegroundColor Cyan
 }
 else {
-    Write-Host "Warning: mediagit.exe not found at ${MediaGitPath}" -ForegroundColor Yellow
+    Write-Host "Warning: takewhale.exe not found at ${TakewhalePath}" -ForegroundColor Yellow
 }

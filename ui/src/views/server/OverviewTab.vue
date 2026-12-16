@@ -74,7 +74,7 @@ const STATE = {
       <template v-else-if="server.isNew">
         <EmptyState
           title="Run a server on this computer"
-          description="Share projects with your team from here. MediaGit sets up a private server and its first admin account. Only this computer can reach it until you say otherwise."
+          description="Share projects with your team from here. Takewhale sets up a private server and its first admin account. Only this computer can reach it until you say otherwise."
         >
           <template #icon><Server :size="28" aria-hidden="true" /></template>
           <Button variant="primary" :disabled="server.atLimit" @click="emit('new')"
@@ -98,7 +98,7 @@ const STATE = {
             <span class="dot" aria-hidden="true" />{{ STATE[l.state] }}
           </p>
           <p v-if="l.state === 'elsewhere'" class="muted">
-            Another MediaGit server is already answering on port {{ l.port }}.
+            Another Takewhale server is already answering on port {{ l.port }}.
             This app did not start it, so it will not stop it.
           </p>
           <dl class="kv">

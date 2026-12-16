@@ -130,7 +130,7 @@ onMounted(async () => {
     <Select v-model="chosen" label="Server" :options="options" data-testid="picker-server" />
 
     <template v-if="chosen === TYPE">
-      <TextField v-model="typed" :label="typedLabel ?? 'Address'" placeholder="https://mediagit.studio.example/hero-film" :error="typedError" mono />
+      <TextField v-model="typed" :label="typedLabel ?? 'Address'" placeholder="https://takewhale.studio.example/hero-film" :error="typedError" mono />
     </template>
 
     <template v-else>
