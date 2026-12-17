@@ -1667,7 +1667,10 @@ struct PackIndexLine {
     compressed_hash: Option<String>,
 }
 
-/// Scan local JSONL manifest files for a repo and populate pack_index.
+/// Scan local JSONL manifest files for a repo and merge them into pack_index.
+///
+/// Entries already in memory win over the scanned ones (#113): they were
+/// written under the lock after the disk copy this scan read.
 async fn load_jsonl_index(
     state: &AppState,
     repo: &str,
@@ -1732,8 +1735,16 @@ async fn load_jsonl_index(
         }
     }
 
+    // Merge, never replace (#113). The scan above runs without the lock, so a
+    // concurrent `complete_pack` may already have registered a pack for this
+    // repo; swapping the scanned map in whole would drop that pack until the
+    // next restart. An entry already in memory is at least as fresh as the
+    // disk copy we read, so it wins.
     let mut idx = state.pack_index.write().await;
-    idx.insert(repo.to_string(), repo_entries);
+    let repo_idx = idx.entry(repo.to_string()).or_default();
+    for (chunk_oid, loc) in repo_entries {
+        repo_idx.entry(chunk_oid).or_insert(loc);
+    }
     Ok(())
 }
 
@@ -2192,6 +2203,94 @@ mod tests {
             "only the .jsonl entry should be indexed; the .pending sibling must be silently ignored"
         );
         assert!(repo_idx.contains_key("c1"));
+    }
+
+    /// #113: a pack that `complete_pack` registers while `load_jsonl_index` is
+    /// scanning must survive the scan. The scan runs without the lock, so the
+    /// in-memory map can gain entries (and even the repo key) before the scan
+    /// finishes; the scan result has to be merged in, never swapped in whole.
+    #[tokio::test]
+    async fn load_jsonl_index_keeps_entries_registered_during_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_path = tmp.path().join("repo1");
+        let shard_dir = repo_path.join(".takewhale").join("packs").join("aa");
+        tokio::fs::create_dir_all(&shard_dir).await.unwrap();
+        tokio::fs::write(
+            shard_dir.join("aabbcc1122.jsonl"),
+            "{\"chunk_oid\":\"on_disk\",\"pack_oid\":\"aabbcc1122\",\"offset\":0,\"length\":10}\n",
+        )
+        .await
+        .unwrap();
+
+        let state = AppState::new(tmp.path().to_path_buf());
+        // What a concurrent `complete_pack` leaves behind mid-scan: the repo
+        // key plus its own pack's entries, already in memory.
+        {
+            let mut idx = state.pack_index.write().await;
+            idx.entry("repo1".to_string()).or_default().insert(
+                "fresh".to_string(),
+                PackLoc {
+                    pack_oid: "ffee001122".to_string(),
+                    offset: 5,
+                    length: 7,
+                    compressed_hash: None,
+                },
+            );
+        }
+
+        load_jsonl_index(&state, "repo1", &repo_path).await.unwrap();
+
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get("repo1").expect("repo entry must exist");
+        assert!(
+            repo_idx.contains_key("on_disk"),
+            "scanned entry must be indexed"
+        );
+        let fresh = repo_idx
+            .get("fresh")
+            .expect("entry registered during the scan must survive it");
+        assert_eq!(fresh.pack_oid, "ffee001122");
+        assert_eq!((fresh.offset, fresh.length), (5, 7));
+    }
+
+    /// #113: when the same chunk is both in memory and in a manifest on disk,
+    /// the in-memory location is the fresher one and must not be overwritten.
+    #[tokio::test]
+    async fn load_jsonl_index_keeps_in_memory_location_over_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_path = tmp.path().join("repo1");
+        let shard_dir = repo_path.join(".takewhale").join("packs").join("aa");
+        tokio::fs::create_dir_all(&shard_dir).await.unwrap();
+        tokio::fs::write(
+            shard_dir.join("aabbcc1122.jsonl"),
+            "{\"chunk_oid\":\"shared\",\"pack_oid\":\"aabbcc1122\",\"offset\":0,\"length\":10}\n",
+        )
+        .await
+        .unwrap();
+
+        let state = AppState::new(tmp.path().to_path_buf());
+        {
+            let mut idx = state.pack_index.write().await;
+            idx.entry("repo1".to_string()).or_default().insert(
+                "shared".to_string(),
+                PackLoc {
+                    pack_oid: "ffee001122".to_string(),
+                    offset: 40,
+                    length: 9,
+                    compressed_hash: None,
+                },
+            );
+        }
+
+        load_jsonl_index(&state, "repo1", &repo_path).await.unwrap();
+
+        let idx = state.pack_index.read().await;
+        let loc = idx
+            .get("repo1")
+            .and_then(|m| m.get("shared"))
+            .expect("shared chunk must stay indexed");
+        assert_eq!(loc.pack_oid, "ffee001122", "in-memory location must win");
+        assert_eq!((loc.offset, loc.length), (40, 9));
     }
 
     fn gcs_storage_config(prefix: &str) -> takewhale_config::GCSStorage {

@@ -2790,6 +2790,16 @@ pub async fn complete_pack(
             }
         }
     }
+    // Cold index (#113): readers lazy-load a repo's manifests only while the
+    // repo has no key in `pack_index`. If this push is the first thing to touch
+    // the repo since boot, the `or_default()` below would create that key
+    // holding only this pack, and every older pack on disk would stay hidden
+    // until a restart. Load first; it takes the lock itself, so it must run
+    // before we take it below. Its merge keeps anything registered meanwhile.
+    let is_cold = !state.pack_index.read().await.contains_key(&repo);
+    if is_cold {
+        load_jsonl_index(&state, &repo, &repo_path).await?;
+    }
     // Hold write lock for both JSONL write and in-memory update so concurrent
     // complete_pack calls don't interleave their appends (F9 concurrency guard).
     // The unverified-set registration happens under this SAME lock so it can
@@ -3268,6 +3278,60 @@ mod complete_pack_content_verification_tests {
         let state =
             Arc::new(AppState::new(tmp.path().to_path_buf()).with_verify_chunks_on_complete(true));
         (tmp, state, repo_path)
+    }
+
+    /// #113, other half: after a restart the in-memory index is empty, and the
+    /// readers only lazy-load a repo's manifests when the repo has no key at
+    /// all. If a push's `complete_pack` is the first thing to touch the repo, it
+    /// must not create that key holding only the new pack: every older pack on
+    /// disk would then stay invisible until the next restart.
+    #[tokio::test]
+    async fn complete_pack_on_cold_index_keeps_older_packs_visible() {
+        let repo = "test-repo".to_string();
+        let (_tmp, state, repo_path) = setup(&repo).await;
+        // An older pack's manifest, written before the "restart".
+        let old_shard = repo_path.join(".takewhale").join("packs").join("11");
+        tokio::fs::create_dir_all(&old_shard).await.unwrap();
+        tokio::fs::write(
+            old_shard.join("1122334455.jsonl"),
+            "{\"chunk_oid\":\"older_chunk\",\"pack_oid\":\"1122334455\",\"offset\":0,\"length\":10}\n",
+        )
+        .await
+        .unwrap();
+
+        let storage = get_or_init_storage(&state, &repo_path)
+            .await
+            .expect("storage");
+        let fixture = build_valid_pack();
+        let new_chunk = fixture.manifest[0].chunk_oid.clone();
+        let pack_oid = "aabbccddee";
+        storage
+            .put(&format!("packs/{pack_oid}"), &fixture.pack_bytes)
+            .await
+            .expect("put pack");
+        let req = CompletePackRequest {
+            pack_oid: pack_oid.to_string(),
+            manifest: fixture.manifest,
+        };
+        complete_pack(
+            Path(repo.clone()),
+            State(Arc::clone(&state)),
+            None,
+            Json(req),
+        )
+        .await
+        .expect("valid pack must be accepted");
+
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).expect("repo entry must exist");
+        assert!(
+            repo_idx.contains_key(&new_chunk),
+            "new pack must be indexed"
+        );
+        assert!(
+            repo_idx.contains_key("older_chunk"),
+            "packs already on disk must stay visible after a cold complete_pack"
+        );
     }
 
     #[tokio::test]
