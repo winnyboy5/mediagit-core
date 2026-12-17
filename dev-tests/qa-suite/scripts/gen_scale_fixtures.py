@@ -1,7 +1,7 @@
 """Generate the SCALE-tier many-small-files corpus for Takewhale phase 10.
 
 Produces (fixtures-synthetic/scale/manyfiles/):
-  A nested tree of MG_QA_FILECOUNT seeded files (default 10000), 0.5-8 KB each,
+  A nested tree of TW_QA_FILECOUNT seeded files (default 10000), 0.5-8 KB each,
   split PER_DIR files per leaf directory. Exercises index / tree-diff / staging at
   file-COUNT scale (the axis the size-only STRESS tier never touched).
 
@@ -21,10 +21,10 @@ import hashlib
 import numpy as np
 
 OUT = os.path.join(
-    os.environ.get("MG_QA_FIXTURES", os.path.join(os.path.dirname(__file__), "..", "fixtures-synthetic")),
+    os.environ.get("TW_QA_FIXTURES", os.path.join(os.path.dirname(__file__), "..", "fixtures-synthetic")),
     "scale", "manyfiles",
 )
-FILECOUNT = max(1, int(os.environ.get("MG_QA_FILECOUNT", "10000")))
+FILECOUNT = max(1, int(os.environ.get("TW_QA_FILECOUNT", "10000")))
 PER_DIR = 200
 
 # Fixed shared block (~2 KB) reused by every 7th file -> count-scale dedup opportunity.

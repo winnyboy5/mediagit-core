@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const withRecent = { 'mg.recent': RECENT }
+const withRecent = { 'tw.recent': RECENT }
 
 test.describe('Welcome', () => {
   test('renders actions, recent list and footer without app chrome; no axe violations', async ({ page }) => {
@@ -211,7 +211,7 @@ test.describe('Clone dialog', () => {
 test('with a repository open, the repo menu opens the clone dialog in place', async ({ page }) => {
   await mockIpc(page, {
     commands: healthy({ branch_list: fixture('branches') }),
-    storage: { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT },
+    storage: { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT },
   })
   await page.goto('/#/changes', { waitUntil: 'domcontentloaded' })
   await page.getByTestId('repo-switcher').click()

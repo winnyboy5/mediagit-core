@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { CORPUS, WORK, launchApp, quitApp, waitFor } from './env'
 import { Recorder, closeTerm, workDir } from './rec'
-import { dialogText, flat, go, openRepo, rowMenu, sampleProgress, store, toWelcome, visibleErrors, type ProgressSample } from './gui'
+import { dialogText, dismissToasts, flat, go, openRepo, rowMenu, sampleProgress, store, toWelcome, visibleErrors, type ProgressSample } from './gui'
 import { copyCorpus, corpusHash, hashCompare, intCheck } from './integrity'
 import { startServer, type LocalServer } from './server'
 
@@ -89,7 +89,7 @@ async function selectServer(page: Page, name: string) {
   await page.getByRole('option', { name, exact: true }).click(); await page.waitForTimeout(1200)
 }
 async function newServer(page: Page, name: string) {
-  await go(page, 'team/server'); await page.waitForTimeout(2000)
+  await go(page, 'team/server'); await page.waitForTimeout(2000); await dismissToasts(page)
   await page.getByRole('button', { name: /Add server/ }).click(); await page.waitForTimeout(300)
   await page.getByRole('menuitem', { name: /^New local server/ }).click()
   const dlg = page.getByRole('dialog', { name: 'New local server' })
@@ -386,7 +386,7 @@ test('G-01e Two app-managed local servers: chip per repository, Start prompt, re
     await a.cli('remote', 'add', 'origin', `${base(S1)}/${nameA}`)
     await b.cli('remote', 'add', 'origin', `${base(S2)}/${nameB}`)
     // Make sure the Start prompt is asked (the choice "without asking" is kept in the browser storage and read at load).
-    await page.evaluate(() => localStorage.setItem('mg.autoStartLocal', 'false'))
+    await page.evaluate(() => localStorage.setItem('tw.autoStartLocal', 'false'))
 
     await rec.step('Open A: chip names server 1; publish it', async () => { await open(page, a.repo, 'branches/sync'); await chipIs(page, /G01 One/) })
     rec.check(/G01 One/.test(await chipText(page)) && !/G01 Two/.test(await chipText(page)), `repo A: the chip says ${S1}`, await chipText(page))

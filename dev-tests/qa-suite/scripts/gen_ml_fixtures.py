@@ -17,13 +17,13 @@ import pyarrow.parquet as pq
 import onnx
 from onnx import helper, numpy_helper, TensorProto
 
-OUT = os.path.join(os.environ.get("MG_QA_FIXTURES", os.path.join(os.path.dirname(__file__), "..", "fixtures-synthetic")), "ml")
+OUT = os.path.join(os.environ.get("TW_QA_FIXTURES", os.path.join(os.path.dirname(__file__), "..", "fixtures-synthetic")), "ml")
 os.makedirs(OUT, exist_ok=True)
 
 MB = 1024 * 1024
-# MG_QA_SCALE multiplies the synthetic tensor/dataset sizes (SCALE tier, phase 10).
+# TW_QA_SCALE multiplies the synthetic tensor/dataset sizes (SCALE tier, phase 10).
 # Default 1 keeps the STANDARD/STRESS sizes exactly as before.
-SCALE = max(1, int(os.environ.get("MG_QA_SCALE", "1")))
+SCALE = max(1, int(os.environ.get("TW_QA_SCALE", "1")))
 
 
 def p(name):

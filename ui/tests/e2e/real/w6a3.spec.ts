@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { attach, mg, openRecent, stubPicker, tmp, type Ctx } from './bugs'
+import { attach, tw, openRecent, stubPicker, tmp, type Ctx } from './bugs'
 
 // Wave 6 / 6A3, real app. Held with `test.fixme` until a release build with these fixes exists
 // (the app under test is the built binary). Remove `.fixme` per test once it has run green.
@@ -12,10 +12,10 @@ test.afterAll(async () => { await c?.browser.close().catch(() => {}) })
 function repoWith(tag: string) {
   const repo = join(tmp(tag), `${tag}-film`)
   mkdirSync(repo, { recursive: true })
-  mg(c.st, repo, ['init'])
+  tw(c.st, repo, ['init'])
   writeFileSync(join(repo, 'a.txt'), 'one\n')
-  mg(c.st, repo, ['add', '.'])
-  mg(c.st, repo, ['commit', '-m', 'one'])
+  tw(c.st, repo, ['add', '.'])
+  tw(c.st, repo, ['commit', '-m', 'one'])
   return repo
 }
 
@@ -44,7 +44,7 @@ test.fixme('BUG-017: Discard lists the files and names the new one it deletes', 
   const { page } = c
   const repo = repoWith('bug017')
   writeFileSync(join(repo, 'new-included.txt'), 'new\n')
-  mg(c.st, repo, ['add', 'new-included.txt'])
+  tw(c.st, repo, ['add', 'new-included.txt'])
   writeFileSync(join(repo, 'a.txt'), 'edited\n')
   await openRecent(page, repo, 'bug017-film')
   await page.getByRole('button', { name: 'More actions' }).click()
@@ -63,7 +63,7 @@ test.fixme('BUG-038: Cancel staging leaves the repository clean and a second Inc
   await page.getByRole('button', { name: 'Include all', exact: true }).click()
   await page.getByRole('button', { name: 'Cancel staging' }).click()
   await expect(page.getByTestId('preview-note')).toContainText('Stopped')
-  expect(mg(c.st, repo, ['fsck'])).toContain('PERFECT')
+  expect(tw(c.st, repo, ['fsck'])).toContain('PERFECT')
   await page.getByRole('button', { name: 'Include all', exact: true }).click()
   await expect(page.getByTestId('changes-summary')).toBeVisible()
 })

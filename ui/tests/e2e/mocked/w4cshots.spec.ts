@@ -8,7 +8,7 @@ import { openSection } from './nav'
 test.skip(!process.env.SHOTS, 'screenshots only on demand')
 test.use({ viewport: { width: 1440, height: 900 } })
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('tree') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('tree') }
 // ls-files leaves ignored files out unless asked.
 const LS = `(a) => ({ files: ${JSON.stringify(fixture<{ files: unknown[] }>('lsfiles_populated').files)}.filter((f) => a.ignored || f.status !== 'ignored') })`
 const SECTIONS = [

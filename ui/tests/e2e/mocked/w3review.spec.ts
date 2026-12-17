@@ -3,7 +3,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 
 // W3 design-review fixes: lock state, error branches, danger/tones, density, wording.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const NEEDS = `() => { throw { code: 'needs_input', message: 'passphrase needed' } }`
 
 async function boot(page: Page, route: string, o: { commands?: Record<string, unknown>; handlers?: Record<string, string> } = {}) {

@@ -8,10 +8,10 @@ pass/fail verdict with cleanup. It is not part of CI; run it deliberately with `
 
 - Release build, newest first: `pnpm --dir ui build`, then
   `cargo build --release -p takewhale-cli -p takewhale-server -p takewhale-desktop`.
-  Global setup refuses binaries or `ui/dist` older than the last product commit (`MG_QA_ALLOW_STALE=1` overrides).
-- The `test-files/` corpus (gitignored; or point `MG_QA_TESTFILES` at it). `ffmpeg` on PATH for the MP4 and contact sheet.
-- S-13 only: a native Silo/MinIO on `127.0.0.1:9000` with bucket `takewhale-qa-suite`, and `MG_QA_MCLI` pointing at its `mcli.exe`.
-  Without `MG_QA_MCLI` S-13 records `SKIP` with a reason (not a failure).
+  Global setup refuses binaries or `ui/dist` older than the last product commit (`TW_QA_ALLOW_STALE=1` overrides).
+- The `test-files/` corpus (gitignored; or point `TW_QA_TESTFILES` at it). `ffmpeg` on PATH for the MP4 and contact sheet.
+- S-13 only: a native Silo/MinIO on `127.0.0.1:9000` with bucket `takewhale-qa-suite`, and `TW_QA_MCLI` pointing at its `mcli.exe`.
+  Without `TW_QA_MCLI` S-13 records `SKIP` with a reason (not a failure).
 - Cloud cases: credentials come from `dev-tests/qa-suite/scripts/campaign_env.ps1` (dot-sourced by the runner; never printed).
 
 ## Run
@@ -42,14 +42,14 @@ contact sheet and MP4 are still for a human to look at.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `MG_QA_ROOT` | results root; its folder name must end in `qa-live` (the runner only ever wipes `<root>\work`) | `<repo>\..\qa-live` |
-| `MG_QA_DAY` | run id = results subfolder. The runner sets it; the in-code default (`run-YYYYMMDD-HHMMSS`) is for ad-hoc `playwright test` runs only, because globalSetup and workers are separate processes | generated |
-| `MG_QA_TESTFILES` | media corpus (same variable as `dev-tests/qa-suite/config.ps1`) | `<repo>\test-files` |
-| `MG_QA_MCLI` | Silo/MinIO `mcli.exe` for S-13 | unset (S-13 SKIPs) |
-| `MG_QA_PROFILE` | cargo profile folder under `target\` | `release` |
-| `MG_QA_CLI` / `MG_QA_SERVER` / `MG_QA_DESKTOP` | explicit binary paths | `target\<profile>\...` |
-| `MG_QA_CDP_PORT` | WebView2 remote-debugging port | `9333` |
-| `MG_QA_NO_APP`, `MG_QA_KEEP_APP`, `MG_QA_ALLOW_STALE`, `MG_QA_UI` | skip the app / keep it after / skip the stale-build gate / use vite dev | off |
+| `TW_QA_ROOT` | results root; its folder name must end in `qa-live` (the runner only ever wipes `<root>\work`) | `<repo>\..\qa-live` |
+| `TW_QA_DAY` | run id = results subfolder. The runner sets it; the in-code default (`run-YYYYMMDD-HHMMSS`) is for ad-hoc `playwright test` runs only, because globalSetup and workers are separate processes | generated |
+| `TW_QA_TESTFILES` | media corpus (same variable as `dev-tests/qa-suite/config.ps1`) | `<repo>\test-files` |
+| `TW_QA_MCLI` | Silo/MinIO `mcli.exe` for S-13 | unset (S-13 SKIPs) |
+| `TW_QA_PROFILE` | cargo profile folder under `target\` | `release` |
+| `TW_QA_CLI` / `TW_QA_SERVER` / `TW_QA_DESKTOP` | explicit binary paths | `target\<profile>\...` |
+| `TW_QA_CDP_PORT` | WebView2 remote-debugging port | `9333` |
+| `TW_QA_NO_APP`, `TW_QA_KEEP_APP`, `TW_QA_ALLOW_STALE`, `TW_QA_UI` | skip the app / keep it after / skip the stale-build gate / use vite dev | off |
 
 ## What cleanup deletes, and what it keeps
 

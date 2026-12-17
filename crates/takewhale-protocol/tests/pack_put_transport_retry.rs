@@ -123,7 +123,7 @@ async fn a_dropped_connection_on_a_pack_put_is_retried() {
     let puts = Arc::new(AtomicUsize::new(0));
     let server = tokio::spawn(serve(listener, addr.clone(), 2, Arc::clone(&puts)));
 
-    let tmp = std::env::temp_dir().join(format!("mg-packxport-{}.tmp", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("tw-packxport-{}.tmp", std::process::id()));
 
     takewhale_protocol::ensure_crypto_provider();
     let http = reqwest::Client::builder().build().unwrap();
@@ -192,7 +192,7 @@ async fn transport_retries_are_bounded() {
     let puts = Arc::new(AtomicUsize::new(0));
     let server = tokio::spawn(serve(listener, addr.clone(), usize::MAX, Arc::clone(&puts)));
 
-    let tmp = std::env::temp_dir().join(format!("mg-packxport-bound-{}.tmp", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("tw-packxport-bound-{}.tmp", std::process::id()));
 
     takewhale_protocol::ensure_crypto_provider();
     let http = reqwest::Client::builder().build().unwrap();

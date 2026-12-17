@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const OUT = process.argv[2] ?? process.env.MG_DEMO_OUT ?? 'D:\\own\\saas\\qa-live\\demo'
+const OUT = process.argv[2] ?? process.env.TW_DEMO_OUT ?? 'D:\\own\\saas\\qa-live\\demo'
 const NL = String.fromCharCode(10)
 const run =(cmd, args) => execFileSync(cmd, args, { cwd: OUT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 

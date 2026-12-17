@@ -306,7 +306,7 @@ figure (medians), CDC seed `20260716`, grace period set to `0` so the space is
 freed in the same run. Each chain is the successive versions of one file, added
 and committed in order, pushed to a local server, then `gc --repack`. "Before"
 is the build without this feature. Every version was restored from the repository
-and from a clone and matched its original byte for byte, and `fsck --full` and
+and from a clone and matched its original byte for byte, and a full `fsck` and
 `verify` passed.
 
 | Chain | Versions | Store, before | Store, after | Saved |

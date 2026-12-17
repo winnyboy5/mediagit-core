@@ -25,8 +25,8 @@
 //!
 //!   cargo test -p takewhale-cli --test keychain_latency_probe -- --ignored --nocapture
 //!
-//! MG_KEYCHAIN_PROBE_ITERS  iterations per thread (default 200)
-//! MG_KEYCHAIN_PROBE_THREADS concurrent threads (default 8)
+//! TW_KEYCHAIN_PROBE_ITERS  iterations per thread (default 200)
+//! TW_KEYCHAIN_PROBE_THREADS concurrent threads (default 8)
 
 use std::time::{Duration, Instant};
 
@@ -67,8 +67,8 @@ fn summarize(label: &str, mut samples: Vec<Duration>) {
 #[test]
 #[ignore = "measurement against the real OS keychain; run explicitly"]
 fn keychain_read_latency_serial_and_concurrent() {
-    let iters = env_usize("MG_KEYCHAIN_PROBE_ITERS", 200);
-    let threads = env_usize("MG_KEYCHAIN_PROBE_THREADS", 8);
+    let iters = env_usize("TW_KEYCHAIN_PROBE_ITERS", 200);
+    let threads = env_usize("TW_KEYCHAIN_PROBE_THREADS", 8);
 
     // Serial baseline first: whatever concurrency does, it has to be read
     // against the uncontended cost, not against zero.

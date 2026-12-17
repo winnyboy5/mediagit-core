@@ -61,14 +61,14 @@ try {
   # needs, and C1's first push creates 'main' on the bare repo.
   $work = Join-Path $QA.Work "creds-$($QA.RunId)"
   if (Test-Path $work) { Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue }
-  $init = Invoke-MG $null @("init", $work) $Phase
+  $init = Invoke-TW $null @("init", $work) $Phase
   if ($init.Exit -ne 0) { throw "SKIP: seed init failed (exit=$($init.Exit))" }
-  $radd = Invoke-MG $work @("remote", "add", "origin", $srv.Url) $Phase
+  $radd = Invoke-TW $work @("remote", "add", "origin", $srv.Url) $Phase
   if ($radd.Exit -ne 0) { throw "SKIP: seed remote add failed (exit=$($radd.Exit))" }
 
   # ---- C1-config-beats-keychain ----
   # 1) Cache a BAD token in the keychain via `auth login --token` (keychain tier).
-  Invoke-MG $work @("auth", "login", "--server", $base, "--token", "bad-stale-token-xyz") $Phase | Out-Null
+  Invoke-TW $work @("auth", "login", "--server", $base, "--token", "bad-stale-token-xyz") $Phase | Out-Null
   # 2) Write a GOOD token explicitly into remotes.origin.token in config.
   $cfgPath = Join-Path $work ".takewhale\config.toml"
   $cfg = Get-Content $cfgPath -Raw
@@ -81,14 +81,14 @@ try {
   Set-Content $cfgPath $cfg -Encoding Ascii
   # 3) With NO env var, push must succeed - config token beats the stale keychain.
   Set-Content (Join-Path $work "c1.txt") "c1" -Encoding Ascii
-  Invoke-MG $work @("add", "c1.txt") $Phase | Out-Null
-  Invoke-MG $work @("commit", "-m", "c1") $Phase | Out-Null
-  $push = Invoke-MG $work @("push", "origin") $Phase -TimeoutSec 600
+  Invoke-TW $work @("add", "c1.txt") $Phase | Out-Null
+  Invoke-TW $work @("commit", "-m", "c1") $Phase | Out-Null
+  $push = Invoke-TW $work @("push", "origin") $Phase -TimeoutSec 600
   Rec "C1-config-beats-keychain" ($push.Exit -eq 0) `
     "push-with-config-token-over-stale-keychain=$($push.Exit -eq 0) (exit=$($push.Exit))"
 
   # ---- C2-status-tier ----
-  $st = Invoke-MG $work @("auth", "status", "--server", $base) $Phase
+  $st = Invoke-TW $work @("auth", "status", "--server", $base) $Phase
   # C1 just proved config beats the keychain in this exact state, so status must
   # name CONFIG. Accepting any tier word meant a status command that always
   # printed "env" passed a test about tier precedence.
@@ -105,7 +105,7 @@ try {
   Stop-QaServer $srv
   # Clear any keychain entries this phase created (origin-keyed) so a dev box is
   # left clean; best-effort.
-  Invoke-MG $null @("auth", "logout", "--all") $Phase 2>$null | Out-Null
+  Invoke-TW $null @("auth", "logout", "--all") $Phase 2>$null | Out-Null
   $env:TAKEWHALE_TOKEN = $prevToken
   $env:TAKEWHALE_API_KEY = $prevApiKey
   $env:TAKEWHALE_NO_KEYRING = $prevNoKeyring

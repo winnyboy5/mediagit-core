@@ -1,7 +1,7 @@
 # Runs the PATH transform from installer-hooks.nsh against fake strings. Touches no registry.
 # Usage: powershell -NoProfile -File installer/path-transform.test.ps1
 $nsh = Get-Content (Join-Path $PSScriptRoot '..\installer-hooks.nsh') -Raw
-if ($nsh -notmatch '(?m)^!define MG_PS_TRANSFORM "(.*)"\s*$') { throw 'MG_PS_TRANSFORM not found' }
+if ($nsh -notmatch '(?m)^!define TW_PS_TRANSFORM "(.*)"\s*$') { throw 'TW_PS_TRANSFORM not found' }
 $code = $Matches[1].Replace('$$', '$')
 function Run($p, $d, $m) { Invoke-Expression $code; $n }
 $fail = 0
@@ -21,7 +21,7 @@ Check 'remove keeps empty entries' (Run "$d;C:\x;" $d 'remove')                 
 Check 'long path (1503+)'       ((Run (('C:\p{0};' -f 1) * 200 + $d) $d 'remove').Length) (('C:\p1;' * 200).TrimEnd(';')).Length
 
 # Guard: a ';' in the install dir exits 2 before any registry code; a normal dir runs on.
-if ($nsh -notmatch '(?m)^!define MG_PS_GUARD "(.*)"\s*$') { throw 'MG_PS_GUARD not found' }
+if ($nsh -notmatch '(?m)^!define TW_PS_GUARD "(.*)"\s*$') { throw 'TW_PS_GUARD not found' }
 $guard = $Matches[1].Replace('$$', '$')
 function Guard($dir) { powershell -NoProfile -Command "`$d='$dir'; $guard; exit 0"; $LASTEXITCODE }
 Check 'guard refuses a semicolon dir' (Guard 'C:\a;b\Takewhale') 2

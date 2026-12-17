@@ -28,8 +28,8 @@ import pyarrow.parquet as pq
 # scripts/ -> qa-suite/ -> dev-tests/ -> repo root. Derived, not hardcoded: this
 # generator has to run from any checkout, not just the machine it was written on.
 ROOT = str(Path(__file__).resolve().parents[3])
-TF = os.environ.get("MG_QA_TESTFILES", os.path.join(ROOT, "test-files"))
-OUT = os.path.join(os.environ.get("MG_QA_FIXTURES", os.path.join(ROOT, "dev-tests", "qa-suite", "fixtures-synthetic")), "chains")
+TF = os.environ.get("TW_QA_TESTFILES", os.path.join(ROOT, "test-files"))
+OUT = os.path.join(os.environ.get("TW_QA_FIXTURES", os.path.join(ROOT, "dev-tests", "qa-suite", "fixtures-synthetic")), "chains")
 os.makedirs(OUT, exist_ok=True)
 
 SRC_JPG = os.path.join(TF, "3-Modell_St._Mari_Kirche_auf_Hiro-Marker_(linke_Seite).jpg")

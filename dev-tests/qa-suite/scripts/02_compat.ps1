@@ -41,7 +41,7 @@ Write-QaGate $Phase "compat-fixture-covers-formats" $coverageOk `
   ("present=" + (($have.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join " "))
 
 # The gate: a current build must read the frozen bytes clean.
-$r = Invoke-MG $work @("fsck") $Phase -TimeoutSec 300
+$r = Invoke-TW $work @("fsck") $Phase -TimeoutSec 300
 # "integrity" appears in fsck's PERFECT, OK-with-warnings AND FAILED lines
 # alike, so the old `PERFECT|integrity` alternation matched unconditionally and
 # the gate was really just the exit code -- which tolerates warnings. The point
@@ -59,15 +59,15 @@ $legacyBlock = "[protected_branches]`n[protected_branches.legacy]`nprevent_delet
 $cfgNew = [regex]::Replace($cfgText, '(?m)^\[protected_branches\][ \t]*\r?\n', $legacyBlock, 1)
 $injected = ($cfgNew -ne $cfgText) -and ($cfgNew -match "(?m)^require_reviews = true") -and ($cfgNew -match "(?m)^prevent_force_push = true")
 [IO.File]::WriteAllText($cfgPath, $cfgNew)
-$stOld = Invoke-MG $work @("status") $Phase
-$blOld = Invoke-MG $work @("branch", "list") $Phase
+$stOld = Invoke-TW $work @("status") $Phase
+$blOld = Invoke-TW $work @("branch", "list") $Phase
 # Any config save rewrites the protected table; protecting another branch is the CLI's way in.
-$sv = Invoke-MG $work @("branch", "protect", "compat-other") $Phase
+$sv = Invoke-TW $work @("branch", "protect", "compat-other") $Phase
 $after = [IO.File]::ReadAllText($cfgPath)
 $keysGone = ($after -notmatch "require_reviews") -and ($after -notmatch "prevent_force_push")
 $kept = ($after -match "\[protected_branches\.legacy\]") -and ($after -match "(?m)^prevent_deletion = true")
-$stNew = Invoke-MG $work @("status") $Phase
-$blNew = Invoke-MG $work @("branch", "list") $Phase
+$stNew = Invoke-TW $work @("status") $Phase
+$blNew = Invoke-TW $work @("branch", "list") $Phase
 $legacyOk = $injected -and ($stOld.Exit -eq 0) -and ($blOld.Exit -eq 0) -and ($sv.Exit -eq 0) -and $keysGone -and $kept -and ($stNew.Exit -eq 0) -and ($blNew.Exit -eq 0)
 Write-QaGate $Phase "compat-legacy-protection-keys" $legacyOk ("keys-injected=$injected$(if (-not $injected) { ' no-table-found' }) status-exit=$($stOld.Exit) branch-list-exit=$($blOld.Exit) save-exit=$($sv.Exit) keys-not-written-back=$keysGone entry-kept=$kept status-after=$($stNew.Exit) branch-list-after=$($blNew.Exit)")
 

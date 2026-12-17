@@ -13,7 +13,7 @@ export const BIG_FILES: Record<string, string> = {
 }
 
 const env = { ...process.env, ...CLI_ENV, TAKEWHALE_NO_KEYRING: '1' }
-const mg = (cwd: string, ...args: string[]) => execFileSync(CLI, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 })
+const tw = (cwd: string, ...args: string[]) => execFileSync(CLI, args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28 })
 
 function intact(dir: string): boolean {
   if (!existsSync(join(dir, '.takewhale'))) return false
@@ -21,26 +21,26 @@ function intact(dir: string): boolean {
     const f = join(dir, rel)
     if (!existsSync(f) || statSync(f).size !== statSync(join(CORPUS, src)).size) return false
   }
-  try { return mg(dir, 'status', '--porcelain').trim() === '' } catch { return false }
+  try { return tw(dir, 'status', '--porcelain').trim() === '' } catch { return false }
 }
 
-/** Returns work/big, rebuilding it from MG_QA_TESTFILES unless it already holds the three files, saved and unmodified. */
+/** Returns work/big, rebuilding it from TW_QA_TESTFILES unless it already holds the three files, saved and unmodified. */
 export function ensureBig(note: (s: string) => void = () => {}): string {
   const dir = join(WORK, 'big')
   const missing = Object.values(BIG_FILES).map((s) => join(CORPUS, s)).filter((p) => !existsSync(p))
-  if (missing.length) throw new Error(`work/big needs these corpus files (MG_QA_TESTFILES=${CORPUS}): ${missing.join(', ')}`)
+  if (missing.length) throw new Error(`work/big needs these corpus files (TW_QA_TESTFILES=${CORPUS}): ${missing.join(', ')}`)
   if (intact(dir)) return dir
   note('work/big missing or changed: rebuilding it from the corpus (init, copy 3 files, add, commit)')
   const t = Date.now()
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
-  mg(dir, 'init')
+  tw(dir, 'init')
   for (const [rel, src] of Object.entries(BIG_FILES)) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true })
     cpSync(join(CORPUS, src), join(dir, rel))
   }
-  mg(dir, 'add', '--all')
-  mg(dir, 'commit', '-m', 'big fixture: three large plates')
+  tw(dir, 'add', '--all')
+  tw(dir, 'commit', '-m', 'big fixture: three large plates')
   note(`work/big rebuilt in ${Math.round((Date.now() - t) / 1000)} s`)
   return dir
 }

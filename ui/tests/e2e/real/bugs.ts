@@ -21,14 +21,14 @@ export async function attach(): Promise<Ctx> {
   return { st, browser, page }
 }
 
-export const mg = (st: E2EState, cwd: string, args: string[], input?: string) =>
+export const tw = (st: E2EState, cwd: string, args: string[], input?: string) =>
   execFileSync(st.cli, args, { cwd, env: { ...process.env, ...st.env, TAKEWHALE_CDC_SEED: '20260716' }, encoding: 'utf8', input })
 
-export const tmp = (tag: string) => mkdtempSync(join(tmpdir(), `mg-${tag}-`))
+export const tmp = (tag: string) => mkdtempSync(join(tmpdir(), `tw-${tag}-`))
 
 /**
  * Keep the desktop side's last-repo record (R-03) in step with a spec that
- * sets or clears `mg.repo` by hand: on reload the app prefers the record.
+ * sets or clears `tw.repo` by hand: on reload the app prefers the record.
  */
 export async function setLastRepo(page: Page, repo: string | null) {
   await page.evaluate(
@@ -42,8 +42,8 @@ export async function openRecent(page: Page, repo: string, name: string) {
   await setLastRepo(page, null)
   await page.evaluate(
     ([recent]) => {
-      localStorage.removeItem('mg.repo')
-      localStorage.setItem('mg.recent', recent!)
+      localStorage.removeItem('tw.repo')
+      localStorage.setItem('tw.recent', recent!)
     },
     [JSON.stringify([{ path: repo, name, openedAt: Date.now(), branch: 'main' }])],
   )
@@ -80,12 +80,12 @@ export interface Srv { url: string; stop: () => void }
 
 /** A throwaway local server with one empty repo `name`; `auth` turns on sign-in with open sign-up. */
 export async function startServer(st: E2EState, name: string, auth: boolean): Promise<Srv> {
-  const exe = process.env.MG_E2E_SERVER ?? join(dirname(st.cli), 'takewhale-server.exe')
+  const exe = process.env.TW_E2E_SERVER ?? join(dirname(st.cli), 'takewhale-server.exe')
   const dir = tmp('srv')
   const fwd = (p: string) => p.replace(/\\/g, '/')
   const repo = join(dir, 'repos', name)
   mkdirSync(repo, { recursive: true })
-  mg(st, dir, ['init', '--bare', repo])
+  tw(st, dir, ['init', '--bare', repo])
   writeFileSync(join(repo, '.takewhale', 'config.toml'), `[storage]\nbackend = "filesystem"\nbase_path = "${fwd(join(dir, 'storage'))}"\n`)
   const port = await freePort()
   const authCfg = auth ? 'enable_auth = true\nallow_open_registration = true\njwt_secret = "' + randomBytes(24).toString('hex') + '"\n' : ''

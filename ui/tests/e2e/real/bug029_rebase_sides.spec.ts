@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { attach, mg, openRecent, tmp, type Ctx } from './bugs'
+import { attach, tw, openRecent, tmp, type Ctx } from './bugs'
 
 // BUG-029, real app: finish a rebase conflict by keeping each side, on fresh repos.
 // During a rebase HEAD is the branch being moved (feature); "Keep main" must take the branch built on.
@@ -19,14 +19,14 @@ for (const side of ['main', 'feature'] as const) {
     mkdirSync(repo)
     const commit = (text: string, msg: string) => {
       writeFileSync(join(repo, 'notes.txt'), text)
-      mg(st, repo, ['add', '.'])
-      mg(st, repo, ['commit', '-m', msg])
+      tw(st, repo, ['add', '.'])
+      tw(st, repo, ['commit', '-m', msg])
     }
-    mg(st, repo, ['init'])
+    tw(st, repo, ['init'])
     commit('base\n', 'base')
-    mg(st, repo, ['branch', 'create', 'feature'])
+    tw(st, repo, ['branch', 'create', 'feature'])
     commit(MAIN, 'main edit')
-    mg(st, repo, ['branch', 'switch', 'feature'])
+    tw(st, repo, ['branch', 'switch', 'feature'])
     commit(FEATURE, 'feature edit')
 
     await openRecent(page, repo, `bug029-${side}`)

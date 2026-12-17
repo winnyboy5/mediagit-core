@@ -4,7 +4,7 @@
 //! BUG-043: opening an S3 backend on a missing bucket must fail with
 //! `BucketNotFound` and must never create the bucket.
 //!
-//! Runs against a local Silo/MinIO only (`MG_SILO_ENDPOINT`, default
+//! Runs against a local Silo/MinIO only (`TW_SILO_ENDPOINT`, default
 //! http://127.0.0.1:9000, minioadmin). Skips when nothing listens there.
 
 use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
@@ -13,7 +13,7 @@ use takewhale_storage::b2_spaces_driver::{B2SpacesDriver, B2SpacesDriverConfig};
 use takewhale_storage::minio::MinIOBackend;
 
 fn endpoint() -> String {
-    std::env::var("MG_SILO_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:9000".into())
+    std::env::var("TW_SILO_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:9000".into())
 }
 
 fn client() -> aws_sdk_s3::Client {
@@ -71,7 +71,7 @@ async fn minio_backend_never_creates_missing_bucket() {
         eprintln!("skip: no Silo at {}", endpoint());
         return;
     };
-    let name = format!("mg-bug043-minio-{}", nonce());
+    let name = format!("tw-bug043-minio-{}", nonce());
     let err = MinIOBackend::new(&endpoint(), &name, "minioadmin", "minioadmin")
         .await
         .expect_err("opening a missing bucket must fail");
@@ -85,7 +85,7 @@ async fn b2_driver_never_creates_missing_bucket() {
         eprintln!("skip: no Silo at {}", endpoint());
         return;
     };
-    let name = format!("mg-bug043-b2-{}", nonce());
+    let name = format!("tw-bug043-b2-{}", nonce());
     let cfg = B2SpacesDriverConfig {
         bucket: name,
         endpoint: Some(endpoint()),

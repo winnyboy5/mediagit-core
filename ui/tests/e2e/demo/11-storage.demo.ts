@@ -5,18 +5,18 @@ import { copyMedia, folder, seedRepo } from './seed'
 import { go, openRepo, toWelcome } from '../qa-live/gui'
 
 // Chapter 11: the server's storage form for local S3 (Silo), AWS, Google Cloud and Azure.
-// Credentials come only from the environment (campaign_env.ps1 for the clouds; MG_DEMO_SILO_KEY / MG_DEMO_SILO_SECRET
+// Credentials come only from the environment (campaign_env.ps1 for the clouds; TW_DEMO_SILO_KEY / TW_DEMO_SILO_SECRET
 // for the local Silo). Nothing is typed from a literal. Objects, if any, land under demo prefixes in the allowlisted
 // buckets that clean_after_run_cloud.ps1 empties; Silo's prefix is listed by the caller.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 // Local-only Silo dev pair: env first, else read from the S-13 spec (the same way run_demo.ps1 does for its wipe); never written here.
 const s13 = (() => { try { return readFileSync(join(process.cwd(), 'tests', 'e2e', 'qa-live', 'S-13-silo-storage.spec.ts'), 'utf8').match(/key: '([^']+)', secret: '([^']+)'/) } catch { return null } })()
-const env = (n: string) => process.env[n] ?? (n === 'MG_DEMO_SILO_KEY' ? s13?.[1] : n === 'MG_DEMO_SILO_SECRET' ? s13?.[2] : '') ?? ''
+const env = (n: string) => process.env[n] ?? (n === 'TW_DEMO_SILO_KEY' ? s13?.[1] : n === 'TW_DEMO_SILO_SECRET' ? s13?.[2] : '') ?? ''
 const SILO_PREFIX = 'demo-video-silo'
 
-const need = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'MG_QA_AWS_BUCKET', 'GCS_PROJECT_ID', 'GCS_BUCKET_NAME', 'GOOGLE_APPLICATION_CREDENTIALS',
-  'AZURE_STORAGE_ACCOUNT', 'AZURE_STORAGE_KEY', 'MG_QA_AZURE_CONTAINER', 'MG_DEMO_SILO_KEY', 'MG_DEMO_SILO_SECRET']
+const need = ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'TW_QA_AWS_BUCKET', 'GCS_PROJECT_ID', 'GCS_BUCKET_NAME', 'GOOGLE_APPLICATION_CREDENTIALS',
+  'AZURE_STORAGE_ACCOUNT', 'AZURE_STORAGE_KEY', 'TW_QA_AZURE_CONTAINER', 'TW_DEMO_SILO_KEY', 'TW_DEMO_SILO_SECRET']
 
 test('11 Store on S3 or any cloud', async () => {
   const missing = need.filter((n) => !env(n))
@@ -62,7 +62,7 @@ test('11 Store on S3 or any cloud', async () => {
 
     await open('Amazon S3 or MinIO')
     await fill(['Access key ID', 'Bucket', 'Folder inside the bucket'], {
-      Bucket: env('MG_QA_AWS_BUCKET'), Region: env('AWS_DEFAULT_REGION') || 'us-east-1', 'Folder inside the bucket': prefix('aws'),
+      Bucket: env('TW_QA_AWS_BUCKET'), Region: env('AWS_DEFAULT_REGION') || 'us-east-1', 'Folder inside the bucket': prefix('aws'),
       'Access key ID': env('AWS_ACCESS_KEY_ID'), 'Secret key': env('AWS_SECRET_ACCESS_KEY'),
     })
     await ch.caption('Amazon S3: enter your bucket and keys. Secrets are always hidden', 3500)
@@ -83,7 +83,7 @@ test('11 Store on S3 or any cloud', async () => {
 
     await open('Azure Blob')
     await fill(['Storage account', 'Container', 'Folder inside the container'], {
-      'Storage account': env('AZURE_STORAGE_ACCOUNT'), Container: env('MG_QA_AZURE_CONTAINER'), 'Folder inside the container': prefix('azure'),
+      'Storage account': env('AZURE_STORAGE_ACCOUNT'), Container: env('TW_QA_AZURE_CONTAINER'), 'Folder inside the container': prefix('azure'),
       'Account key': env('AZURE_STORAGE_KEY'),
     })
     await ch.caption('So does Microsoft Azure', 3000)
@@ -94,7 +94,7 @@ test('11 Store on S3 or any cloud', async () => {
     await open('Amazon S3 or MinIO')
     await fill(['Access key ID'], {
       Bucket: 'takewhale-qa-suite', Region: 'us-east-1', Endpoint: 'http://127.0.0.1:9000', 'Folder inside the bucket': SILO_PREFIX,
-      'Access key ID': env('MG_DEMO_SILO_KEY'), 'Secret key': env('MG_DEMO_SILO_SECRET'),
+      'Access key ID': env('TW_DEMO_SILO_KEY'), 'Secret key': env('TW_DEMO_SILO_SECRET'),
     })
     await ch.caption('Prefer your own hardware? Any S3-compatible storage in your building works too', 3500)
     await probe()

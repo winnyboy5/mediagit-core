@@ -77,7 +77,7 @@ function New-QaEditedCopy([string]$Src, [string]$Dst, [int]$N) {
   } finally { $fs.Dispose() }
 }
 
-# The --machine envelope (or $null) out of Invoke-MG output that also carries progress lines.
+# The --machine envelope (or $null) out of Invoke-TW output that also carries progress lines.
 function Get-QaEnvelope([string]$Out) {
   $l = ($Out -split "`r?`n" | Where-Object { $_ -match '^\{"v":\d+,"ok":' } | Select-Object -Last 1)
   if ($l) { try { return ($l | ConvertFrom-Json) } catch { return $null } }
@@ -97,7 +97,7 @@ $SRC = Join-Path $QA.Work "remote-src"
 if (-not $Only) {
 if (Test-Path $SRC) { Remove-Item -Recurse -Force $SRC }
 New-Item -ItemType Directory -Path $SRC -Force | Out-Null
-$r = Invoke-MG $null @("init", $SRC) $Phase
+$r = Invoke-TW $null @("init", $SRC) $Phase
 if ($r.Exit -ne 0) { throw "init failed: $($r.Out)" }
 
 # real media: largest few files under test-files that fit the tier cap, ~120MB budget
@@ -125,8 +125,8 @@ New-QaBinaryFixture (Join-Path $SRC "gen\blob_a.bin") 16 61001
 New-QaBinaryFixture (Join-Path $SRC "gen\blob_b.bin") 16 61002
 New-QaBinaryFixture (Join-Path $SRC "gen\blob_c.bin") 8 61003
 
-Invoke-MG $SRC @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
-Invoke-MG $SRC @("commit", "-m", "initial mixed payload") $Phase | Out-Null
+Invoke-TW $SRC @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
+Invoke-TW $SRC @("commit", "-m", "initial mixed payload") $Phase | Out-Null
 $payloadMB = Get-DirMB $SRC -ExcludeOdb
 Write-QaLog $Phase "source payload: ${payloadMB}MB"
 
@@ -147,11 +147,11 @@ foreach ($backend in $QA.Backends) {
       continue
     }
 
-    Invoke-MG $SRC @("remote", "remove", "origin") $Phase | Out-Null
-    $r = Invoke-MG $SRC @("remote", "add", "origin", $srv.Url) $Phase
+    Invoke-TW $SRC @("remote", "remove", "origin") $Phase | Out-Null
+    $r = Invoke-TW $SRC @("remote", "add", "origin", $srv.Url) $Phase
 
     # -- push (timed) --
-    $r = Invoke-MG $SRC @("push", "origin") $Phase -TimeoutSec 3600
+    $r = Invoke-TW $SRC @("push", "origin") $Phase -TimeoutSec 3600
     Rec $backend "push" $payloadMB $r.Sec ($r.Exit -eq 0) "exit=$($r.Exit)"
     if ($r.Exit -ne 0) { continue }
 
@@ -175,7 +175,7 @@ foreach ($backend in $QA.Backends) {
     # -- clone (timed) + full hash parity --
     $CL = Join-Path $QA.Work "remote-clone-$backend"
     if (Test-Path $CL) { Remove-Item -Recurse -Force $CL }
-    $r = Invoke-MG $null @("clone", $srv.Url, $CL) $Phase -TimeoutSec 3600
+    $r = Invoke-TW $null @("clone", $srv.Url, $CL) $Phase -TimeoutSec 3600
     $cloneOk = ($r.Exit -eq 0) -and (Test-Path $CL)
     $parity = $false
     $mismatches = -1
@@ -192,19 +192,19 @@ foreach ($backend in $QA.Backends) {
     # -- second clone for pull test (before origin advances) --
     $CL2 = Join-Path $QA.Work "remote-clone2-$backend"
     if (Test-Path $CL2) { Remove-Item -Recurse -Force $CL2 }
-    Invoke-MG $null @("clone", $srv.Url, $CL2) $Phase -TimeoutSec 3600 | Out-Null
+    Invoke-TW $null @("clone", $srv.Url, $CL2) $Phase -TimeoutSec 3600 | Out-Null
 
     # -- add a commit at source, push, then fetch in clone1 / pull in clone2 --
     New-QaBinaryFixture (Join-Path $SRC "gen\incr.bin") 4 61010
-    Invoke-MG $SRC @("add", ".") $Phase | Out-Null
-    Invoke-MG $SRC @("commit", "-m", "incremental $backend") $Phase | Out-Null
-    Invoke-MG $SRC @("push", "origin") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $SRC @("add", ".") $Phase | Out-Null
+    Invoke-TW $SRC @("commit", "-m", "incremental $backend") $Phase | Out-Null
+    Invoke-TW $SRC @("push", "origin") $Phase -TimeoutSec 1200 | Out-Null
     $incrHash = Get-QaHash (Join-Path $SRC "gen\incr.bin")
 
-    $r = Invoke-MG $CL @("fetch", "origin") $Phase -TimeoutSec 1200
+    $r = Invoke-TW $CL @("fetch", "origin") $Phase -TimeoutSec 1200
     Rec $backend "fetch" 4 $r.Sec ($r.Exit -eq 0) "exit=$($r.Exit)"
 
-    $r = Invoke-MG $CL2 @("pull") $Phase -TimeoutSec 1200
+    $r = Invoke-TW $CL2 @("pull") $Phase -TimeoutSec 1200
     $pullFileOk = (Test-Path (Join-Path $CL2 "gen\incr.bin")) -and
                   ((Get-QaHash (Join-Path $CL2 "gen\incr.bin")) -eq $incrHash)
     Rec $backend "pull" 4 $r.Sec (($r.Exit -eq 0) -and $pullFileOk) "exit=$($r.Exit) file-hash-ok=$pullFileOk"
@@ -215,25 +215,25 @@ foreach ($backend in $QA.Backends) {
     # credentials are attached.
     $dl = Join-Path $QA.Work "remote-dl-$backend.bin"
     if (Test-Path $dl) { Remove-Item -Force $dl }
-    $r = Invoke-MG $CL @("download", "$($srv.Url)/gen/blob_c.bin", "-o", $dl) $Phase -TimeoutSec 1200
+    $r = Invoke-TW $CL @("download", "$($srv.Url)/gen/blob_c.bin", "-o", $dl) $Phase -TimeoutSec 1200
     $dlOk = (Test-Path $dl) -and ((Get-QaHash $dl) -eq (Get-QaHash (Join-Path $SRC "gen\blob_c.bin")))
     Rec $backend "download" 8 $r.Sec (($r.Exit -eq 0) -and $dlOk) "exit=$($r.Exit) hash-ok=$dlOk"
 
     # -- branch push + push --delete --
-    Invoke-MG $SRC @("branch", "create", "qa-del-$backend") $Phase | Out-Null
+    Invoke-TW $SRC @("branch", "create", "qa-del-$backend") $Phase | Out-Null
     # push origin with no refspec only pushes the CURRENT branch (main) - branch create
     # does not switch to the new branch, so it must be named explicitly to reach the remote.
-    Invoke-MG $SRC @("push", "origin", "qa-del-$backend") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $SRC @("push", "origin", "qa-del-$backend") $Phase -TimeoutSec 1200 | Out-Null
     # `fetch origin` with no branch arg only syncs the CURRENT branch (main) by design
     # (documented safety default - avoids unintentional multi-TB pulls); the new branch
     # must be named explicitly. `branch list` also needs -a to show remote-tracking refs.
-    Invoke-MG $CL @("fetch", "origin", "qa-del-$backend") $Phase | Out-Null
-    $brListBefore = (Invoke-MG $CL @("branch", "list", "-a", "-v") $Phase).Out
+    Invoke-TW $CL @("fetch", "origin", "qa-del-$backend") $Phase | Out-Null
+    $brListBefore = (Invoke-TW $CL @("branch", "list", "-a", "-v") $Phase).Out
     $brPushed = $brListBefore -match "qa-del-$backend"
-    $r = Invoke-MG $SRC @("push", "origin", "--delete", "qa-del-$backend") $Phase
+    $r = Invoke-TW $SRC @("push", "origin", "--delete", "qa-del-$backend") $Phase
     $delExit = $r.Exit
-    Invoke-MG $CL @("fetch", "origin", "--prune") $Phase | Out-Null
-    $brListAfter = (Invoke-MG $CL @("branch", "list", "-a", "-v") $Phase).Out
+    Invoke-TW $CL @("fetch", "origin", "--prune") $Phase | Out-Null
+    $brListAfter = (Invoke-TW $CL @("branch", "list", "-a", "-v") $Phase).Out
     # after delete+fetch the remote-tracking branch must be gone (local list may still
     # show a stale local copy; we only assert the delete op succeeded and it was pushed)
     Rec $backend "push-delete-branch" "" $r.Sec (($delExit -eq 0) -and $brPushed) "branch-visible-after-push=$brPushed delete-exit=$delExit"
@@ -243,23 +243,23 @@ foreach ($backend in $QA.Backends) {
     # filters refs/heads/*) - tags only land locally via `clone`. So this checks a
     # FRESH clone rather than fetching tags into the existing $CL, which is not a
     # supported operation regardless of flags.
-    Invoke-MG $SRC @("tag", "create", "qa-tag-$backend") $Phase | Out-Null
-    Invoke-MG $SRC @("tag", "create", "qa-ann-$backend", "-a", "-m", "annotated") $Phase | Out-Null
+    Invoke-TW $SRC @("tag", "create", "qa-tag-$backend") $Phase | Out-Null
+    Invoke-TW $SRC @("tag", "create", "qa-ann-$backend", "-a", "-m", "annotated") $Phase | Out-Null
     # push origin with no flag does not push tags (matches git) - need --tags explicitly.
-    $r = Invoke-MG $SRC @("push", "origin", "--tags") $Phase -TimeoutSec 1200
+    $r = Invoke-TW $SRC @("push", "origin", "--tags") $Phase -TimeoutSec 1200
     $CL3 = Join-Path $QA.Work "remote-clone3-$backend"
     if (Test-Path $CL3) { Remove-Item -Recurse -Force $CL3 }
-    Invoke-MG $null @("clone", $srv.Url, $CL3) $Phase -TimeoutSec 3600 | Out-Null
-    $tags = (Invoke-MG $CL3 @("tag", "list") $Phase).Out
+    Invoke-TW $null @("clone", $srv.Url, $CL3) $Phase -TimeoutSec 3600 | Out-Null
+    $tags = (Invoke-TW $CL3 @("tag", "list") $Phase).Out
     $tagOk = ($tags -match "qa-tag-$backend") -and ($tags -match "qa-ann-$backend")
     Rec $backend "tag-push-pull" "" $r.Sec (($r.Exit -eq 0) -and $tagOk) "light+annotated-visible-in-clone=$tagOk"
 
     # -- reset source for the next backend: drop the incremental commit/tag/branch state --
-    Invoke-MG $SRC @("reset", "--hard", "HEAD~1") $Phase | Out-Null
+    Invoke-TW $SRC @("reset", "--hard", "HEAD~1") $Phase | Out-Null
     Remove-Item (Join-Path $SRC "gen\incr.bin") -Force -ErrorAction SilentlyContinue
-    Invoke-MG $SRC @("tag", "delete", "qa-tag-$backend") $Phase | Out-Null
-    Invoke-MG $SRC @("tag", "delete", "qa-ann-$backend") $Phase | Out-Null
-    Invoke-MG $SRC @("branch", "delete", "qa-del-$backend") $Phase | Out-Null
+    Invoke-TW $SRC @("tag", "delete", "qa-tag-$backend") $Phase | Out-Null
+    Invoke-TW $SRC @("tag", "delete", "qa-ann-$backend") $Phase | Out-Null
+    Invoke-TW $SRC @("branch", "delete", "qa-del-$backend") $Phase | Out-Null
   } catch {
     Rec $backend "phase" "" "" $false "unexpected error: $_"
   } finally {
@@ -287,20 +287,20 @@ try {
   $bsrc = Join-Path $QA.Work "remote-browse-src"
   if (Test-Path $bsrc) { Remove-Item -Recurse -Force $bsrc }
   New-Item -ItemType Directory -Path $bsrc -Force | Out-Null
-  Invoke-MG $null @("init", $bsrc) $Phase | Out-Null
+  Invoke-TW $null @("init", $bsrc) $Phase | Out-Null
   New-QaBinaryFixture (Join-Path $bsrc "gen\browse.bin") 8 61020
   $bOrig = Get-QaHash (Join-Path $bsrc "gen\browse.bin")
-  Invoke-MG $bsrc @("add", ".") $Phase | Out-Null
-  Invoke-MG $bsrc @("commit", "-m", "browse integrity") $Phase | Out-Null
-  Invoke-MG $bsrc @("remote", "add", "origin", $bsrv.Url) $Phase | Out-Null
-  $bp = Invoke-MG $bsrc @("push", "origin") $Phase -TimeoutSec 1200
+  Invoke-TW $bsrc @("add", ".") $Phase | Out-Null
+  Invoke-TW $bsrc @("commit", "-m", "browse integrity") $Phase | Out-Null
+  Invoke-TW $bsrc @("remote", "add", "origin", $bsrv.Url) $Phase | Out-Null
+  $bp = Invoke-TW $bsrc @("push", "origin") $Phase -TimeoutSec 1200
 
   # Control: the same download before any corruption must be byte-exact, or the
   # corrupted-case result below could be a download that never worked.
   $dl0 = Join-Path $QA.Work "remote-browse-ok.bin"
   if (Test-Path $dl0) { Remove-Item -Force $dl0 }
   $bUrl = "$($bsrv.Url)/gen/browse.bin"
-  $c0 = Invoke-MG $bsrc @("download", $bUrl, "-o", $dl0) $Phase -TimeoutSec 1200
+  $c0 = Invoke-TW $bsrc @("download", $bUrl, "-o", $dl0) $Phase -TimeoutSec 1200
   $ctlOk = ($bp.Exit -eq 0) -and ($c0.Exit -eq 0) -and (Test-Path $dl0) -and ((Get-QaHash $dl0) -eq $bOrig)
   Rec "local" "browse-download-control" 8 $c0.Sec $ctlOk "push-exit=$($bp.Exit) exit=$($c0.Exit)"
 
@@ -317,7 +317,7 @@ try {
 
       $dl1 = Join-Path $QA.Work "remote-browse-corrupt.bin"
       if (Test-Path $dl1) { Remove-Item -Force $dl1 }
-      $c1 = Invoke-MG $bsrc @("download", $bUrl, "-o", $dl1) $Phase -TimeoutSec 1200
+      $c1 = Invoke-TW $bsrc @("download", $bUrl, "-o", $dl1) $Phase -TimeoutSec 1200
       $wrongBytes = ($c1.Exit -eq 0) -and (Test-Path $dl1) -and ((Get-QaHash $dl1) -ne $bOrig)
       # Pass = the download failed. Exit 0 with right bytes means the corrupted object was
       # not on this file's read path (inconclusive, recorded as a failure so it is looked at).
@@ -349,11 +349,11 @@ try {
 # `gc -y` on the server-side repo in a loop. Then: push exit, gc overlap (non-vacuity),
 # fsck of the server repo, fresh clone hash parity.
 #
-# BOTH HALVES. MG_QA_GC_RACE_GRACE sets TAKEWHALE_GC_GRACE_SECS for the gc processes
-# only (unset = product default, expected all True). MG_QA_GC_RACE_GRACE=0 re-creates
+# BOTH HALVES. TW_QA_GC_RACE_GRACE sets TAKEWHALE_GC_GRACE_SECS for the gc processes
+# only (unset = product default, expected all True). TW_QA_GC_RACE_GRACE=0 re-creates
 # the pre-fix behaviour and must turn at least one gate False - that is the proof this
 # gate can fail. If it does not, the push and gc are not really overlapping.
-# MG_QA_GC_RACE_MB sizes the payload (default 768).
+# TW_QA_GC_RACE_MB sizes the payload (default 768).
 # ---------------------------------------------------------------------------
 if ((-not $Only) -or ($Only -eq "gcrace")) {
   $gsrv = $null
@@ -366,26 +366,26 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
     }
     if ($gsrv) {
       $gSrvRepo = Join-Path $gsrv.DataDir "repos\$($gsrv.RepoName)"
-      $gMB = [int]$(if ($env:MG_QA_GC_RACE_MB) { $env:MG_QA_GC_RACE_MB } else { 768 })
-      $gGrace = $env:MG_QA_GC_RACE_GRACE   # "" = product default
+      $gMB = [int]$(if ($env:TW_QA_GC_RACE_MB) { $env:TW_QA_GC_RACE_MB } else { 768 })
+      $gGrace = $env:TW_QA_GC_RACE_GRACE   # "" = product default
       $gTag = "grace=" + $(if ($gGrace) { $gGrace } else { "default" })
       $gSrc = Join-Path $QA.Work "remote-gcrace-src"
       $gClone = Join-Path $QA.Work "remote-gcrace-clone"
       foreach ($d in @($gSrc, $gClone)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
       New-Item -ItemType Directory -Path $gSrc -Force | Out-Null
-      Invoke-MG $null @("init", $gSrc) $Phase | Out-Null
+      Invoke-TW $null @("init", $gSrc) $Phase | Out-Null
       # random 32 MB files: incompressible, so the push is bandwidth/CPU bound and long.
       $nFiles = [math]::Max(1, [int]($gMB / 32))
       for ($i = 1; $i -le $nFiles; $i++) { New-QaBinaryFixture (Join-Path $gSrc ("gen\race_{0:d2}.bin" -f $i)) 32 (62000 + $i) }
-      Invoke-MG $gSrc @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
-      Invoke-MG $gSrc @("commit", "-m", "gc race payload") $Phase -TimeoutSec 3600 | Out-Null
-      Invoke-MG $gSrc @("remote", "add", "origin", $gsrv.Url) $Phase | Out-Null
+      Invoke-TW $gSrc @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
+      Invoke-TW $gSrc @("commit", "-m", "gc race payload") $Phase -TimeoutSec 3600 | Out-Null
+      Invoke-TW $gSrc @("remote", "add", "origin", $gsrv.Url) $Phase | Out-Null
 
       # --- push in the background, gc in a loop on the server repo while it lives ---
       $pushOut = Join-Path $QA.Logs "gcrace-push.out.log"
       $pushErr = Join-Path $QA.Logs "gcrace-push.err.log"
       $sw = [Diagnostics.Stopwatch]::StartNew()
-      $pp = Start-Process -FilePath $QA.MG -ArgumentList @("-C", "`"$gSrc`"", "push", "origin") `
+      $pp = Start-Process -FilePath $QA.TW -ArgumentList @("-C", "`"$gSrc`"", "push", "origin") `
         -PassThru -NoNewWindow -RedirectStandardOutput $pushOut -RedirectStandardError $pushErr
       $null = $pp.Handle   # PS 5.1: ExitCode is $null after exit unless the handle was cached while alive
       $gcRuns = 0; $gcOverlap = 0; $gcBadExit = 0
@@ -393,7 +393,7 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
       try {
         if ($gGrace) { $env:TAKEWHALE_GC_GRACE_SECS = $gGrace }
         while (-not $pp.HasExited) {
-          $g = Invoke-MG $gSrvRepo @("gc", "-y") $Phase -TimeoutSec 1200
+          $g = Invoke-TW $gSrvRepo @("gc", "-y") $Phase -TimeoutSec 1200
           $gcRuns++
           # overlap = the push was still alive when this gc FINISHED, so it ran wholly inside the push.
           if (-not $pp.HasExited) { $gcOverlap++ }
@@ -408,7 +408,7 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
       $pushSec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
       $retryExit = ""
       if ($pushExit -ne 0) {
-        $rr = Invoke-MG $gSrc @("push", "origin") $Phase -TimeoutSec 3600
+        $rr = Invoke-TW $gSrc @("push", "origin") $Phase -TimeoutSec 3600
         $retryExit = $rr.Exit
       }
       $pushOk = ($pushExit -eq 0) -or ($retryExit -eq 0)
@@ -421,13 +421,13 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
       if (-not $ovOk) { $script:AllPass = $false }
 
       # --- the server-side repo must be intact ---
-      $fsck = Invoke-MG $gSrvRepo @("fsck", "--full") $Phase -TimeoutSec 3600
+      $fsck = Invoke-TW $gSrvRepo @("fsck", "--full") $Phase -TimeoutSec 3600
       $fsckClean = ($fsck.Exit -eq 0) -and ($fsck.Out -notmatch "(?i)corrupt|missing|failed")
       Write-QaGate $Phase "gcrace-fsck-server" $fsckClean ("{0} fsck-exit={1} {2}" -f $gTag, $fsck.Exit, (($fsck.Out -split "`n" | Where-Object { $_ -match "(?i)corrupt|missing|failed|error" } | Select-Object -First 2) -join " | "))
       if (-not $fsckClean) { $script:AllPass = $false }
 
       # --- and a fresh clone must be byte-identical ---
-      $c = Invoke-MG $null @("clone", $gsrv.Url, $gClone) $Phase -TimeoutSec 3600
+      $c = Invoke-TW $null @("clone", $gsrv.Url, $gClone) $Phase -TimeoutSec 3600
       $mism = -1
       $parity = $false
       if (($c.Exit -eq 0) -and (Test-Path $gClone)) {
@@ -453,14 +453,14 @@ if ((-not $Only) -or ($Only -eq "gcrace")) {
 # pointing at a commit whose objects are missing (fsck clean after EVERY kill), and a
 # plain second pull must complete with a byte-identical tree. Local-backend server, no cloud.
 #
-# SHAPE. A pushes a small commit; B clones it; A pushes a large commit (MG_QA_PULLKILL_MB,
+# SHAPE. A pushes a small commit; B clones it; A pushes a large commit (TW_QA_PULLKILL_MB,
 # default 384, random 32 MB files); B pulls in the background and is killed (Stop-Process on
 # the PID this script started) once its .takewhale has grown by 15 / 45 / 75 % of the payload
 # on attempts 1 / 2 / 3. fsck after each kill; then one final uninterrupted pull.
 #
 # NON-VACUITY. pullkill-killed requires at least one pull to have been killed while it was
 # still running; a pull that finishes before the threshold counts as completed-early.
-# BOTH HALVES. On the pre-fix binary (MG=...pre-fix takewhale.exe) fsck after a kill reports
+# BOTH HALVES. On the pre-fix binary (TW=...pre-fix takewhale.exe) fsck after a kill reports
 # the tracking ref pointing at a commit that was never downloaded, or the retry fails with
 # "object not found" - pullkill-fsck-after-kill and/or pullkill-retry turn False.
 # Usage: powershell -File 06_remote.ps1 -Only pullkill
@@ -475,23 +475,23 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
       $psrv = $null
     }
     if ($psrv) {
-      $pMB = [int]$(if ($env:MG_QA_PULLKILL_MB) { $env:MG_QA_PULLKILL_MB } else { 384 })
+      $pMB = [int]$(if ($env:TW_QA_PULLKILL_MB) { $env:TW_QA_PULLKILL_MB } else { 384 })
       $pA = Join-Path $QA.Work "remote-pullkill-a"
       $pB = Join-Path $QA.Work "remote-pullkill-b"
       foreach ($d in @($pA, $pB)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
       New-Item -ItemType Directory -Path $pA -Force | Out-Null
-      Invoke-MG $null @("init", $pA) $Phase | Out-Null
+      Invoke-TW $null @("init", $pA) $Phase | Out-Null
       New-QaBinaryFixture (Join-Path $pA "seed.bin") 1 63000
-      Invoke-MG $pA @("add", ".") $Phase | Out-Null
-      Invoke-MG $pA @("commit", "-m", "seed") $Phase | Out-Null
-      Invoke-MG $pA @("remote", "add", "origin", $psrv.Url) $Phase | Out-Null
-      $p1 = Invoke-MG $pA @("push", "origin") $Phase -TimeoutSec 3600
-      $cl = Invoke-MG $null @("clone", $psrv.Url, $pB) $Phase -TimeoutSec 3600
+      Invoke-TW $pA @("add", ".") $Phase | Out-Null
+      Invoke-TW $pA @("commit", "-m", "seed") $Phase | Out-Null
+      Invoke-TW $pA @("remote", "add", "origin", $psrv.Url) $Phase | Out-Null
+      $p1 = Invoke-TW $pA @("push", "origin") $Phase -TimeoutSec 3600
+      $cl = Invoke-TW $null @("clone", $psrv.Url, $pB) $Phase -TimeoutSec 3600
       $nFiles = [math]::Max(1, [int]($pMB / 32))
       for ($i = 1; $i -le $nFiles; $i++) { New-QaBinaryFixture (Join-Path $pA ("gen\pk_{0:d2}.bin" -f $i)) 32 (63100 + $i) }
-      Invoke-MG $pA @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
-      Invoke-MG $pA @("commit", "-m", "pullkill payload") $Phase -TimeoutSec 3600 | Out-Null
-      $p2 = Invoke-MG $pA @("push", "origin") $Phase -TimeoutSec 3600
+      Invoke-TW $pA @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
+      Invoke-TW $pA @("commit", "-m", "pullkill payload") $Phase -TimeoutSec 3600 | Out-Null
+      $p2 = Invoke-TW $pA @("push", "origin") $Phase -TimeoutSec 3600
       $setupOk = ($p1.Exit -eq 0) -and ($cl.Exit -eq 0) -and ($p2.Exit -eq 0)
       if (-not $setupOk) {
         Write-QaGate $Phase "pullkill-all" $false "setup failed: push1=$($p1.Exit) clone=$($cl.Exit) push2=$($p2.Exit)"
@@ -504,7 +504,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
           $base = & $dirBytes (Join-Path $pB ".takewhale")
           $target = $base + [int64]($payloadBytes * $frac)
           $o = Join-Path $QA.Logs ("pullkill-{0}.out.log" -f $frac); $e = Join-Path $QA.Logs ("pullkill-{0}.err.log" -f $frac)
-          $pp = Start-Process -FilePath $QA.MG -ArgumentList @("-C", "`"$pB`"", "pull", "origin") `
+          $pp = Start-Process -FilePath $QA.TW -ArgumentList @("-C", "`"$pB`"", "pull", "origin") `
             -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
           $null = $pp.Handle
           $didKill = $false
@@ -518,7 +518,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
           $pp.WaitForExit()
           $grew = [math]::Round(((& $dirBytes (Join-Path $pB ".takewhale")) - $base) / 1MB, 1)
           if ($didKill) { $killed++ } else { $early++ }
-          $f = Invoke-MG $pB @("fsck") $Phase -TimeoutSec 1800
+          $f = Invoke-TW $pB @("fsck") $Phase -TimeoutSec 1800
           $bad = ($f.Exit -ne 0) -or ($f.Out -match "(?i)corrupt|missing|error|failed")
           if ($bad) { $fsckBad++ }
           $fsckDetail += ("frac={0} killed={1} grew={2}MB fsck-exit={3} {4}" -f $frac, $didKill, $grew, $f.Exit, (($f.Out -split "`n" | Where-Object { $_ -match "(?i)corrupt|missing|error|failed" } | Select-Object -First 1) -join ""))
@@ -531,7 +531,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
         Write-QaGate $Phase "pullkill-fsck-after-kill" $fOk ("fsck-failures={0} :: {1}" -f $fsckBad, ($fsckDetail -join " || "))
         if (-not $fOk) { $script:AllPass = $false }
         # the retry is a plain pull, nothing special
-        $rp = Invoke-MG $pB @("pull", "origin") $Phase -TimeoutSec 3600
+        $rp = Invoke-TW $pB @("pull", "origin") $Phase -TimeoutSec 3600
         $rOk = ($rp.Exit -eq 0)
         Write-QaGate $Phase "pullkill-retry" $rOk ("retry-exit={0} {1}" -f $rp.Exit, (($rp.Out -split "`n" | Select-Object -Last 2) -join " | ").Trim())
         if (-not $rOk) { $script:AllPass = $false }
@@ -539,7 +539,7 @@ if ((-not $Only) -or ($Only -eq "pullkill")) {
         if ($rOk) {
           $h1 = Get-QaTreeHashes $pA; $h2 = Get-QaTreeHashes $pB
           $mism = (Compare-Object $h1 $h2 | Measure-Object).Count
-          $fin = Invoke-MG $pB @("fsck") $Phase -TimeoutSec 1800
+          $fin = Invoke-TW $pB @("fsck") $Phase -TimeoutSec 1800
           $parity = ($mism -eq 0) -and ($h1.Count -gt 0) -and ($fin.Exit -eq 0) -and ($fin.Out -notmatch "(?i)corrupt|missing|failed")
         }
         Write-QaGate $Phase "pullkill-parity" $parity ("files={0} mismatches={1}" -f @(Get-QaTreeHashes $pA).Count, $mism)
@@ -580,13 +580,13 @@ if ((-not $Only) -or ($Only -eq "lockowner")) {
       $lA = Join-Path $QA.Work "remote-lockowner"
       if (Test-Path $lA) { Remove-Item -Recurse -Force $lA }
       New-Item -ItemType Directory -Path $lA -Force | Out-Null
-      Invoke-MG $null @("init", $lA) $Phase | Out-Null
+      Invoke-TW $null @("init", $lA) $Phase | Out-Null
       New-QaBinaryFixture (Join-Path $lA "hero.psd") 1 64000
-      Invoke-MG $lA @("add", ".") $Phase | Out-Null
-      Invoke-MG $lA @("commit", "-m", "hero") $Phase | Out-Null
-      Invoke-MG $lA @("remote", "add", "origin", $lsrv.Url) $Phase | Out-Null
-      $lp = Invoke-MG $lA @("push", "origin") $Phase
-      $as = { param($who, [string[]]$a) $env:TAKEWHALE_AUTHOR_NAME = $who; Invoke-MG $lA $a $Phase }
+      Invoke-TW $lA @("add", ".") $Phase | Out-Null
+      Invoke-TW $lA @("commit", "-m", "hero") $Phase | Out-Null
+      Invoke-TW $lA @("remote", "add", "origin", $lsrv.Url) $Phase | Out-Null
+      $lp = Invoke-TW $lA @("push", "origin") $Phase
+      $as = { param($who, [string[]]$a) $env:TAKEWHALE_AUTHOR_NAME = $who; Invoke-TW $lA $a $Phase }
       $lc = & $as "alice" @("lock", "create", "hero.psd")
       $ub = & $as "bob" @("lock", "unlock", "hero.psd")
       $stillLocked = ((& $as "alice" @("lock", "list")).Out -match "hero\.psd")
@@ -641,19 +641,19 @@ if ((-not $Only) -or ($Only -eq "remoteaddf")) {
       $aS = Join-Path $QA.Work "remote-addf-src"
       $aD = Join-Path $QA.Work "remote-addf-dst"
       foreach ($d in @($aS, $aD)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
-      Invoke-MG $null @("init", $aS) $Phase | Out-Null
+      Invoke-TW $null @("init", $aS) $Phase | Out-Null
       New-QaBinaryFixture (Join-Path $aS "m.bin") 1 64100
-      Invoke-MG $aS @("add", ".") $Phase | Out-Null
-      Invoke-MG $aS @("commit", "-m", "m") $Phase | Out-Null
-      Invoke-MG $aS @("branch", "create", "feat") $Phase | Out-Null
-      Invoke-MG $aS @("remote", "add", "origin", $asrv.Url) $Phase | Out-Null
-      $p1 = Invoke-MG $aS @("push", "origin", "main") $Phase
-      $p2 = Invoke-MG $aS @("push", "origin", "feat") $Phase
-      Invoke-MG $null @("init", $aD) $Phase | Out-Null
-      $rl0 = Invoke-MG $aD @("branch", "list", "-r") $Phase
+      Invoke-TW $aS @("add", ".") $Phase | Out-Null
+      Invoke-TW $aS @("commit", "-m", "m") $Phase | Out-Null
+      Invoke-TW $aS @("branch", "create", "feat") $Phase | Out-Null
+      Invoke-TW $aS @("remote", "add", "origin", $asrv.Url) $Phase | Out-Null
+      $p1 = Invoke-TW $aS @("push", "origin", "main") $Phase
+      $p2 = Invoke-TW $aS @("push", "origin", "feat") $Phase
+      Invoke-TW $null @("init", $aD) $Phase | Out-Null
+      $rl0 = Invoke-TW $aD @("branch", "list", "-r") $Phase
       $none = ($rl0.Exit -eq 0) -and ($rl0.Out -notmatch "origin/")
-      $af = Invoke-MG $aD @("remote", "add", "-f", "origin", $asrv.Url) $Phase
-      $rl = Invoke-MG $aD @("branch", "list", "-r") $Phase
+      $af = Invoke-TW $aD @("remote", "add", "-f", "origin", $asrv.Url) $Phase
+      $rl = Invoke-TW $aD @("branch", "list", "-r") $Phase
       $refs = ($rl.Out -match "origin/main") -and ($rl.Out -match "origin/feat")
       $stub = $af.Out -match "(?i)coming soon"
       $okAf = ($p1.Exit -eq 0) -and ($p2.Exit -eq 0) -and $none -and ($af.Exit -eq 0) -and $refs -and (-not $stub)
@@ -695,7 +695,7 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
       $cS = Join-Path $QA.Work "remote-rechunk-src"
       $cC = Join-Path $QA.Work "remote-rechunk-clone"
       foreach ($d in @($cS, $cC)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
-      Invoke-MG $null @("init", $cS) $Phase | Out-Null
+      Invoke-TW $null @("init", $cS) $Phase | Out-Null
       $big = Get-QaBigSource "rechunk" 65100
       $nV = 4
       $vh = @()
@@ -703,12 +703,12 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
         $f = Join-Path $cS "clip.bin"
         New-QaEditedCopy $big $f $v
         $vh += (Get-QaHash $f)
-        Invoke-MG $cS @("add", "clip.bin") $Phase -TimeoutSec 1800 | Out-Null
-        Invoke-MG $cS @("commit", "-m", "v$v") $Phase -TimeoutSec 1800 | Out-Null
+        Invoke-TW $cS @("add", "clip.bin") $Phase -TimeoutSec 1800 | Out-Null
+        Invoke-TW $cS @("commit", "-m", "v$v") $Phase -TimeoutSec 1800 | Out-Null
       }
       # grace 0: a version younger than the prune grace window is never converted
       $env:TAKEWHALE_GC_GRACE_SECS = "0"
-      $gc = Invoke-MG $cS @("--machine", "gc", "--repack", "--yes") $Phase -TimeoutSec 1800
+      $gc = Invoke-TW $cS @("--machine", "gc", "--repack", "--yes") $Phase -TimeoutSec 1800
       if ($null -ne $savedGrace) { $env:TAKEWHALE_GC_GRACE_SECS = $savedGrace } else { Remove-Item Env:\TAKEWHALE_GC_GRACE_SECS -EA SilentlyContinue }
       $ge = Get-QaEnvelope $gc.Out
       $conv = if ($ge -and $ge.data) { [int]$ge.data.large_stored_as_differences } else { -1 }
@@ -716,8 +716,8 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
       Write-QaGate $Phase "rechunk-converted" $cvOk ("gc-exit={0} large_stored_as_differences={1} (must be >=2)" -f $gc.Exit, $conv)
       if (-not $cvOk) { $script:AllPass = $false }
       else {
-        Invoke-MG $cS @("remote", "add", "origin", $csrv.Url) $Phase | Out-Null
-        $pu = Invoke-MG $cS @("push", "origin", "main") $Phase -TimeoutSec 3600
+        Invoke-TW $cS @("remote", "add", "origin", $csrv.Url) $Phase | Out-Null
+        $pu = Invoke-TW $cS @("push", "origin", "main") $Phase -TimeoutSec 3600
         $srvRepo = Join-Path $csrv.DataDir ("repos\" + $csrv.RepoName)
         $mans = @(Get-ChildItem (Join-Path $csrv.DataDir "storage") -Recurse -File -Force -ErrorAction SilentlyContinue |
           Where-Object { $_.FullName -match '[\\/]manifests[\\/]' }).Count
@@ -727,11 +727,11 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
         $mOk = ($mans -ge $nV)
         Write-QaGate $Phase "rechunk-server-manifests" $mOk ("server manifests={0} (need >={1}, one per version)" -f $mans, $nV)
         if (-not $mOk) { $script:AllPass = $false }
-        $cl = Invoke-MG $null @("clone", $csrv.Url, $cC) $Phase -TimeoutSec 3600
+        $cl = Invoke-TW $null @("clone", $csrv.Url, $cC) $Phase -TimeoutSec 3600
         $mism = 0; $checked = 0
         if ($cl.Exit -eq 0) {
           for ($v = $nV - 1; $v -ge 0; $v--) {
-            if ($v -lt $nV - 1) { Invoke-MG $cC @("reset", "--hard", "HEAD~1") $Phase -TimeoutSec 1800 | Out-Null }
+            if ($v -lt $nV - 1) { Invoke-TW $cC @("reset", "--hard", "HEAD~1") $Phase -TimeoutSec 1800 | Out-Null }
             $cf = Join-Path $cC "clip.bin"
             if ((Test-Path $cf) -and ((Get-QaHash $cf) -eq $vh[$v])) { $checked++ } else { $mism++ }
           }
@@ -739,8 +739,8 @@ if ((-not $Only) -or ($Only -eq "rechunk")) {
         $vOk = ($cl.Exit -eq 0) -and ($mism -eq 0) -and ($checked -eq $nV)
         Write-QaGate $Phase "rechunk-versions" $vOk ("clone-exit={0} versions-identical={1}/{2} mismatches={3}" -f $cl.Exit, $checked, $nV, $mism)
         if (-not $vOk) { $script:AllPass = $false }
-        $fc = Invoke-MG $cC @("fsck", "--full") $Phase -TimeoutSec 1800
-        $fs = Invoke-MG $srvRepo @("fsck", "--full") $Phase -TimeoutSec 1800
+        $fc = Invoke-TW $cC @("fsck", "--full") $Phase -TimeoutSec 1800
+        $fs = Invoke-TW $srvRepo @("fsck", "--full") $Phase -TimeoutSec 1800
         $fOk = ($fc.Exit -eq 0) -and ($fs.Exit -eq 0) -and ($fc.Out -notmatch "(?i)corrupt|missing|failed") -and ($fs.Out -notmatch "(?i)corrupt|missing|failed")
         Write-QaGate $Phase "rechunk-fsck" $fOk ("clone-fsck={0} server-fsck={1}" -f $fc.Exit, $fs.Exit)
         if (-not $fOk) { $script:AllPass = $false }
@@ -783,11 +783,11 @@ if ((-not $Only) -or ($Only -eq "missingmanifest")) {
     if ($msrv) {
       $mS = Join-Path $QA.Work "remote-missingmanifest"
       if (Test-Path $mS) { Remove-Item -Recurse -Force $mS }
-      Invoke-MG $null @("init", $mS) $Phase | Out-Null
+      Invoke-TW $null @("init", $mS) $Phase | Out-Null
       New-QaBinaryFixture (Join-Path $mS "big.bin") 7 65200
-      Invoke-MG $mS @("add", "big.bin") $Phase -TimeoutSec 1800 | Out-Null
-      Invoke-MG $mS @("commit", "-m", "big") $Phase -TimeoutSec 1800 | Out-Null
-      Invoke-MG $mS @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
+      Invoke-TW $mS @("add", "big.bin") $Phase -TimeoutSec 1800 | Out-Null
+      Invoke-TW $mS @("commit", "-m", "big") $Phase -TimeoutSec 1800 | Out-Null
+      Invoke-TW $mS @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
       $man = @(Get-ChildItem (Join-Path $mS ".takewhale") -Recurse -File -Force |
         Where-Object { $_.FullName -match '[\\/]manifests[\\/]' })
       $setupOk = ($man.Count -eq 1)
@@ -796,7 +796,7 @@ if ((-not $Only) -or ($Only -eq "missingmanifest")) {
       else {
         $keep = Join-Path $QA.Work "remote-missingmanifest.saved"
         Move-Item $man[0].FullName $keep -Force
-        $pu = Invoke-MG $mS @("push", "origin", "main") $Phase -TimeoutSec 1800
+        $pu = Invoke-TW $mS @("push", "origin", "main") $Phase -TimeoutSec 1800
         $refused = ($pu.Exit -ne 0) -and ($pu.Out -match "(?i)manifest|not found|failed to read")
         Write-QaGate $Phase "missingmanifest-refused" $refused ("push-exit={0} out={1}" -f $pu.Exit, (($pu.Out -split "`n" | Where-Object { $_ -match "(?i)manifest|error" } | Select-Object -First 1) -join "").Trim())
         if (-not $refused) { $script:AllPass = $false }
@@ -807,7 +807,7 @@ if ((-not $Only) -or ($Only -eq "missingmanifest")) {
         Write-QaGate $Phase "missingmanifest-no-ref" $noRef ("server refs/heads/main files={0} (must be 0)" -f $refs.Count)
         if (-not $noRef) { $script:AllPass = $false }
         Move-Item $keep $man[0].FullName -Force
-        $p2 = Invoke-MG $mS @("push", "origin", "main") $Phase -TimeoutSec 1800
+        $p2 = Invoke-TW $mS @("push", "origin", "main") $Phase -TimeoutSec 1800
         # also proves the ref lookup above can see a ref when one exists
         $refs2 = @(Get-ChildItem $srvRepo -Recurse -File -Force -ErrorAction SilentlyContinue |
           Where-Object { $_.FullName -match '[\\/]refs[\\/]heads[\\/]main$' }).Count
@@ -846,44 +846,44 @@ if ((-not $Only) -or ($Only -eq "pullbranch")) {
       $bA = Join-Path $QA.Work "remote-pullbranch-a"
       $bB = Join-Path $QA.Work "remote-pullbranch-b"
       foreach ($d in @($bA, $bB)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
-      Invoke-MG $null @("init", $bB) $Phase | Out-Null
+      Invoke-TW $null @("init", $bB) $Phase | Out-Null
       Set-Content (Join-Path $bB "a.txt") "one" -NoNewline
-      Invoke-MG $bB @("add", "a.txt") $Phase | Out-Null
-      Invoke-MG $bB @("commit", "-m", "one") $Phase | Out-Null
-      Invoke-MG $bB @("remote", "add", "origin", $bsrv.Url) $Phase | Out-Null
-      $p1 = Invoke-MG $bB @("push", "origin", "main") $Phase
-      $cl = Invoke-MG $null @("clone", $bsrv.Url, $bA) $Phase
+      Invoke-TW $bB @("add", "a.txt") $Phase | Out-Null
+      Invoke-TW $bB @("commit", "-m", "one") $Phase | Out-Null
+      Invoke-TW $bB @("remote", "add", "origin", $bsrv.Url) $Phase | Out-Null
+      $p1 = Invoke-TW $bB @("push", "origin", "main") $Phase
+      $cl = Invoke-TW $null @("clone", $bsrv.Url, $bA) $Phase
       # B: a second commit on main and a new branch with a large file
       Set-Content (Join-Path $bB "a.txt") "two" -NoNewline
-      Invoke-MG $bB @("add", "a.txt") $Phase | Out-Null
-      Invoke-MG $bB @("commit", "-m", "two") $Phase | Out-Null
-      $p2 = Invoke-MG $bB @("push", "origin", "main") $Phase
-      Invoke-MG $bB @("branch", "create", "late") $Phase | Out-Null
-      Invoke-MG $bB @("branch", "switch", "late") $Phase | Out-Null
+      Invoke-TW $bB @("add", "a.txt") $Phase | Out-Null
+      Invoke-TW $bB @("commit", "-m", "two") $Phase | Out-Null
+      $p2 = Invoke-TW $bB @("push", "origin", "main") $Phase
+      Invoke-TW $bB @("branch", "create", "late") $Phase | Out-Null
+      Invoke-TW $bB @("branch", "switch", "late") $Phase | Out-Null
       New-QaBinaryFixture (Join-Path $bB "late.bin") 6 65300
-      Invoke-MG $bB @("add", "late.bin") $Phase | Out-Null
-      Invoke-MG $bB @("commit", "-m", "late") $Phase | Out-Null
-      $p3 = Invoke-MG $bB @("push", "-u", "origin", "late") $Phase
+      Invoke-TW $bB @("add", "late.bin") $Phase | Out-Null
+      Invoke-TW $bB @("commit", "-m", "late") $Phase | Out-Null
+      $p3 = Invoke-TW $bB @("push", "-u", "origin", "late") $Phase
       $setupOk = ($p1.Exit -eq 0) -and ($cl.Exit -eq 0) -and ($p2.Exit -eq 0) -and ($p3.Exit -eq 0)
       if (-not $setupOk) {
         Write-QaGate $Phase "pullbranch-all" $false "setup failed: push1=$($p1.Exit) clone=$($cl.Exit) push2=$($p2.Exit) push3=$($p3.Exit)"
         $script:AllPass = $false
       } else {
-        $r0 = Invoke-MG $bA @("branch", "list", "-r") $Phase
+        $r0 = Invoke-TW $bA @("branch", "list", "-r") $Phase
         $before = ($r0.Exit -eq 0) -and ($r0.Out -notmatch "origin/late")
         Write-QaGate $Phase "pullbranch-before" $before ("A does not know origin/late before the pull: {0}" -f $before)
         if (-not $before) { $script:AllPass = $false }
-        $pl = Invoke-MG $bA @("pull", "origin", "main") $Phase -TimeoutSec 1800
-        $r1 = Invoke-MG $bA @("branch", "list", "-r") $Phase
+        $pl = Invoke-TW $bA @("pull", "origin", "main") $Phase -TimeoutSec 1800
+        $r1 = Invoke-TW $bA @("branch", "list", "-r") $Phase
         $trk = Test-Path (Join-Path $bA ".takewhale\refs\remotes\origin\late")
         $listed = ($pl.Exit -eq 0) -and ($r1.Out -match "origin/late") -and $trk
         Write-QaGate $Phase "pullbranch-listed" $listed ("pull-exit={0} origin/late-in-branch-list={1} tracking-ref-file={2}" -f $pl.Exit, ($r1.Out -match "origin/late"), $trk)
         if (-not $listed) { $script:AllPass = $false }
-        $fk = Invoke-MG $bA @("fsck") $Phase -TimeoutSec 1800
+        $fk = Invoke-TW $bA @("fsck") $Phase -TimeoutSec 1800
         $fOk = ($fk.Exit -eq 0) -and ($fk.Out -notmatch "(?i)missing|corrupt|failed")
         Write-QaGate $Phase "pullbranch-fsck" $fOk ("fsck-exit={0} {1}" -f $fk.Exit, (($fk.Out -split "`n" | Where-Object { $_ -match "(?i)missing|corrupt|failed" } | Select-Object -First 1) -join "").Trim())
         if (-not $fOk) { $script:AllPass = $false }
-        $sw = Invoke-MG $bA @("branch", "switch", "late") $Phase -TimeoutSec 1800
+        $sw = Invoke-TW $bA @("branch", "switch", "late") $Phase -TimeoutSec 1800
         $swOk = ($sw.Exit -eq 0) -and (Test-Path (Join-Path $bA "late.bin")) -and ((Get-QaHash (Join-Path $bA "late.bin")) -eq (Get-QaHash (Join-Path $bB "late.bin")))
         Write-QaGate $Phase "pullbranch-switch" $swOk ("switch-exit={0} late.bin byte-identical to B's={1}" -f $sw.Exit, $swOk)
         if (-not $swOk) { $script:AllPass = $false }
@@ -936,71 +936,71 @@ if ((-not $Only) -or ($Only -eq "syncerrors")) {
         if (-not $ok) { $script:AllPass = $false }
       }
       # -- no author, no origin ---------------------------------------------------------
-      Invoke-MG $null @("init", $eN) $Phase | Out-Null
+      Invoke-TW $null @("init", $eN) $Phase | Out-Null
       Set-Content (Join-Path $eN "a.txt") "a" -NoNewline
-      Invoke-MG $eN @("add", "a.txt") $Phase | Out-Null
+      Invoke-TW $eN @("add", "a.txt") $Phase | Out-Null
       Remove-Item Env:\TAKEWHALE_AUTHOR_NAME -EA SilentlyContinue
       Remove-Item Env:\TAKEWHALE_AUTHOR_EMAIL -EA SilentlyContinue
-      $c0 = Invoke-MG $eN @("--machine", "commit", "-m", "x") $Phase
+      $c0 = Invoke-TW $eN @("--machine", "commit", "-m", "x") $Phase
       $env:TAKEWHALE_AUTHOR_NAME = $savedAN; $env:TAKEWHALE_AUTHOR_EMAIL = $savedAE
       & $codeGate "syncerrors-no-author" "author_missing" $c0
-      Invoke-MG $eN @("commit", "-m", "one") $Phase | Out-Null
+      Invoke-TW $eN @("commit", "-m", "one") $Phase | Out-Null
       foreach ($cmd in @("push", "pull", "fetch")) {
-        & $codeGate "syncerrors-no-origin-$cmd" "remote_missing" (Invoke-MG $eN @("--machine", $cmd) $Phase)
+        & $codeGate "syncerrors-no-origin-$cmd" "remote_missing" (Invoke-TW $eN @("--machine", $cmd) $Phase)
       }
       # -- new branch needs an upstream ----------------------------------------------------
-      Invoke-MG $null @("init", $eS) $Phase | Out-Null
+      Invoke-TW $null @("init", $eS) $Phase | Out-Null
       Set-Content (Join-Path $eS "a.txt") "a" -NoNewline
-      Invoke-MG $eS @("add", "a.txt") $Phase | Out-Null
-      Invoke-MG $eS @("commit", "-m", "one") $Phase | Out-Null
-      Invoke-MG $eS @("remote", "add", "origin", $ssrv.Url) $Phase | Out-Null
-      $pm = Invoke-MG $eS @("push", "origin", "main") $Phase
-      Invoke-MG $eS @("branch", "create", "feat") $Phase | Out-Null
-      Invoke-MG $eS @("branch", "switch", "feat") $Phase | Out-Null
-      $pn = Invoke-MG $eS @("--machine", "push") $Phase
+      Invoke-TW $eS @("add", "a.txt") $Phase | Out-Null
+      Invoke-TW $eS @("commit", "-m", "one") $Phase | Out-Null
+      Invoke-TW $eS @("remote", "add", "origin", $ssrv.Url) $Phase | Out-Null
+      $pm = Invoke-TW $eS @("push", "origin", "main") $Phase
+      Invoke-TW $eS @("branch", "create", "feat") $Phase | Out-Null
+      Invoke-TW $eS @("branch", "switch", "feat") $Phase | Out-Null
+      $pn = Invoke-TW $eS @("--machine", "push") $Phase
       & $codeGate "syncerrors-no-upstream" "no_upstream" $pn
-      $pu = Invoke-MG $eS @("--machine", "push", "--set-upstream", "origin", "feat") $Phase
+      $pu = Invoke-TW $eS @("--machine", "push", "--set-upstream", "origin", "feat") $Phase
       $puE = Get-QaEnvelope $pu.Out
       $puOk = ($pm.Exit -eq 0) -and ($pu.Exit -eq 0) -and $puE -and ($puE.ok -eq $true)
       Write-QaGate $Phase "syncerrors-set-upstream" $puOk ("main-push={0} set-upstream-exit={1}" -f $pm.Exit, $pu.Exit)
       if (-not $puOk) { $script:AllPass = $false }
       # -- server-only branches, seen from a clone ----------------------------------------------
-      $cl = Invoke-MG $null @("clone", $ssrv.Url, $eC) $Phase
-      Invoke-MG $eS @("branch", "switch", "main") $Phase | Out-Null
+      $cl = Invoke-TW $null @("clone", $ssrv.Url, $eC) $Phase
+      Invoke-TW $eS @("branch", "switch", "main") $Phase | Out-Null
       foreach ($b in @("late", "edit")) {
-        Invoke-MG $eS @("branch", "create", $b) $Phase | Out-Null
-        Invoke-MG $eS @("branch", "switch", $b) $Phase | Out-Null
-        if ($b -eq "late") { Set-Content (Join-Path $eS "late.txt") "late" -NoNewline; Invoke-MG $eS @("add", "late.txt") $Phase | Out-Null }
-        else { Set-Content (Join-Path $eS "a.txt") "theirs" -NoNewline; Invoke-MG $eS @("add", "a.txt") $Phase | Out-Null }
-        Invoke-MG $eS @("commit", "-m", $b) $Phase | Out-Null
-        Invoke-MG $eS @("push", "-u", "origin", $b) $Phase | Out-Null
-        Invoke-MG $eS @("branch", "switch", "main") $Phase | Out-Null
+        Invoke-TW $eS @("branch", "create", $b) $Phase | Out-Null
+        Invoke-TW $eS @("branch", "switch", $b) $Phase | Out-Null
+        if ($b -eq "late") { Set-Content (Join-Path $eS "late.txt") "late" -NoNewline; Invoke-TW $eS @("add", "late.txt") $Phase | Out-Null }
+        else { Set-Content (Join-Path $eS "a.txt") "theirs" -NoNewline; Invoke-TW $eS @("add", "a.txt") $Phase | Out-Null }
+        Invoke-TW $eS @("commit", "-m", $b) $Phase | Out-Null
+        Invoke-TW $eS @("push", "-u", "origin", $b) $Phase | Out-Null
+        Invoke-TW $eS @("branch", "switch", "main") $Phase | Out-Null
       }
-      $sl = Invoke-MG $eC @("--machine", "branch", "switch", "late") $Phase
+      $sl = Invoke-TW $eC @("--machine", "branch", "switch", "late") $Phase
       $slE = Get-QaEnvelope $sl.Out
       $slOk = ($cl.Exit -eq 0) -and ($sl.Exit -eq 0) -and $slE -and ($slE.ok -eq $true) -and (Test-Path (Join-Path $eC "late.txt"))
       Write-QaGate $Phase "syncerrors-server-only-branch" $slOk ("clone-exit={0} switch-exit={1} late.txt-present={2}" -f $cl.Exit, $sl.Exit, (Test-Path (Join-Path $eC "late.txt")))
       if (-not $slOk) { $script:AllPass = $false }
       # -- unsaved work: a real server-only branch that changes a.txt is refused, work stays ----
-      Invoke-MG $eC @("branch", "switch", "main") $Phase | Out-Null
+      Invoke-TW $eC @("branch", "switch", "main") $Phase | Out-Null
       Set-Content (Join-Path $eC "a.txt") "mine" -NoNewline
-      $ow = Invoke-MG $eC @("--machine", "branch", "switch", "edit") $Phase
+      $ow = Invoke-TW $eC @("--machine", "branch", "switch", "edit") $Phase
       & $codeGate "syncerrors-would-overwrite" "would_overwrite" $ow
       $kept = ((Get-Content (Join-Path $eC "a.txt") -Raw) -eq "mine")
       Write-QaGate $Phase "syncerrors-work-untouched" $kept ("a.txt still 'mine': {0}" -f $kept)
       if (-not $kept) { $script:AllPass = $false }
       # -- mistyped branch with unsaved work: not found, not "you have changes" -----------------------
-      & $codeGate "syncerrors-typo-online" "branch_not_found" (Invoke-MG $eC @("--machine", "branch", "switch", "featrue") $Phase)
+      & $codeGate "syncerrors-typo-online" "branch_not_found" (Invoke-TW $eC @("--machine", "branch", "switch", "featrue") $Phase)
       # -- server down ---------------------------------------------------------------------------
       $dead = "http://127.0.0.1:{0}/r" -f (Get-QaFreePort)
-      Invoke-MG $eC @("remote", "set-url", "origin", $dead) $Phase | Out-Null
-      $to = Invoke-MG $eC @("--machine", "branch", "switch", "featrue") $Phase
+      Invoke-TW $eC @("remote", "set-url", "origin", $dead) $Phase | Out-Null
+      $to = Invoke-TW $eC @("--machine", "branch", "switch", "featrue") $Phase
       & $codeGate "syncerrors-typo-offline" "branch_not_found" $to
       $toE = Get-QaEnvelope $to.Out
       $reach = $toE -and $toE.error -and ("$($toE.error.message)" -match "could not be reached")
       Write-QaGate $Phase "syncerrors-typo-offline-says-unreachable" $reach ("message mentions 'could not be reached': {0}" -f [bool]$reach)
       if (-not $reach) { $script:AllPass = $false }
-      & $codeGate "syncerrors-offline-push" "server_unreachable" (Invoke-MG $eC @("--machine", "push", "origin", "main") $Phase)
+      & $codeGate "syncerrors-offline-push" "server_unreachable" (Invoke-TW $eC @("--machine", "push", "origin", "main") $Phase)
     }
   } catch {
     Write-QaGate $Phase "syncerrors-all" $false "unexpected error: $_"
@@ -1035,20 +1035,20 @@ if ((-not $Only) -or ($Only -eq "autogc")) {
     if (Test-Path $gR) { Remove-Item -Recurse -Force $gR }
     $env:TAKEWHALE_NO_AUTO_GC = "1"
     $env:TAKEWHALE_GC_GRACE_SECS = "0"
-    Invoke-MG $null @("init", $gR) $Phase | Out-Null
+    Invoke-TW $null @("init", $gR) $Phase | Out-Null
     Set-Content (Join-Path $gR "base.txt") "base" -NoNewline
-    Invoke-MG $gR @("add", "base.txt") $Phase | Out-Null
-    Invoke-MG $gR @("commit", "-m", "base") $Phase | Out-Null
+    Invoke-TW $gR @("add", "base.txt") $Phase | Out-Null
+    Invoke-TW $gR @("commit", "-m", "base") $Phase | Out-Null
     for ($i = 1; $i -le 110; $i++) {
       Set-Content (Join-Path $gR "x.txt") "orphan $i" -NoNewline
-      Invoke-MG $gR @("add", "x.txt") $Phase | Out-Null
+      Invoke-TW $gR @("add", "x.txt") $Phase | Out-Null
     }
     $loose = { @(Get-ChildItem (Join-Path $gR ".takewhale\objects") -Recurse -File -Force -ErrorAction SilentlyContinue |
       Where-Object { $_.FullName -match '[\\/]objects[\\/][0-9a-f]{2}[\\/]' }).Count }
     $l0 = & $loose
     Remove-Item Env:\TAKEWHALE_NO_AUTO_GC -EA SilentlyContinue
     $env:TAKEWHALE_AUTO_GC_INTERVAL = "1"
-    $cm = Invoke-MG $gR @("--machine", "commit", "-m", "m") $Phase -TimeoutSec 1800
+    $cm = Invoke-TW $gR @("--machine", "commit", "-m", "m") $Phase -TimeoutSec 1800
     $l1 = & $loose
     $cE = Get-QaEnvelope $cm.Out
     $due = ($cm.Exit -eq 0) -and $cE -and ($cE.ok -eq $true) -and ($cE.gc_due -eq $true)
@@ -1057,7 +1057,7 @@ if ((-not $Only) -or ($Only -eq "autogc")) {
     $notInline = ($l0 -ge 100) -and ($l1 -ge $l0)
     Write-QaGate $Phase "autogc-not-inline" $notInline ("loose objects before commit={0} after={1} (a gc inside the commit would drop them to ~6)" -f $l0, $l1)
     if (-not $notInline) { $script:AllPass = $false }
-    $ga = Invoke-MG $gR @("--machine", "gc", "--auto") $Phase -TimeoutSec 1800
+    $ga = Invoke-TW $gR @("--machine", "gc", "--auto") $Phase -TimeoutSec 1800
     $gE = Get-QaEnvelope $ga.Out
     $del = if ($gE -and $gE.data) { [int]$gE.data.objects_deleted } else { -1 }
     $l2 = & $loose
@@ -1077,7 +1077,7 @@ if ((-not $Only) -or ($Only -eq "autogc")) {
 # (copies of one test-files image, each with a unique 10-byte tail so they are 250 distinct
 # blobs) used to cost ~56 ms each in a full decode; the desktop runs plain `status` and stopped
 # refreshing. Measured 2026-12-09: HEAD 0.2 s, pre-fix (bin-b3) 14 s for plain `status`.
-# The bound (MG_QA_STATUS_BOUND_SEC, default 5 s) is ~25x HEAD and well under the pre-fix time,
+# The bound (TW_QA_STATUS_BOUND_SEC, default 5 s) is ~25x HEAD and well under the pre-fix time,
 # so machine noise cannot trip it and a regression to a pixel decode cannot hide.
 # NON-VACUITY. The plain output must carry the "250 staged" summary and a "media: WxH png"
 # line, so a status that skipped the media summary altogether would not pass by being fast.
@@ -1088,10 +1088,10 @@ if ((-not $Only) -or ($Only -eq "statusfast")) {
     $img = Join-Path $QA.TestFiles "blender\blender-3.6-splash\blender-3.6-splash\promo\annecy_banner\maps\sky_splash.png"
     if (-not (Test-Path $img)) { Write-QaGate $Phase "statusfast-all" "SKIP" "fixture missing: $img" }
     else {
-      $bound = [double]$(if ($env:MG_QA_STATUS_BOUND_SEC) { $env:MG_QA_STATUS_BOUND_SEC } else { 5 })
+      $bound = [double]$(if ($env:TW_QA_STATUS_BOUND_SEC) { $env:TW_QA_STATUS_BOUND_SEC } else { 5 })
       $tR = Join-Path $QA.Work "remote-statusfast"
       if (Test-Path $tR) { Remove-Item -Recurse -Force $tR }
-      Invoke-MG $null @("init", $tR) $Phase | Out-Null
+      Invoke-TW $null @("init", $tR) $Phase | Out-Null
       $dir = Join-Path $tR "imgs"
       New-Item -ItemType Directory -Path $dir -Force | Out-Null
       $src = [IO.File]::ReadAllBytes($img)
@@ -1102,12 +1102,12 @@ if ((-not $Only) -or ($Only -eq "statusfast")) {
         [Array]::Copy($tail, 0, $buf, $src.Length, $tail.Length)
         [IO.File]::WriteAllBytes((Join-Path $dir ("i{0:d3}.png" -f $i)), $buf)
       }
-      $ad = Invoke-MG $tR @("add", "imgs") $Phase -TimeoutSec 3600
-      $st = Invoke-MG $tR @("status") $Phase -TimeoutSec 600
+      $ad = Invoke-TW $tR @("add", "imgs") $Phase -TimeoutSec 3600
+      $st = Invoke-TW $tR @("status") $Phase -TimeoutSec 600
       $okP = ($ad.Exit -eq 0) -and ($st.Exit -eq 0) -and ($st.Sec -lt $bound) -and ($st.Out -match "250 staged") -and ($st.Out -match "(?m)media: \d+x\d+ png")
       Write-QaGate $Phase "statusfast-plain" $okP ("add-exit={0} status-exit={1} sec={2} (bound {3}) summary={4} media-line={5}" -f $ad.Exit, $st.Exit, $st.Sec, $bound, ($st.Out -match "250 staged"), ($st.Out -match "(?m)media: \d+x\d+ png"))
       if (-not $okP) { $script:AllPass = $false }
-      $sm = Invoke-MG $tR @("--machine", "status") $Phase -TimeoutSec 600
+      $sm = Invoke-TW $tR @("--machine", "status") $Phase -TimeoutSec 600
       $smE = Get-QaEnvelope $sm.Out
       $nStaged = if ($smE -and $smE.data) { @($smE.data.staged).Count } else { -1 }
       $okM = ($sm.Exit -eq 0) -and ($sm.Sec -lt $bound) -and ($nStaged -eq 250)

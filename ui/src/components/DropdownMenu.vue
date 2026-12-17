@@ -26,11 +26,11 @@ const emit = defineEmits<{ select: [id: string] }>()
   <DropdownMenuRoot :modal="false">
     <DropdownMenuTrigger as-child><slot /></DropdownMenuTrigger>
     <DropdownMenuPortal>
-      <DropdownMenuContent class="mg-menu" :side-offset="6" align="end">
+      <DropdownMenuContent class="tw-menu" :side-offset="6" align="end">
         <template v-for="it in items" :key="it.id">
-          <DropdownMenuSeparator v-if="it.separated" class="mg-menu-sep" />
+          <DropdownMenuSeparator v-if="it.separated" class="tw-menu-sep" />
           <DropdownMenuItem
-            class="mg-menu-item"
+            class="tw-menu-item"
             :class="{ danger: it.danger }"
             :disabled="it.disabled"
             @select="emit('select', it.id)"
@@ -45,7 +45,7 @@ const emit = defineEmits<{ select: [id: string] }>()
 
 <style>
 /* Unscoped: the menu renders in a portal, outside this component's scope id. */
-.mg-menu {
+.tw-menu {
   z-index: 60;
   min-width: 200px;
   padding: var(--space-1);
@@ -55,7 +55,7 @@ const emit = defineEmits<{ select: [id: string] }>()
   color: var(--text);
   box-shadow: var(--shadow-2);
 }
-.mg-menu-item {
+.tw-menu-item {
   display: flex;
   align-items: center;
   height: var(--control-h);
@@ -64,17 +64,17 @@ const emit = defineEmits<{ select: [id: string] }>()
   cursor: pointer;
   outline: none;
 }
-.mg-menu-item[data-highlighted] {
+.tw-menu-item[data-highlighted] {
   background: var(--accent-soft);
 }
-.mg-menu-item[data-disabled] {
+.tw-menu-item[data-disabled] {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.mg-menu-item.danger {
+.tw-menu-item.danger {
   color: var(--danger);
 }
-.mg-menu-sep {
+.tw-menu-sep {
   height: 1px;
   margin: var(--space-1) 0;
   background: var(--border);

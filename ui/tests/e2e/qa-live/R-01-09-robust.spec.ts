@@ -199,7 +199,7 @@ test('R-07 + R-08 + R-09 Dark theme, 1024 px wide, keyboard only', async () => {
   const ROUTES = ['files/all', 'files/changes', 'history/versions', 'history/compare', 'history/tags', 'branches/branches', 'branches/merge', 'branches/sync', 'branches/stash', 'team/locks', 'team/remote', 'team/server', 'settings/general', 'settings/storage', 'settings/maintenance', 'settings/security', 'settings/advanced']
   await rec.step('Open the repository', () => open(page, dir, 'files/all'))
   const cdp = await page.context().newCDPSession(page)
-  const setTheme = (t: 'dark' | 'light') => page.evaluate((v) => { document.documentElement.setAttribute('data-theme', v); try { localStorage.setItem('mg.theme', v) } catch { /* ignore */ } }, t)
+  const setTheme = (t: 'dark' | 'light') => page.evaluate((v) => { document.documentElement.setAttribute('data-theme', v); try { localStorage.setItem('tw.theme', v) } catch { /* ignore */ } }, t)
   /** Text whose colour is too close to its background, plus panels that stayed light in dark mode. */
   const audit = (dark: boolean) => page.evaluate((isDark) => {
     const lum = (c: string) => { const m = c.match(/[\d.]+/g)!.map(Number); const f = (v: number) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }; return { l: 0.2126 * f(m[0]!) + 0.7152 * f(m[1]!) + 0.0722 * f(m[2]!), a: m[3] ?? 1 } }

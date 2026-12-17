@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const row = (page: Page, path: string) => page.locator(`[data-lock="${path}"]`)
 
 async function boot(page: Page, commands: Record<string, unknown> = {}, storage: Record<string, string> = {}, scripts: Record<string, unknown[]> = {}) {
@@ -62,7 +62,7 @@ test.describe('Locks: filter and actions', () => {
   })
 
   test('with a known owner: Mine shows one row marked You with a plain Unlock', async ({ page }) => {
-    await boot(page, {}, { 'mg.lock.owner': JSON.stringify('Mira Okafor') })
+    await boot(page, {}, { 'tw.lock.owner': JSON.stringify('Mira Okafor') })
     await page.getByRole('button', { name: 'Mine' }).click()
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(2)
     await expect(row(page, 'art/hero.psd')).toContainText('You')
@@ -91,7 +91,7 @@ test.describe('Locks: filter and actions', () => {
   })
 
   test('force unlock explains the consequences and needs a second confirmation', async ({ page }) => {
-    await boot(page, {}, { 'mg.lock.owner': JSON.stringify('Mira Okafor') })
+    await boot(page, {}, { 'tw.lock.owner': JSON.stringify('Mira Okafor') })
     await row(page, 'char/rig.fbx').getByRole('button', { name: 'Force unlock…' }).click()
     const dlg = page.getByRole('alertdialog')
     await expect(dlg).toContainText('Force unlock char/rig.fbx?')

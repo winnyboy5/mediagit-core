@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn commit_message_file_replaces_the_message() {
-        let file = std::env::temp_dir().join(format!("mg-msg-{}.txt", std::process::id()));
+        let file = std::env::temp_dir().join(format!("tw-msg-{}.txt", std::process::id()));
         std::fs::write(&file, "hello").unwrap();
         let o = CommitOpts {
             message_file: Some(file.to_string_lossy().into()),

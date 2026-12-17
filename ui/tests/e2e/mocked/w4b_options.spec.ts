@@ -6,7 +6,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 // key rotate-master is reachable. Each test opens the disclosure, sets the option and
 // checks the exact arguments the mocked command receives.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const PW = 'Zebra-pw-Quiet-91!'
 const calls = async (page: Page, cmd: string) => (await ipcCalls(page, cmd)).map((c) => c.args)
 const polled = (page: Page, cmd: string) => expect.poll(async () => (await ipcCalls(page, cmd)).length)

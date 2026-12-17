@@ -115,11 +115,11 @@ try {
   # ---- A11-auth-push ----
   $seed = New-SandboxRepo "a11-seed" $Phase
   New-QaBinaryFixture (Join-Path $seed "asset.bin") 4 82001
-  Invoke-MG $seed @("add", ".") $Phase | Out-Null
-  Invoke-MG $seed @("commit", "-m", "base") $Phase | Out-Null
-  Invoke-MG $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+  Invoke-TW $seed @("add", ".") $Phase | Out-Null
+  Invoke-TW $seed @("commit", "-m", "base") $Phase | Out-Null
+  Invoke-TW $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
-  $noCredPush = Invoke-MG $seed @("push", "origin") $Phase
+  $noCredPush = Invoke-TW $seed @("push", "origin") $Phase
   $noCredRejected = ($noCredPush.Exit -ne 0)
 
   # AU-3: self-registration grants Read, not Write. Open registration that
@@ -132,7 +132,7 @@ try {
   # succeeds once promoted. Testing only the success would no longer prove
   # authorization is doing anything.
   $env:TAKEWHALE_TOKEN = $users["alice"].Token
-  $readPush = Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200
+  $readPush = Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200
   $readPushRejected = ($readPush.Exit -ne 0)
   # The refusal must be legible. Denying a streaming push after the client has
   # started sending drops the connection instead of delivering the status, and
@@ -148,7 +148,7 @@ try {
   # change to take effect"). Without this restart the push is still correctly
   # refused and the assertion below fails for the wrong reason.
   Restart-QaServer $srv $Phase
-  $authPush = Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200
+  $authPush = Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200
   $authPushOk = ($authPush.Exit -eq 0)
 
   Rec "A11-auth-push" ($noCredRejected -and $readPushRejected -and $readPushSaysWhy -and $authPushOk) `
@@ -194,21 +194,21 @@ try {
   $bobDir = Join-Path $QA.Work "a11-bob"
   if (Test-Path $bobDir) { Remove-Item -Recurse -Force $bobDir }
   $env:TAKEWHALE_TOKEN = $users["bob"].Token
-  $bobClone = Invoke-MG $null @("clone", $srv.Url, $bobDir) $Phase -TimeoutSec 1200
+  $bobClone = Invoke-TW $null @("clone", $srv.Url, $bobDir) $Phase -TimeoutSec 1200
   $bobCloneOk = ($bobClone.Exit -eq 0)
 
   New-QaBinaryFixture (Join-Path $bobDir "asset.bin") 4 82002
-  Invoke-MG $bobDir @("add", "asset.bin") $Phase | Out-Null
-  Invoke-MG $bobDir @("commit", "-m", "bob edit") $Phase | Out-Null
-  $bobPush = Invoke-MG $bobDir @("push", "origin") $Phase
+  Invoke-TW $bobDir @("add", "asset.bin") $Phase | Out-Null
+  Invoke-TW $bobDir @("commit", "-m", "bob edit") $Phase | Out-Null
+  $bobPush = Invoke-TW $bobDir @("push", "origin") $Phase
   $bobPushRejected = ($bobPush.Exit -ne 0)
 
   # alice (write grant): push still succeeds with grants enforced
   $env:TAKEWHALE_TOKEN = $users["alice"].Token
   New-QaBinaryFixture (Join-Path $seed "asset2.bin") 2 82003
-  Invoke-MG $seed @("add", "asset2.bin") $Phase | Out-Null
-  Invoke-MG $seed @("commit", "-m", "alice again") $Phase | Out-Null
-  $alicePush2 = Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200
+  Invoke-TW $seed @("add", "asset2.bin") $Phase | Out-Null
+  Invoke-TW $seed @("commit", "-m", "alice again") $Phase | Out-Null
+  $alicePush2 = Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200
   $alicePush2Ok = ($alicePush2.Exit -eq 0)
 
   Rec "A11-auth-grants" ($promoteOk -and $adminIsAdmin -and $adminListOk -and $bobAdminRejected -and $bobCloneOk -and $bobPushRejected -and $alicePush2Ok) `

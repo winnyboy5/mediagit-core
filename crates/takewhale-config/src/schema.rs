@@ -978,10 +978,10 @@ mod tests {
     #[test]
     fn save_keeps_config_owner_only_windows() {
         let dir = tempfile::TempDir::new().unwrap();
-        let mg = dir.path().join(".takewhale");
-        std::fs::create_dir_all(&mg).unwrap();
+        let tw = dir.path().join(".takewhale");
+        std::fs::create_dir_all(&tw).unwrap();
         let grant = std::process::Command::new("icacls")
-            .arg(&mg)
+            .arg(&tw)
             .args(["/grant", "*S-1-1-0:(OI)(CI)R"])
             .output()
             .unwrap();
@@ -991,7 +991,7 @@ mod tests {
         // on the localized name of the Everyone account: `WD` is its alias.
         let saved = dir.path().join("acl.sddl");
         let out = std::process::Command::new("icacls")
-            .arg(mg.join("config.toml"))
+            .arg(tw.join("config.toml"))
             .arg("/save")
             .arg(&saved)
             .output()

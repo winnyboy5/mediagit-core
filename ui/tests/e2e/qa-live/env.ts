@@ -5,25 +5,25 @@ import { join, resolve } from 'node:path'
 // Shared paths, binaries and app lifecycle for the live QA campaign.
 
 export const repoRoot = resolve(import.meta.dirname, '..', '..', '..', '..')
-// Results root (outside the repo). Override with MG_QA_ROOT.
-export const QA = process.env.MG_QA_ROOT ?? resolve(repoRoot, '..', 'qa-live')
+// Results root (outside the repo). Override with TW_QA_ROOT.
+export const QA = process.env.TW_QA_ROOT ?? resolve(repoRoot, '..', 'qa-live')
 // Run id. Playwright runs globalSetup and workers in separate processes, so the runner
-// (dev-tests/qa-suite/scripts/run_qalive.ps1) sets MG_QA_DAY explicitly. The timestamp default is for ad-hoc
-// runs only: set MG_QA_DAY yourself if you run globalSetup and the specs in different invocations.
+// (dev-tests/qa-suite/scripts/run_qalive.ps1) sets TW_QA_DAY explicitly. The timestamp default is for ad-hoc
+// runs only: set TW_QA_DAY yourself if you run globalSetup and the specs in different invocations.
 const stamp = () => new Date().toISOString().replace(/\..*$/, '').replace(/[-:]/g, '').replace('T', '-')
-export const DAY = process.env.MG_QA_DAY ?? (process.env.MG_QA_DAY = `run-${stamp()}`)
+export const DAY = process.env.TW_QA_DAY ?? (process.env.TW_QA_DAY = `run-${stamp()}`)
 export const OUT = join(QA, DAY)
 export const WORK = join(QA, 'work')
 // Same variable GA's dev-tests/qa-suite/config.ps1 uses.
-export const CORPUS = process.env.MG_QA_TESTFILES ?? join(repoRoot, 'test-files')
-const profile = process.env.MG_QA_PROFILE ?? 'release'
+export const CORPUS = process.env.TW_QA_TESTFILES ?? join(repoRoot, 'test-files')
+const profile = process.env.TW_QA_PROFILE ?? 'release'
 const bin = (n: string) => join(repoRoot, 'target', profile, n)
-export const CLI = process.env.MG_QA_CLI ?? bin('takewhale.exe')
-export const SERVER = process.env.MG_QA_SERVER ?? bin('takewhale-server.exe')
-export const DESKTOP = process.env.MG_QA_DESKTOP ?? bin('takewhale-desktop.exe')
+export const CLI = process.env.TW_QA_CLI ?? bin('takewhale.exe')
+export const SERVER = process.env.TW_QA_SERVER ?? bin('takewhale-server.exe')
+export const DESKTOP = process.env.TW_QA_DESKTOP ?? bin('takewhale-desktop.exe')
 // Silo/MinIO client used by S-13 only. Unset or missing makes S-13 record SKIP.
-export const MCLI = process.env.MG_QA_MCLI
-export const CDP_PORT = Number(process.env.MG_QA_CDP_PORT ?? 9333)
+export const MCLI = process.env.TW_QA_MCLI
+export const CDP_PORT = Number(process.env.TW_QA_CDP_PORT ?? 9333)
 export const CLI_ENV: Record<string, string> = {
   TAKEWHALE_AUTHOR_NAME: 'QA Live',
   TAKEWHALE_AUTHOR_EMAIL: 'qa-live@example.test',

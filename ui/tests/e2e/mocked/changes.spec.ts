@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcEmit, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('flat') }
 
 const list = (page: Page) => page.getByRole('tree', { name: 'Changes' })
 const OPTS = { all: false, dryRun: false, force: false, update: false, ignoreRemoval: false }
@@ -90,7 +90,7 @@ test.describe('Changes: cancel staging (BUG-038)', () => {
 
 test.describe('Changes: tree and flat', () => {
   test('Tree groups by folder and collapses; Flat lists paths; choice persists', async ({ page }) => {
-    await boot(page, {}, { 'mg.changes.mode': JSON.stringify('tree') })
+    await boot(page, {}, { 'tw.changes.mode': JSON.stringify('tree') })
     await expect(list(page).getByRole('treeitem', { name: /audio\// })).toBeVisible()
     await list(page).getByRole('treeitem', { name: /audio\// }).click()
     await page.keyboard.press('ArrowLeft')
@@ -171,7 +171,7 @@ test.describe('Changes: include and save', () => {
   })
 
   test('a folder checkbox covers every file below it', async ({ page }) => {
-    await boot(page, {}, { 'mg.changes.mode': JSON.stringify('tree') })
+    await boot(page, {}, { 'tw.changes.mode': JSON.stringify('tree') })
     await expect(list(page).getByRole('checkbox', { name: 'Include audio' })).toHaveAttribute('aria-checked', 'false')
     await expect(list(page).getByRole('checkbox', { name: 'Include video' })).toHaveAttribute('aria-checked', 'false')
     await list(page).getByRole('checkbox', { name: 'Include audio' }).click()

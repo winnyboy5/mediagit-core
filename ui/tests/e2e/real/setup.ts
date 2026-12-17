@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 
 // Global setup for the real-app suite. Returns the teardown (Playwright runs a function
 // returned from globalSetup after the run). Specs read the JSON state file named by
-// MG_E2E_STATE; teardown stops exactly the PIDs this file spawned, as process trees.
+// TW_E2E_STATE; teardown stops exactly the PIDs this file spawned, as process trees.
 
 export interface E2EState {
   root: string
@@ -28,8 +28,8 @@ const repoRoot = resolve(uiDir, '..')
 const AUTHOR = { TAKEWHALE_AUTHOR_NAME: 'E2E Tester', TAKEWHALE_AUTHOR_EMAIL: 'e2e@example.test' }
 
 export function readState(): E2EState {
-  const p = process.env.MG_E2E_STATE
-  if (!p) throw new Error('MG_E2E_STATE not set: run through playwright.real.config.ts')
+  const p = process.env.TW_E2E_STATE
+  if (!p) throw new Error('TW_E2E_STATE not set: run through playwright.real.config.ts')
   return JSON.parse(readFileSync(p, 'utf8')) as E2EState
 }
 
@@ -73,15 +73,15 @@ function killTree(pid: number) {
 }
 
 export default async function globalSetup() {
-  const exe = process.env.MG_E2E_DESKTOP_EXE ?? join(repoRoot, 'target', 'debug', 'takewhale-desktop.exe')
-  const cli = process.env.MG_E2E_CLI ?? join(repoRoot, 'target', 'debug', 'takewhale.exe')
-  const server = process.env.MG_E2E_SERVER ?? join(repoRoot, 'target', 'debug', 'takewhale-server.exe')
-  const cdpPort = Number(process.env.MG_E2E_CDP_PORT ?? 9333)
+  const exe = process.env.TW_E2E_DESKTOP_EXE ?? join(repoRoot, 'target', 'debug', 'takewhale-desktop.exe')
+  const cli = process.env.TW_E2E_CLI ?? join(repoRoot, 'target', 'debug', 'takewhale.exe')
+  const server = process.env.TW_E2E_SERVER ?? join(repoRoot, 'target', 'debug', 'takewhale-server.exe')
+  const cdpPort = Number(process.env.TW_E2E_CDP_PORT ?? 9333)
   for (const [k, p] of [['desktop exe', exe], ['cli', cli], ['server', server]] as const) {
-    if (!existsSync(p)) throw new Error(`${k} not found: ${p} (build the debug binaries or set MG_E2E_*)`)
+    if (!existsSync(p)) throw new Error(`${k} not found: ${p} (build the debug binaries or set TW_E2E_*)`)
   }
 
-  const root = mkdtempSync(join(tmpdir(), 'mg-e2e-'))
+  const root = mkdtempSync(join(tmpdir(), 'tw-e2e-'))
   const logs = join(root, 'logs')
   mkdirSync(logs)
   const state: E2EState = {
@@ -89,19 +89,19 @@ export default async function globalSetup() {
     serverPort: 0, pids: [], tempDirs: [root], env: { ...AUTHOR },
   }
   const statePath = join(root, 'state.json')
-  process.env.MG_E2E_STATE = statePath
+  process.env.TW_E2E_STATE = statePath
   const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2))
   const env = { ...process.env, ...AUTHOR, TAKEWHALE_CDC_SEED: '20260716' }
-  const mg = (cwd: string, ...args: string[]) => execFileSync(cli, args, { cwd, env, encoding: 'utf8' })
+  const tw = (cwd: string, ...args: string[]) => execFileSync(cli, args, { cwd, env, encoding: 'utf8' })
 
   // Machine mode with the passphrase as one stdin line, the way the desktop app drives the CLI.
-  const mgIn = (cwd: string, input: string, ...args: string[]) =>
+  const twIn = (cwd: string, input: string, ...args: string[]) =>
     execFileSync(cli, ['--machine', '--secret-stdin', ...args], { cwd, env, encoding: 'utf8', input: `${input}\n` })
 
   const teardown = async () => {
     for (const pid of [...state.pids].reverse()) killTree(pid)
     await new Promise((r) => setTimeout(r, 1000))
-    if (process.env.MG_E2E_KEEP === '1') return
+    if (process.env.TW_E2E_KEEP === '1') return
     for (const d of state.tempDirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   }
   const start = (cmd: string, args: string[], name: string, extra: Record<string, string> = {}, shell = false, hide = true): ChildProcess => {
@@ -122,13 +122,13 @@ export default async function globalSetup() {
     const repoName = 'hero-film'
     const srvRepo = join(srvDir, 'repos', repoName)
     mkdirSync(srvRepo, { recursive: true })
-    mg(root, 'init', '--bare', srvRepo)
+    tw(root, 'init', '--bare', srvRepo)
     const fwd = (p: string) => p.replace(/\\/g, '/')
     writeFileSync(join(srvRepo, '.takewhale', 'config.toml'), `[storage]\nbackend = "filesystem"\nbase_path = "${fwd(join(srvDir, 'storage'))}"\n`)
     // a second server repo for the encrypted fixture
     const lockedSrv = join(srvDir, 'repos', 'locked-film')
     mkdirSync(lockedSrv, { recursive: true })
-    mg(root, 'init', '--bare', lockedSrv)
+    tw(root, 'init', '--bare', lockedSrv)
     writeFileSync(join(lockedSrv, '.takewhale', 'config.toml'), `[storage]\nbackend = "filesystem"\nbase_path = "${fwd(join(srvDir, 'storage-locked'))}"\n`)
     state.serverPort = await freePort()
     writeFileSync(join(srvDir, 'server.toml'), `port = ${state.serverPort}\nhost = "127.0.0.1"\nrepos_dir = "${fwd(join(srvDir, 'repos'))}"\nenable_rate_limiting = true\n\n[encryption]\nenabled = true\nmaster_key_path = "${fwd(join(srvDir, 'master.key'))}"\n`)
@@ -140,7 +140,7 @@ export default async function globalSetup() {
 
     // --- fixture repo via the real CLI ---
     mkdirSync(state.repo)
-    mg(state.repo, 'init')
+    tw(state.repo, 'init')
     writeFileSync(join(state.repo, 'notes.txt'), 'first draft\n')
     mkdirSync(join(state.repo, 'art'))
     // ~6 MB deterministic pseudo-random bytes (a binary-ish asset worth locking)
@@ -152,19 +152,19 @@ export default async function globalSetup() {
     }
     writeFileSync(join(state.repo, 'art', 'hero.bin'), bin)
     writeFileSync(join(state.repo, 'README.md'), '# hero-film\n')
-    mg(state.repo, 'add', '.')
-    mg(state.repo, 'commit', '-m', 'Initial fixture')
-    mg(state.repo, 'remote', 'add', 'origin', state.remoteUrl)
-    mg(state.repo, 'push', '-u', 'origin', 'main')
+    tw(state.repo, 'add', '.')
+    tw(state.repo, 'commit', '-m', 'Initial fixture')
+    tw(state.repo, 'remote', 'add', 'origin', state.remoteUrl)
+    tw(state.repo, 'push', '-u', 'origin', 'main')
 
     // --- encrypted fixture repo: key init and every later read take the passphrase on stdin ---
     mkdirSync(state.locked)
-    mg(state.locked, 'init')
-    mgIn(state.locked, state.passphrase, 'key', 'init')
+    tw(state.locked, 'init')
+    twIn(state.locked, state.passphrase, 'key', 'init')
     writeFileSync(join(state.locked, 'secret.txt'), 'classified storyboard\n')
-    mgIn(state.locked, state.passphrase, 'add', '.')
-    mgIn(state.locked, state.passphrase, 'commit', '-m', 'Encrypted initial')
-    mg(state.locked, 'remote', 'add', 'origin', `${base}/locked-film`)
+    twIn(state.locked, state.passphrase, 'add', '.')
+    twIn(state.locked, state.passphrase, 'commit', '-m', 'Encrypted initial')
+    tw(state.locked, 'remote', 'add', 'origin', `${base}/locked-film`)
 
     // --- Vite dev server (the debug desktop build loads http://localhost:5173) ---
     const devUp = await up('http://localhost:5173').catch(() => false)
@@ -220,7 +220,7 @@ $wv = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'"
 Write-Output '--- msedgewebview2 processes ---'
 $wv | ForEach-Object { $c = [string]$_.CommandLine; "$($_.ProcessId) parent=$($_.ParentProcessId) $c" }
 Write-Output '--- DevToolsActivePort files ---'
-foreach ($d in @($env:MG_DIAG_WV, (Join-Path $env:LOCALAPPDATA 'com.takewhale.desktop'))) {
+foreach ($d in @($env:TW_DIAG_WV, (Join-Path $env:LOCALAPPDATA 'com.takewhale.desktop'))) {
   if ($d -and (Test-Path $d)) { Get-ChildItem $d -Recurse -Filter DevToolsActivePort -Force -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName): $((Get-Content $_.FullName -Raw))" } }
 }
 Write-Output '--- Edge / WebView2 policies (a policy can drop --remote-debugging-port) ---'
@@ -228,12 +228,12 @@ foreach ($k in 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge', 'HKCU:\\Software\\P
   if (Test-Path $k) { @(Get-Item $k) + @(Get-ChildItem $k -Recurse -ErrorAction SilentlyContinue) | ForEach-Object { $key = $_; "$($key.Name): " + (($key.GetValueNames() | ForEach-Object { "$_=$($key.GetValue($_))" }) -join '; ') } } else { "$k : (none)" }
 }
 Write-Output '--- listening sockets of desktop + webview2 ---'
-$pids = @([int]$env:MG_DIAG_PID) + @($wv | ForEach-Object { [int]$_.ProcessId })
+$pids = @([int]$env:TW_DIAG_PID) + @($wv | ForEach-Object { [int]$_.ProcessId })
 Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $pids -contains $_.OwningProcess } | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort) pid=$($_.OwningProcess)" }
 `
       try {
         const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], {
-          encoding: 'utf8', timeout: 30_000, env: { ...process.env, MG_DIAG_WV: wvData, MG_DIAG_PID: String(app?.pid ?? 0) },
+          encoding: 'utf8', timeout: 30_000, env: { ...process.env, TW_DIAG_WV: wvData, TW_DIAG_PID: String(app?.pid ?? 0) },
         })
         console.error(out)
       } catch (de) {

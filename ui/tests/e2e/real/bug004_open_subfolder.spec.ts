@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { attach, mg, setLastRepo, stubPicker, tmp, type Ctx } from './bugs'
+import { attach, tw, setLastRepo, stubPicker, tmp, type Ctx } from './bugs'
 
 // BUG-004, real app: choosing a subfolder in the folder picker opens the repository root.
 let c: Ctx
@@ -12,13 +12,13 @@ test('BUG-004: the rail shows the parent name and no nested .takewhale appears',
   const { st, page } = c
   const repo = join(tmp('bug004'), 'bug004-film')
   mkdirSync(join(repo, 'art'), { recursive: true })
-  mg(st, repo, ['init'])
+  tw(st, repo, ['init'])
   writeFileSync(join(repo, 'art', 'a.txt'), 'art\n')
-  mg(st, repo, ['add', '.'])
-  mg(st, repo, ['commit', '-m', 'art'])
+  tw(st, repo, ['add', '.'])
+  tw(st, repo, ['commit', '-m', 'art'])
 
   await setLastRepo(page, null)
-  await page.evaluate(() => { localStorage.removeItem('mg.repo'); localStorage.setItem('mg.recent', '[]') })
+  await page.evaluate(() => { localStorage.removeItem('tw.repo'); localStorage.setItem('tw.recent', '[]') })
   await page.evaluate(() => { window.location.hash = '#/welcome' })
   await page.reload()
   await stubPicker(page, join(repo, 'art'))

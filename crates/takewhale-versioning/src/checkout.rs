@@ -2335,12 +2335,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_checkout_rejects_absolute_tree_entry() -> Result<()> {
-        let (err, _outer) = checkout_poisoned_name("/mg_abs_test_x.txt").await?;
+        let (err, _outer) = checkout_poisoned_name("/tw_abs_test_x.txt").await?;
         assert!(
             err.is_some_and(|e| e.contains("invalid storage key")),
             "checkout of an absolute tree entry must be rejected by validation"
         );
-        assert!(!std::path::Path::new("/mg_abs_test_x.txt").exists());
+        assert!(!std::path::Path::new("/tw_abs_test_x.txt").exists());
         Ok(())
     }
 

@@ -234,8 +234,8 @@ test('w. Security: unlock prompt, wrong then right passphrase, Lock, push with t
   await setLastRepo(page, null)
   await page.evaluate(
     ([recent]) => {
-      localStorage.removeItem('mg.repo')
-      localStorage.setItem('mg.recent', recent!)
+      localStorage.removeItem('tw.repo')
+      localStorage.setItem('tw.recent', recent!)
     },
     [JSON.stringify([{ path: st.locked, name: 'locked-film', openedAt: Date.now(), branch: 'main' }])],
   )

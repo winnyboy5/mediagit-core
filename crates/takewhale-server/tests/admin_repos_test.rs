@@ -448,11 +448,11 @@ async fn trailing_dot_space_and_device_names_are_400() {
 
 /// BUG-043 fix 1: a served repo whose bucket is gone answers 503, never 404.
 /// Clients read 404 on refs as "repo not created yet" and carry on.
-/// Needs a local Silo (MG_SILO_ENDPOINT, default 127.0.0.1:9000); skips when down.
+/// Needs a local Silo (TW_SILO_ENDPOINT, default 127.0.0.1:9000); skips when down.
 #[tokio::test]
 async fn served_repo_with_missing_bucket_is_503_not_404() {
     let endpoint =
-        std::env::var("MG_SILO_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:9000".into());
+        std::env::var("TW_SILO_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:9000".into());
     if std::net::TcpStream::connect(endpoint.trim_start_matches("http://")).is_err() {
         eprintln!("skip: no Silo at {endpoint}");
         return;
@@ -463,7 +463,7 @@ async fn served_repo_with_missing_bucket_is_503_not_404() {
     let mut cfg = takewhale_config::Config::load(&repo).await.unwrap();
     cfg.storage = takewhale_config::StorageConfig::S3(takewhale_config::S3Storage {
         bucket: format!(
-            "mg-bug043-fix1-{}",
+            "tw-bug043-fix1-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

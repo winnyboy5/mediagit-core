@@ -52,7 +52,7 @@ $docs = $tracked | Where-Object { $_ -notmatch '^book/src/cli/' }
 
 # ---------------------------------------------------------------- known env vars
 # Source of truth is the code, plus the harness and CI, which legitimately
-# define their own MG_/TAKEWHALE_ knobs that docs may reference.
+# define their own TW_/TAKEWHALE_ knobs that docs may reference.
 Push-Location $repo
 $known = New-Object System.Collections.Generic.HashSet[string]
 foreach ($scope in @("crates", "dev-tests", ".github")) {
@@ -96,7 +96,7 @@ Write-QaLog $PHASE "TAKEWHALE_* names defined in source/harness/CI: $($known.Cou
 #
 # +/-2 lines covers a wrapped sentence without swallowing a whole section, so an
 # accurate paragraph and a fabricating one can still coexist in one file.
-$retraction = 'there (is|are) no|never (existed|been read|done anything|read)|do(es)? not exist|no such|not implemented|has no effect|have no effect|no caller|inert|removed|retracted|appeared in earlier|earlier revisions|not supported|REFUSE|local-only|gitignored|not part of the repo|not in the repo|absent from a fresh clone|not tracked in git|untracked'
+$retraction = 'there (is|are) no|never (existed|been read|done anything|read)|do(es)? not exist|no such|not implemented|has no effect|have no effect|no caller|inert|removed|retracted|appeared in earlier|earlier revisions|not supported|REFUSE|local-only|gitignored|not part of the repo|not in the repo|absent from a fresh clone|not tracked in git|untracked|no longer read|renamed from'
 $RETRACT_WINDOW = 2
 
 function Test-QaRetracted($Lines, $Idx, $Window, $Pattern) {
@@ -169,7 +169,7 @@ $helpCache = @{}
 function Get-Help-Text([string[]]$Parts) {
   $key = ($Parts -join " ")
   if (-not $helpCache.ContainsKey($key)) {
-    $out = & $QA.MG @Parts --help 2>&1 | Out-String
+    $out = & $QA.TW @Parts --help 2>&1 | Out-String
     $helpCache[$key] = if ($LASTEXITCODE -eq 0) { $out } else { $null }
   }
   return $helpCache[$key]

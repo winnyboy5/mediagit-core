@@ -4543,7 +4543,7 @@ mod streamed_put_integrity_tests {
             "in-memory put must reject a chunk whose bytes do not hash to its id"
         );
 
-        let tmp = std::env::temp_dir().join("mg-streamed-put-integrity-test.bin");
+        let tmp = std::env::temp_dir().join("tw-streamed-put-integrity-test.bin");
         tokio::fs::write(&tmp, &wrong)
             .await
             .expect("stage temp file");

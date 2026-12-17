@@ -42,14 +42,14 @@ export const useFilesStore = defineStore('files', () => {
   const loaded = ref(false)
   const error = ref<ApiError | null>(null)
   const query = ref('')
-  const showIgnored = ref<boolean>(load('mg.files.ignored', false))
+  const showIgnored = ref<boolean>(load('tw.files.ignored', false))
   const collapsed = ref<ReadonlySet<string>>(new Set())
   /** Rows picked with the mouse or keyboard, as `files:path`. */
   const selected = shallowRef<ReadonlySet<string>>(new Set())
   let seq = 0
 
   watch(showIgnored, (v) => {
-    save('mg.files.ignored', v)
+    save('tw.files.ignored', v)
     void refresh()
   })
 

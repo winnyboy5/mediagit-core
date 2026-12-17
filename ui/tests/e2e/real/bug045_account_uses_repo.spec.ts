@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { attach, mg, openRecent, startServer, tmp, type Ctx, type Srv } from './bugs'
+import { attach, tw, openRecent, startServer, tmp, type Ctx, type Srv } from './bugs'
 
 // BUG-045, real app: Create account and Change password with the address empty use the repository's remote.
 let c: Ctx
@@ -12,7 +12,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => {
   // The CLI keeps sign-ins in the OS keychain: take this one out again.
-  try { mg(c.st, c.st.root, ['--machine', 'auth', 'logout', `--server=${srv.url}`]) } catch { /* never signed in */ }
+  try { tw(c.st, c.st.root, ['--machine', 'auth', 'logout', `--server=${srv.url}`]) } catch { /* never signed in */ }
   srv?.stop()
   await c?.browser.close().catch(() => {})
 })
@@ -21,8 +21,8 @@ test('BUG-045: both dialogs work with the address field empty', async () => {
   const { st, page } = c
   const repo = join(tmp('bug045'), 'bug045')
   mkdirSync(repo)
-  mg(st, repo, ['init'])
-  mg(st, repo, ['remote', 'add', 'origin', `${srv.url}/acct-repo`])
+  tw(st, repo, ['init'])
+  tw(st, repo, ['remote', 'add', 'origin', `${srv.url}/acct-repo`])
   await openRecent(page, repo, 'bug045')
   await page.evaluate(() => { window.location.hash = '#/settings/security' })
 
@@ -51,7 +51,7 @@ test('BUG-045: both dialogs work with the address field empty', async () => {
   await expect(page.getByText('Password changed').first()).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 
-  const login = (pw: string) => mg(st, repo, ['--machine', '--secret-stdin', 'auth', 'login', `--server=${srv.url}`, '--username', 'e2eacct'], `${pw}\n`)
+  const login = (pw: string) => tw(st, repo, ['--machine', '--secret-stdin', 'auth', 'login', `--server=${srv.url}`, '--username', 'e2eacct'], `${pw}\n`)
   expect(() => login(OLD)).toThrow()
   expect(() => login(NEW)).not.toThrow()
 })

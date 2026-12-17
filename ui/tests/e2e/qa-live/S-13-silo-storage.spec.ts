@@ -31,7 +31,7 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
   const rec = await Recorder.start('S-13', 'silo-storage', { gui: true })
   const page = rec.page!
   if (!MCLI || !existsSync(MCLI)) {
-    rec.skip(`MG_QA_MCLI not set or missing (${MCLI ?? 'unset'}): the Silo mcli client is needed to list buckets`)
+    rec.skip(`TW_QA_MCLI not set or missing (${MCLI ?? 'unset'}): the Silo mcli client is needed to list buckets`)
     await rec.finish(); await closeTerm(); return
   }
   const health = await fetch(`${S3.endpoint}/minio/health/live`).then((r) => r.status).catch(() => 0)

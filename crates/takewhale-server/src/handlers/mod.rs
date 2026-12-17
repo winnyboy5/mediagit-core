@@ -1944,7 +1944,7 @@ mod tests {
     /// the credential step (and then fails to connect, which is not 422).
     #[tokio::test]
     async fn s3_env_reachable_from_build_storage_backend() {
-        let dir = std::env::temp_dir().join(format!("mg-s3env-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("tw-s3env-{}", uuid::Uuid::new_v4()));
         let cfg = takewhale_config::Config {
             storage: takewhale_config::StorageConfig::S3(s3(None, None)),
             ..Default::default()
@@ -1974,7 +1974,7 @@ mod tests {
     /// the refusal half runs here: the accepting half would call real AWS.
     #[tokio::test]
     async fn s3_aws_path_refuses_without_credentials() {
-        let dir = std::env::temp_dir().join(format!("mg-s3aws-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("tw-s3aws-{}", uuid::Uuid::new_v4()));
         let mut aws = s3(None, None);
         aws.endpoint = None;
         let cfg = takewhale_config::Config {

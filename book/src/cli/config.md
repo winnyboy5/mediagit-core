@@ -71,7 +71,7 @@ takewhale config set author.name "Your Name" --global
 takewhale config set author.email you@example.com --global
 ```
 
-Precedence: `--author` flag, then `TAKEWHALE_AUTHOR_NAME` / `TAKEWHALE_AUTHOR_EMAIL`,
+Precedence: an author given on the command line, then `TAKEWHALE_AUTHOR_NAME` / `TAKEWHALE_AUTHOR_EMAIL`,
 then the repository's config, then the user-wide config.
 
 Storage identity (the backend type, bucket, base path and prefix) and the

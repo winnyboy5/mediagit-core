@@ -376,7 +376,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(auth.validate_key("mg_not_a_real_key").await.is_err());
+        assert!(auth.validate_key("tw_not_a_real_key").await.is_err());
 
         let listed = auth.list_user_keys("u3").await;
         let stored = listed.iter().find(|k| k.id == created.id).unwrap();

@@ -14,7 +14,7 @@
 //!
 //! ```bash
 //! GCS_BUCKET_NAME=... GCS_PROJECT_ID=... GOOGLE_APPLICATION_CREDENTIALS=...
-//! AZURE_STORAGE_ACCOUNT=... AZURE_STORAGE_KEY=... MG_QA_AZURE_CONTAINER=...
+//! AZURE_STORAGE_ACCOUNT=... AZURE_STORAGE_KEY=... TW_QA_AZURE_CONTAINER=...
 //!   cargo test -p takewhale-storage --features gcs,azure \
 //!     --test gcs_azure_attestation_live -- --ignored --nocapture
 //! ```
@@ -342,7 +342,7 @@ mod azure {
         let key = std::env::var("AZURE_STORAGE_KEY")
             .ok()
             .filter(|k| !k.is_empty())?;
-        let container = std::env::var("MG_QA_AZURE_CONTAINER")
+        let container = std::env::var("TW_QA_AZURE_CONTAINER")
             .ok()
             .filter(|c| !c.is_empty())?;
         AzureBackend::with_account_key_and_prefix(&account, &container, &key, "attest-live")
@@ -367,7 +367,7 @@ mod azure {
     /// worked perfectly. Only a blob that actually landed makes the `None`
     /// mean what the read-back gate depends on it meaning.
     #[tokio::test]
-    #[ignore = "needs real Azure: set AZURE_STORAGE_ACCOUNT + AZURE_STORAGE_KEY + MG_QA_AZURE_CONTAINER"]
+    #[ignore = "needs real Azure: set AZURE_STORAGE_ACCOUNT + AZURE_STORAGE_KEY + TW_QA_AZURE_CONTAINER"]
     async fn azure_declines_to_attest_a_blob_that_really_landed() {
         ensure_tls();
         let be = backend().await.expect("build Azure backend");
@@ -429,7 +429,7 @@ mod azure {
     }
 
     #[tokio::test]
-    #[ignore = "needs real Azure: set AZURE_STORAGE_ACCOUNT + AZURE_STORAGE_KEY + MG_QA_AZURE_CONTAINER"]
+    #[ignore = "needs real Azure: set AZURE_STORAGE_ACCOUNT + AZURE_STORAGE_KEY + TW_QA_AZURE_CONTAINER"]
     async fn azure_reports_object_age() {
         ensure_tls();
         let be = backend().await.expect("build Azure backend");

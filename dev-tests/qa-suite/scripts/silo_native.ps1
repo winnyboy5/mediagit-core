@@ -28,7 +28,7 @@ param(
 $ErrorActionPreference = "Continue"
 
 # Survives between the two separate powershell invocations.
-$stateFile = Join-Path $env:TEMP "mg-qa-silo-cmdline.txt"
+$stateFile = Join-Path $env:TEMP "tw-qa-silo-cmdline.txt"
 $health    = "http://127.0.0.1:$Port/minio/health/live"
 
 function Get-Listener {

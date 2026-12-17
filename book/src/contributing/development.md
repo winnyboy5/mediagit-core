@@ -97,7 +97,7 @@ docker compose -f docker-compose.test.yml down -v
 A separate handful of `#[ignore]` tests instead exercise real cloud accounts
 and skip themselves unless their own env vars are set (see each test's doc
 comment): `AZURE_STORAGE_ACCOUNT` / `AZURE_STORAGE_KEY` /
-`MG_QA_AZURE_CONTAINER` for the real-Azure diagnostic in `reqsign_diag.rs`,
+`TW_QA_AZURE_CONTAINER` for the real-Azure diagnostic in `reqsign_diag.rs`,
 and `TAKEWHALE_GCS_BUCKET` / `TAKEWHALE_GCS_PROJECT` (or `GOOGLE_CLOUD_PROJECT`)
 plus ADC for the real-GCS round-trip tests in `gcs_integration_tests.rs`.
 

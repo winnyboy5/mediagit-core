@@ -36,7 +36,7 @@ $aws = Join-Path $devServer "config.aws.toml"
 if (-not $env:AWS_ACCESS_KEY_ID)     { $env:AWS_ACCESS_KEY_ID     = _TomlVal $aws "access_key_id" }
 if (-not $env:AWS_SECRET_ACCESS_KEY) { $env:AWS_SECRET_ACCESS_KEY = _TomlVal $aws "secret_access_key" }
 if (-not $env:AWS_DEFAULT_REGION)    { $env:AWS_DEFAULT_REGION    = _TomlVal $aws "region" }
-if (-not $env:MG_QA_AWS_BUCKET)      { $env:MG_QA_AWS_BUCKET      = _TomlVal $aws "bucket" }
+if (-not $env:TW_QA_AWS_BUCKET)      { $env:TW_QA_AWS_BUCKET      = _TomlVal $aws "bucket" }
 
 $az = Join-Path $devServer "config.azure.toml"
 if (-not $env:AZURE_STORAGE_ACCOUNT)  {
@@ -47,7 +47,7 @@ if (-not $env:AZURE_STORAGE_KEY)      {
   $v = _TomlVal $az "account_key"; if (-not $v) { $v = _TomlInlineVal $az "account_key" }
   $env:AZURE_STORAGE_KEY = $v
 }
-if (-not $env:MG_QA_AZURE_CONTAINER)  { $env:MG_QA_AZURE_CONTAINER  = _TomlVal $az "container" }
+if (-not $env:TW_QA_AZURE_CONTAINER)  { $env:TW_QA_AZURE_CONTAINER  = _TomlVal $az "container" }
 
 $gcs = Join-Path $devServer "config.gcs.toml"
 if (-not $env:GCS_PROJECT_ID)   { $env:GCS_PROJECT_ID   = _TomlVal $gcs "project_id" }
@@ -78,26 +78,26 @@ if (-not $env:GOOGLE_APPLICATION_CREDENTIALS) {
 # Detected rather than hardcoded: silo_native.ps1 reads the running process's
 # own command line, so this tracked file carries no local install path and the
 # pair is correct on whatever host the campaign runs on.
-if (-not $env:MG_QA_BACKEND_STOP_CMD -and -not $env:MG_QA_BACKEND_START_CMD) {
+if (-not $env:TW_QA_BACKEND_STOP_CMD -and -not $env:TW_QA_BACKEND_START_CMD) {
   $siloScript = Join-Path $PSScriptRoot "silo_native.ps1"
   $holder = $null
   try {
-    # Derive the port from MG_QA_MINIO rather than assuming 9000. A7's
+    # Derive the port from TW_QA_MINIO rather than assuming 9000. A7's
     # stop/start pair must target the port the campaign actually uses, or the
     # drill cycles a backend nobody is talking to and still reports a result.
     $siloPort = 9000
-    if ($env:MG_QA_MINIO -and ($env:MG_QA_MINIO -match ':(\d+)')) { $siloPort = [int]$matches[1] }
+    if ($env:TW_QA_MINIO -and ($env:TW_QA_MINIO -match ':(\d+)')) { $siloPort = [int]$matches[1] }
     $conn = Get-NetTCPConnection -LocalPort $siloPort -State Listen -ErrorAction SilentlyContinue |
             Select-Object -First 1
     if ($conn) { $holder = (Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue).ProcessName }
   } catch { }
   if ($holder -eq "silo" -and (Test-Path $siloScript)) {
-    $env:MG_QA_BACKEND_STOP_CMD  = "& '$siloScript' -Action stop -Port $siloPort"
-    $env:MG_QA_BACKEND_START_CMD = "& '$siloScript' -Action start -Port $siloPort"
+    $env:TW_QA_BACKEND_STOP_CMD  = "& '$siloScript' -Action stop -Port $siloPort"
+    $env:TW_QA_BACKEND_START_CMD = "& '$siloScript' -Action start -Port $siloPort"
     Write-Host "campaign_env: native silo on :$siloPort - A7 backend-cycle commands wired to silo_native.ps1"
   }
 }
 
-$set = @("AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AZURE_STORAGE_ACCOUNT","AZURE_STORAGE_KEY","MG_QA_AZURE_CONTAINER","GCS_PROJECT_ID","GOOGLE_APPLICATION_CREDENTIALS") |
+$set = @("AWS_ACCESS_KEY_ID","AWS_SECRET_ACCESS_KEY","AZURE_STORAGE_ACCOUNT","AZURE_STORAGE_KEY","TW_QA_AZURE_CONTAINER","GCS_PROJECT_ID","GOOGLE_APPLICATION_CREDENTIALS") |
   ForEach-Object { "{0}={1}" -f $_, $(if ([Environment]::GetEnvironmentVariable($_)) { "set" } else { "MISSING" }) }
 Write-Host ("campaign_env: " + ($set -join " "))

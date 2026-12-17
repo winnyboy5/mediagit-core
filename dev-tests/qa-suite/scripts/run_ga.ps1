@@ -73,8 +73,8 @@ $startedAt = Get-Date
 # Dot-sourced, never executed: it sets cloud credentials into this process.
 . .\campaign_env.ps1
 
-$env:MG_QA_TIER   = "SCALE"
-$env:MG_QA_RUN_ID = $RunId
+$env:TW_QA_TIER   = "SCALE"
+$env:TW_QA_RUN_ID = $RunId
 
 # Measure the link for the whole run, per backend. The WLAN check below only
 # sees full disconnects: ga41 and ga42 both reported "the link held" while

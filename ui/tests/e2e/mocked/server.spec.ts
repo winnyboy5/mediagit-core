@@ -252,7 +252,7 @@ test.describe('Server: Overview, this computer', () => {
 })
 
 test.describe('Server: other servers', () => {
-  const storage = { 'mg.servers': JSON.stringify([STUDIO]), 'mg.server.target': JSON.stringify(STUDIO) }
+  const storage = { 'tw.servers': JSON.stringify([STUDIO]), 'tw.server.target': JSON.stringify(STUDIO) }
   const remote = (role: string | null, auth = true) => ({ server_local_list: [status('stopped')], auth_run: me(role, STUDIO, auth) })
 
   test('overview: address, sign-in and your role', async ({ page }) => {
@@ -772,7 +772,7 @@ test.describe('Server: several local servers', () => {
   })
 
   test('remove from list: shows what is there, keeps the files, lands on the next server', async ({ page }) => {
-    const seen = { 'mg.recent': RECENT_ONE }
+    const seen = { 'tw.recent': RECENT_ONE }
     await boot(
       page,
       { server_local_info: INFO(), server_local_remove: { deleted: false, kept: [], outside: [] }, auth_run: me('admin'), remote_list: { remotes: [{ name: 'origin', url: `${LOCAL_URL}/hero-film` }] } },

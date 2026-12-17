@@ -29,8 +29,8 @@
 //!
 //!   cargo test -p takewhale-protocol --test client_construction_probe -- --ignored --nocapture
 //!
-//! MG_CLIENT_PROBE_ITERS   builds per thread (default 40)
-//! MG_CLIENT_PROBE_THREADS concurrent threads (default 8)
+//! TW_CLIENT_PROBE_ITERS   builds per thread (default 40)
+//! TW_CLIENT_PROBE_THREADS concurrent threads (default 8)
 
 use std::time::{Duration, Instant};
 
@@ -74,8 +74,8 @@ fn time_data_plane() -> Duration {
 #[test]
 #[ignore = "measurement; run explicitly"]
 fn http_client_construction_latency() {
-    let iters = env_usize("MG_CLIENT_PROBE_ITERS", 40);
-    let threads = env_usize("MG_CLIENT_PROBE_THREADS", 8);
+    let iters = env_usize("TW_CLIENT_PROBE_ITERS", 40);
+    let threads = env_usize("TW_CLIENT_PROBE_THREADS", 8);
 
     // Warm the process-wide crypto provider first so the very first sample does
     // not carry one-time init that no later caller pays.

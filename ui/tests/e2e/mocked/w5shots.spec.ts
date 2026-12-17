@@ -72,7 +72,7 @@ const PICKED = {
   server_user_grants: op({ grants: [{ repo: 'trailer-cut', level: 'read' }, { repo: 'hero-film', level: 'write' }] }),
   server_repo_access: op({ access: [{ user_id: 'u2', username: 'ana', level: 'write' }, { user_id: 'u3', username: 'omar', level: 'read' }] }),
 }
-const REMOTE = { 'mg.servers': JSON.stringify(['https://takewhale.studio.example']), 'mg.server.target': JSON.stringify('https://takewhale.studio.example') }
+const REMOTE = { 'tw.servers': JSON.stringify(['https://takewhale.studio.example']), 'tw.server.target': JSON.stringify('https://takewhale.studio.example') }
 
 for (const { w, h } of SIZES) {
   test.describe(`${w}`, () => {

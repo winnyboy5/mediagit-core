@@ -845,7 +845,7 @@ impl ObjectDatabase {
         // pack is a rename, not a second full write.
         let temp_dir = self.prepare_staging_dir().await?;
         let mut pack_writer =
-            StreamingPackWriter::new_open_ended_prefixed(PackKind::Local, &temp_dir, "mg-repack-")
+            StreamingPackWriter::new_open_ended_prefixed(PackKind::Local, &temp_dir, "tw-repack-")
                 .await?;
         let mut packed_oids = Vec::new();
 
@@ -1312,7 +1312,7 @@ impl ObjectDatabase {
                     StreamingPackWriter::new_open_ended_prefixed(
                         PackKind::CloudObject,
                         &temp_dir,
-                        "mg-repack-",
+                        "tw-repack-",
                     )
                     .await?,
                 );
@@ -1832,7 +1832,7 @@ impl ObjectDatabase {
 /// Repack temp files older than this are a crashed run's leftovers.
 pub(super) const STALE_STAGING_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
-/// Best-effort removal of repack temp files (`mg-repack-*`, `pack_index_*`)
+/// Best-effort removal of repack temp files (`tw-repack-*`, `pack_index_*`)
 /// older than `max_age`. Never fails the caller.
 pub(super) async fn sweep_stale_staging(dir: &std::path::Path, max_age: std::time::Duration) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
@@ -1841,7 +1841,7 @@ pub(super) async fn sweep_stale_staging(dir: &std::path::Path, max_age: std::tim
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !(name.starts_with("mg-repack-") || name.starts_with("pack_index_")) {
+        if !(name.starts_with("tw-repack-") || name.starts_with("pack_index_")) {
             continue;
         }
         let old = entry

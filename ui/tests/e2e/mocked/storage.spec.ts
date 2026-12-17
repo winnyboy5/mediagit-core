@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 
 async function boot(page: Page, commands: Record<string, unknown> = {}, handlers: Record<string, string> = {}, scripts: Record<string, unknown[]> = {}, wait = true) {
   await mockIpc(page, { commands: healthy({ repo_stats: fixture('stats'), ...commands }), handlers, scripts: scripts as never, storage: REPO })

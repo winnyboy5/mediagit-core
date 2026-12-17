@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { healthy, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const RAW_STATUS = 'POST /admin/repos failed with status: 400 Bad Request'
 
 async function boot(page: Page, route: string, heading: string, commands: Record<string, unknown>) {

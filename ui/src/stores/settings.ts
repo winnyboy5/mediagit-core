@@ -20,8 +20,8 @@ const matches = (pattern: string[], segs: string[]) => pattern.length === segs.l
 
 export type Theme = 'system' | 'light' | 'dark'
 export type Density = 'comfortable' | 'compact'
-const THEME_KEY = 'mg.theme'
-const DENSITY_KEY = 'mg.density'
+const THEME_KEY = 'tw.theme'
+const DENSITY_KEY = 'tw.density'
 
 /** Put the chosen look on the page. `system` leaves it to the OS (no attribute). */
 export function applyLook(theme: Theme, density: Density, root: HTMLElement = document.documentElement) {

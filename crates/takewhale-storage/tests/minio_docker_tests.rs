@@ -25,8 +25,8 @@
 //!
 //! # Env overrides (defaults above when unset), e.g. to run against AWS S3
 //!
-//! - `MG_S3_TEST_ENDPOINT` (set to empty = `https://s3.<region>.amazonaws.com`, virtual-host style)
-//! - `MG_S3_TEST_BUCKET`, `MG_S3_TEST_PREFIX` (key prefix, default none)
+//! - `TW_S3_TEST_ENDPOINT` (set to empty = `https://s3.<region>.amazonaws.com`, virtual-host style)
+//! - `TW_S3_TEST_BUCKET`, `TW_S3_TEST_PREFIX` (key prefix, default none)
 //! - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` (default us-east-1)
 
 #[cfg(test)]
@@ -43,7 +43,7 @@ mod minio_docker_tests {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         let region = env("AWS_REGION", "us-east-1");
-        let endpoint = env("MG_S3_TEST_ENDPOINT", "http://localhost:9000");
+        let endpoint = env("TW_S3_TEST_ENDPOINT", "http://localhost:9000");
         let aws = endpoint.is_empty();
         MinIOBackend::with_config(MinIOConfig {
             endpoint: if aws {
@@ -51,10 +51,10 @@ mod minio_docker_tests {
             } else {
                 endpoint
             },
-            bucket: env("MG_S3_TEST_BUCKET", "test-bucket"),
+            bucket: env("TW_S3_TEST_BUCKET", "test-bucket"),
             access_key: env("AWS_ACCESS_KEY_ID", "minioadmin"),
             secret_key: env("AWS_SECRET_ACCESS_KEY", "minioadmin"),
-            prefix: env("MG_S3_TEST_PREFIX", ""),
+            prefix: env("TW_S3_TEST_PREFIX", ""),
             region,
             path_style: !aws,
             ..Default::default()

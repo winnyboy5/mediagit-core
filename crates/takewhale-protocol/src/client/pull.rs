@@ -1301,7 +1301,7 @@ impl ProtocolClient {
                                     // killed the whole clone along with every byte already
                                     // downloaded.
                                     let temp_path =
-                                        std::env::temp_dir().join(format!("mg-chunk-{}", hex));
+                                        std::env::temp_dir().join(format!("tw-chunk-{}", hex));
                                     let written = stream_chunk_body_to_file_with_retry(
                                         &client,
                                         &url,

@@ -590,12 +590,12 @@ Opt-in phases under `dev-tests/qa-suite/scripts/`:
 
 | Knob | Effect |
 |------|--------|
-| `MG_QA_DESKTOP_E2E_REAL=1` | also run the `desktop_ui_e2e_real` gate (otherwise SKIP) |
-| `MG_QA_DESKTOP_LATENCY_ONLY=1` | only `desktop_exe_machine` and the two timing gates; no cargo, no UI builds |
-| `MG_QA_DESKTOP_SPAWN_P95_MS` / `MG_QA_DESKTOP_STATUS_P95_MS` | timing ceilings (defaults 50 / 300) |
-| `MG_QA_DESKTOP_RUNS` | timed runs (default 20) |
-| `MG_QA_DESKTOP_KILL_OPS` | comma list of ops to kill-test (default `push,fetch,pull,clone`) |
-| `MG_QA_DESKTOP_KILLS`, `_KILL_BACKEND`, `_KILL_MB`, `_KILL_SEED` | kills per op (20), backend (`local`), payload MB (24), RNG seed |
+| `TW_QA_DESKTOP_E2E_REAL=1` | also run the `desktop_ui_e2e_real` gate (otherwise SKIP) |
+| `TW_QA_DESKTOP_LATENCY_ONLY=1` | only `desktop_exe_machine` and the two timing gates; no cargo, no UI builds |
+| `TW_QA_DESKTOP_SPAWN_P95_MS` / `TW_QA_DESKTOP_STATUS_P95_MS` | timing ceilings (defaults 50 / 300) |
+| `TW_QA_DESKTOP_RUNS` | timed runs (default 20) |
+| `TW_QA_DESKTOP_KILL_OPS` | comma list of ops to kill-test (default `push,fetch,pull,clone`) |
+| `TW_QA_DESKTOP_KILLS`, `_KILL_BACKEND`, `_KILL_MB`, `_KILL_SEED` | kills per op (20), backend (`local`), payload MB (24), RNG seed |
 
 A missing pnpm or `node_modules` makes the UI gates SKIP with the reason.
 

@@ -1010,20 +1010,20 @@ mod tests {
         let staging = backend.staging_dir().unwrap();
         assert_eq!(staging, temp_dir.path().join(".staging"));
         fs::create_dir_all(&staging).unwrap();
-        fs::write(staging.join("mg-repack-x"), b"half a pack").unwrap();
+        fs::write(staging.join("tw-repack-x"), b"half a pack").unwrap();
 
         assert!(backend.list_objects("").await.unwrap().is_empty());
 
         // The normal path: a staged file is renamed into place.
         backend
-            .put_file("packs/pack-cccc.pack", &staging.join("mg-repack-x"))
+            .put_file("packs/pack-cccc.pack", &staging.join("tw-repack-x"))
             .await
             .unwrap();
         assert_eq!(
             backend.get("packs/pack-cccc.pack").await.unwrap(),
             b"half a pack"
         );
-        assert!(!staging.join("mg-repack-x").exists());
+        assert!(!staging.join("tw-repack-x").exists());
     }
 
     #[tokio::test]

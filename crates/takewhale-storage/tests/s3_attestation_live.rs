@@ -20,7 +20,7 @@
 //!
 //! Needs real AWS credentials and a writable bucket:
 //! ```bash
-//! MG_S3_ATTEST_BUCKET=my-bucket AWS_REGION=... \
+//! TW_S3_ATTEST_BUCKET=my-bucket AWS_REGION=... \
 //!   cargo test -p takewhale-storage --test s3_attestation_live -- --ignored --nocapture
 //! ```
 //! Objects are written under `attest-live/` and deleted on the way out.
@@ -33,7 +33,7 @@ use takewhale_storage::{MpuCompletedPart, StorageBackend};
 const PART: usize = 5 * 1024 * 1024;
 
 fn bucket() -> Option<String> {
-    std::env::var("MG_S3_ATTEST_BUCKET")
+    std::env::var("TW_S3_ATTEST_BUCKET")
         .ok()
         .filter(|b| !b.is_empty())
 }
@@ -91,10 +91,10 @@ fn b64_crc64(data: &[u8]) -> String {
 
 /// HALF 1 — an honest upload is accepted and the object lands.
 #[tokio::test]
-#[ignore = "needs real AWS S3: set MG_S3_ATTEST_BUCKET"]
+#[ignore = "needs real AWS S3: set TW_S3_ATTEST_BUCKET"]
 async fn a_correct_checksum_is_accepted() {
     let Some(bkt) = bucket() else {
-        panic!("MG_S3_ATTEST_BUCKET not set");
+        panic!("TW_S3_ATTEST_BUCKET not set");
     };
     ensure_tls();
     let be = backend(&bkt).await;
@@ -160,10 +160,10 @@ async fn a_correct_checksum_is_accepted() {
 /// HALF 2 — the one that matters. Bytes that do not match the declared
 /// checksum must be REFUSED. If this passes, the read-back can go.
 #[tokio::test]
-#[ignore = "needs real AWS S3: set MG_S3_ATTEST_BUCKET"]
+#[ignore = "needs real AWS S3: set TW_S3_ATTEST_BUCKET"]
 async fn a_corrupted_part_is_rejected() {
     let Some(bkt) = bucket() else {
-        panic!("MG_S3_ATTEST_BUCKET not set");
+        panic!("TW_S3_ATTEST_BUCKET not set");
     };
     ensure_tls();
     let be = backend(&bkt).await;
@@ -263,10 +263,10 @@ async fn a_corrupted_part_is_rejected() {
 /// This is asserted rather than assumed because the whole rollout story rests
 /// on it.
 #[tokio::test]
-#[ignore = "needs real AWS S3: set MG_S3_ATTEST_BUCKET"]
+#[ignore = "needs real AWS S3: set TW_S3_ATTEST_BUCKET"]
 async fn an_unattested_complete_still_succeeds() {
     let Some(bkt) = bucket() else {
-        panic!("MG_S3_ATTEST_BUCKET not set");
+        panic!("TW_S3_ATTEST_BUCKET not set");
     };
     ensure_tls();
     let be = backend(&bkt).await;
@@ -338,10 +338,10 @@ async fn an_unattested_complete_still_succeeds() {
 /// gc's prune grace period reads object age through `modified_at`; on AWS
 /// that is `LastModified` from `HeadObject`.
 #[tokio::test]
-#[ignore = "needs real AWS S3: set MG_S3_ATTEST_BUCKET"]
+#[ignore = "needs real AWS S3: set TW_S3_ATTEST_BUCKET"]
 async fn s3_reports_object_age() {
     let Some(bkt) = bucket() else {
-        panic!("MG_S3_ATTEST_BUCKET not set");
+        panic!("TW_S3_ATTEST_BUCKET not set");
     };
     ensure_tls();
     let be = backend(&bkt).await;

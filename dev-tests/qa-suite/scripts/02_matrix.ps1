@@ -78,17 +78,17 @@ if (-not $svg2) { $svg2 = $svg1 }
 
 Copy-Item $svg1 (Join-Path $TPL "f1.svg") -Force
 Copy-Item $jpg1 (Join-Path $TPL "f2.jpg") -Force
-Invoke-MG $TPL @("add", ".") $Phase | Out-Null
-Invoke-MG $TPL @("commit", "-m", "c1") $Phase | Out-Null
+Invoke-TW $TPL @("add", ".") $Phase | Out-Null
+Invoke-TW $TPL @("commit", "-m", "c1") $Phase | Out-Null
 Copy-Item $svg2 (Join-Path $TPL "f1.svg") -Force
-Invoke-MG $TPL @("add", "f1.svg") $Phase | Out-Null
-Invoke-MG $TPL @("commit", "-m", "c2") $Phase | Out-Null
-Invoke-MG $TPL @("branch", "create", "feat") $Phase | Out-Null
-Invoke-MG $TPL @("tag", "create", "t1") $Phase | Out-Null
+Invoke-TW $TPL @("add", "f1.svg") $Phase | Out-Null
+Invoke-TW $TPL @("commit", "-m", "c2") $Phase | Out-Null
+Invoke-TW $TPL @("branch", "create", "feat") $Phase | Out-Null
+Invoke-TW $TPL @("tag", "create", "t1") $Phase | Out-Null
 # Port 1 is reserved and never listening, so a connect attempt fails immediately instead
 # of hanging on a routable-but-silent address. Remote rows resolve this origin and then
 # exercise the real connect-and-report path rather than bailing at "no such remote".
-Invoke-MG $TPL @("remote", "add", "origin", $DEAD_URL) $Phase | Out-Null
+Invoke-TW $TPL @("remote", "add", "origin", $DEAD_URL) $Phase | Out-Null
 
 # ---- positional-arg / value maps (same intent as v11's run_matrix.ps1) ----
 # Commands that need a server. They are still invoked; they just have a different
@@ -111,7 +111,7 @@ $posMap = @{
   "gc" = @("-y"); "fsck" = @(); "verify" = @(); "stats" = @(); "version" = @(); "GLOBAL" = @()
   # Remote-side commands. The template repo carries an `origin` pointing at a closed
   # port, so these get past "no such remote" and exercise the real connect/error path.
-  # absolute dest: Invoke-MG runs the binary with -C <repo>, so a relative clone target
+  # absolute dest: Invoke-TW runs the binary with -C <repo>, so a relative clone target
   # would land in the harness's own cwd rather than the scratch tree.
   "clone" = @($DEAD_URL, (Join-Path $QA.Work "matrix-clone-dest"))
   "push" = @("origin"); "pull" = @(); "fetch" = @("origin")
@@ -238,9 +238,9 @@ foreach ($item in $selected) {
   # it must report as an error rather than blocking forever; the short timeout
   # turns a hang into a recorded TIMEOUT row instead of stalling the phase.
   $res =
-    if ($r.cmd -match '^(auth|key recover)') { Invoke-MG $sb $argv $Phase -TimeoutSec 30 -StdIn @("") }
-    elseif ($isRemote) { Invoke-MG $sb $argv $Phase -TimeoutSec 60 }
-    else { Invoke-MG $sb $argv $Phase }
+    if ($r.cmd -match '^(auth|key recover)') { Invoke-TW $sb $argv $Phase -TimeoutSec 30 -StdIn @("") }
+    elseif ($isRemote) { Invoke-TW $sb $argv $Phase -TimeoutSec 60 }
+    else { Invoke-TW $sb $argv $Phase }
 
   $outText = $res.Out
   $panic = $outText -match "panicked|RUST_BACKTRACE"

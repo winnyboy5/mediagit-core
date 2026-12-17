@@ -3,7 +3,7 @@ import { expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
 // Files hub: the All files explorer, Include checkboxes, and live staging numbers.
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('tree') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('tree') }
 const files = (page: Page) => page.getByRole('tree', { name: 'All files' })
 
 // ls-files leaves ignored files out unless asked.
@@ -116,7 +116,7 @@ test.describe('Changes: Include and live staging numbers', () => {
   ]
 
   test('files done of total, bytes, rate and time left show in the Changes section and the activity pill', async ({ page }) => {
-    await mockIpc(page, { commands: healthy(), storage: { ...REPO, 'mg.changes.mode': JSON.stringify('flat') }, scripts: { repo_add: bars } })
+    await mockIpc(page, { commands: healthy(), storage: { ...REPO, 'tw.changes.mode': JSON.stringify('flat') }, scripts: { repo_add: bars } })
     await page.goto('/#/files/changes')
     await page.getByRole('button', { name: 'Include all', exact: true }).click()
     // Progress lives in the header pill (and the row's own bar); the Save dock has no meter.

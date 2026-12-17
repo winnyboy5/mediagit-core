@@ -31,8 +31,8 @@ function Row([string]$Check, [string]$Status, [string]$Detail = "") {
 # ---------------------------------------------------------------
 # Binaries
 # ---------------------------------------------------------------
-if (Test-Path $QA.MG) {
-  $verOut = & $QA.MG version 2>&1 | Out-String
+if (Test-Path $QA.TW) {
+  $verOut = & $QA.TW version 2>&1 | Out-String
   if ($LASTEXITCODE -eq 0) {
     Row "takewhale.exe" "OK" ($verOut.Trim() -replace "`r?`n", " | ")
   } else {
@@ -40,7 +40,7 @@ if (Test-Path $QA.MG) {
     $hardFail = $true
   }
 } else {
-  Row "takewhale.exe" "FAIL" "not found at $($QA.MG)"
+  Row "takewhale.exe" "FAIL" "not found at $($QA.TW)"
   $hardFail = $true
 }
 
@@ -155,11 +155,11 @@ if ($pyOk) {
 # ---------------------------------------------------------------
 $manifestFile = Join-Path $QA.Fixtures "manifest-synthetic.tsv"
 # Export the RESOLVED paths for the python generators. $QA.Fixtures/$QA.TestFiles already
-# honour MG_QA_FIXTURES/MG_QA_TESTFILES (config.ps1), so an operator pointing the campaign
+# honour TW_QA_FIXTURES/TW_QA_TESTFILES (config.ps1), so an operator pointing the campaign
 # at an alternate corpus is respected here instead of being overwritten with the default.
-$env:MG_QA_FIXTURES = $QA.Fixtures
-$env:MG_QA_TESTFILES = $QA.TestFiles
-Write-QaLog $Phase "fixtures dir = $($env:MG_QA_FIXTURES); test-files dir = $($env:MG_QA_TESTFILES)"
+$env:TW_QA_FIXTURES = $QA.Fixtures
+$env:TW_QA_TESTFILES = $QA.TestFiles
+Write-QaLog $Phase "fixtures dir = $($env:TW_QA_FIXTURES); test-files dir = $($env:TW_QA_TESTFILES)"
 
 if ((Test-Path $manifestFile) -and (-not $Regen)) {
   Row "fixture-gen" "SKIP" "manifest already present ($manifestFile); pass -Regen to force"
@@ -188,8 +188,8 @@ if ((Test-Path $manifestFile) -and (-not $Regen)) {
 
 # ---------------------------------------------------------------
 # SCALE tier: many-files corpus (gen_scale_fixtures.py) + free-disk budget check.
-# Only under MG_QA_TIER=SCALE; STANDARD/STRESS runs are unaffected. (For SCALED ml/vfx
-# fixture SIZES, re-run this phase with -Regen under SCALE - MG_QA_SCALE is read there.)
+# Only under TW_QA_TIER=SCALE; STANDARD/STRESS runs are unaffected. (For SCALED ml/vfx
+# fixture SIZES, re-run this phase with -Regen under SCALE - TW_QA_SCALE is read there.)
 # ---------------------------------------------------------------
 if ($QA.Tier -eq "SCALE") {
   $manyFiles = Join-Path $QA.Fixtures "scale\manyfiles"
@@ -225,10 +225,10 @@ if ($fixturesPresent -and $pyOk -and $genReady["gen_chain_fixtures.py"]) {
   if (Test-Path $tmpOut) { Remove-Item -Recurse -Force $tmpOut }
   New-Item -ItemType Directory -Path $tmpOut -Force | Out-Null
 
-  $prevFixtures = $env:MG_QA_FIXTURES
-  $env:MG_QA_FIXTURES = $tmpOut
+  $prevFixtures = $env:TW_QA_FIXTURES
+  $env:TW_QA_FIXTURES = $tmpOut
   & $py (Join-Path $PSScriptRoot "gen_chain_fixtures.py") *> (Join-Path $QA.Logs "$Phase-determinism.log")
-  $env:MG_QA_FIXTURES = $prevFixtures
+  $env:TW_QA_FIXTURES = $prevFixtures
 
   $orig = Join-Path $QA.Fixtures "chains\map_v1.svg"
   $redo = Join-Path $tmpOut "chains\map_v1.svg"

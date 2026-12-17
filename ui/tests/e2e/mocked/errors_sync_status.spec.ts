@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('flat') }
 
 const NO_UPSTREAM = () => {
   const s = fixture<{ branch: object }>('status_populated')
@@ -25,7 +25,7 @@ test.describe('GUI error messages with actions', () => {
     await page.goto('/#/changes', { waitUntil: 'domcontentloaded' })
     await page.getByLabel('Message').fill('First')
     await page.getByRole('button', { name: 'Save version' }).click()
-    await expect(page.locator('.mg-toast')).toHaveCount(0) // the banner owns this message
+    await expect(page.locator('.tw-toast')).toHaveCount(0) // the banner owns this message
     await page.getByRole('alert').filter({ hasText: 'Add your name and email' }).getByRole('button', { name: 'Set name and email' }).click()
     const dlg = page.getByRole('dialog', { name: 'Set your name and email' })
     await dlg.getByLabel('Name').fill('Ada Lovelace')
@@ -67,7 +67,7 @@ test.describe('GUI error messages with actions', () => {
       ],
     })
     await sendBtn(page, /^Send( \d+)?$/).click()
-    const toast = page.locator('.mg-toast').filter({ hasText: "Branch 'main' is not on the server yet." })
+    const toast = page.locator('.tw-toast').filter({ hasText: "Branch 'main' is not on the server yet." })
     await expect(toast).toHaveCount(1)
     const act = toast.getByRole('button', { name: 'Publish branch' })
     expect((await act.boundingBox())!.height).toBeGreaterThanOrEqual(24)
@@ -91,7 +91,7 @@ test.describe('GUI error messages with actions', () => {
     await sendBtn(page, /^Send( \d+)?$/).click()
     const banner = page.getByRole('alert').filter({ hasText: "Branch 'main' is not on the server yet." })
     await expect(banner).toBeVisible()
-    await expect(page.locator('.mg-toast')).toHaveCount(0)
+    await expect(page.locator('.tw-toast')).toHaveCount(0)
     await banner.getByRole('button', { name: 'Publish branch' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'repo_push')).length).toBe(2)
   })

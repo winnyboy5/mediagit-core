@@ -125,7 +125,7 @@ try {
       # key has to exist before the first object does.
       $env:TAKEWHALE_ENCRYPTION_KEYFILE = $clientKey
       $repo = New-SandboxRepo "$tag-src" $Phase
-      $init = Invoke-MG $repo @("key", "init") $Phase
+      $init = Invoke-TW $repo @("key", "init") $Phase
       if ($init.Exit -ne 0) { Rec "$tag-roundtrip" $false "key init failed: $($init.Out)"; continue }
 
       # Enough content to chunk: files over 1 MiB travel as individual chunks
@@ -134,16 +134,16 @@ try {
       New-QaBinaryFixture $asset 6 70413
       $asset2 = Join-Path $repo "asset2.bin"
       New-QaBinaryFixture $asset2 3 70414
-      Invoke-MG $repo @("add", ".") $Phase | Out-Null
-      $commit = Invoke-MG $repo @("commit", "-m", "encrypted $backend") $Phase
+      Invoke-TW $repo @("add", ".") $Phase | Out-Null
+      $commit = Invoke-TW $repo @("commit", "-m", "encrypted $backend") $Phase
       if ($commit.Exit -ne 0) { Rec "$tag-roundtrip" $false "commit failed: $($commit.Out)"; continue }
 
       $srcHashes = Get-QaTreeHashes $repo
       if ($srcHashes.Count -eq 0) { Rec "$tag-roundtrip" $false "source tree hashed to nothing"; continue }
 
       # --- push. This is what refused outright before D4.
-      Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-      $push = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 3600
+      Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+      $push = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 3600
       $pushOk = ($push.Exit -eq 0)
       Rec "$tag-push" $pushOk "exit=$($push.Exit) sec=$($push.Sec)"
       if (-not $pushOk) { Rec "$tag-roundtrip" $false "push failed: $($push.Out)"; continue }
@@ -153,7 +153,7 @@ try {
       # the local copy the clone writes.
       $clone = Join-Path $QA.Work "$tag-clone"
       if (Test-Path $clone) { Remove-Item -Recurse -Force $clone }
-      $cl = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
+      $cl = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
       $cloneOk = ($cl.Exit -eq 0) -and (Test-Path $clone)
       Rec "$tag-clone" $cloneOk "exit=$($cl.Exit) sec=$($cl.Sec)"
       if (-not $cloneOk) { Rec "$tag-roundtrip" $false "clone failed: $($cl.Out)"; continue }
@@ -173,7 +173,7 @@ try {
 
       # --- fsck the clone: parity says the working tree matches, fsck says the
       # object store behind it is coherent.
-      $fsck = Invoke-MG $clone @("fsck") $Phase -TimeoutSec 1200
+      $fsck = Invoke-TW $clone @("fsck") $Phase -TimeoutSec 1200
       $fsckOk = ($fsck.Exit -eq 0)
 
       Rec "$tag-roundtrip" ($parity -and $sealedOk -and $fsckOk) (
@@ -221,23 +221,23 @@ try {
     # An encrypted repository, pushed, so the REMOTE now holds a key.
     $env:TAKEWHALE_ENCRYPTION_KEYFILE = $mClientKey
     $encRepo = New-SandboxRepo "$mtag-enc" $Phase
-    $ki = Invoke-MG $encRepo @("key", "init") $Phase
+    $ki = Invoke-TW $encRepo @("key", "init") $Phase
     if ($ki.Exit -ne 0) { throw "key init failed: $($ki.Out)" }
     New-QaBinaryFixture (Join-Path $encRepo "sealed.bin") 4 70501
-    Invoke-MG $encRepo @("add", ".") $Phase | Out-Null
-    Invoke-MG $encRepo @("commit", "-m", "sealed") $Phase | Out-Null
-    Invoke-MG $encRepo @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
-    $encPush = Invoke-MG $encRepo @("push", "origin") $Phase -TimeoutSec 3600
+    Invoke-TW $encRepo @("add", ".") $Phase | Out-Null
+    Invoke-TW $encRepo @("commit", "-m", "sealed") $Phase | Out-Null
+    Invoke-TW $encRepo @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
+    $encPush = Invoke-TW $encRepo @("push", "origin") $Phase -TimeoutSec 3600
     if ($encPush.Exit -ne 0) { throw "seed push failed: $($encPush.Out)" }
 
     # --- EM1: an UNENCRYPTED repo pushing into that keyed remote must refuse.
     # Before rc.3 this exited 0 and uploaded plaintext.
     $plainRepo = New-SandboxRepo "$mtag-plain" $Phase
     New-QaBinaryFixture (Join-Path $plainRepo "plain.bin") 2 70502
-    Invoke-MG $plainRepo @("add", ".") $Phase | Out-Null
-    Invoke-MG $plainRepo @("commit", "-m", "plaintext") $Phase | Out-Null
-    Invoke-MG $plainRepo @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
-    $plainPush = Invoke-MG $plainRepo @("push", "origin") $Phase -TimeoutSec 1800
+    Invoke-TW $plainRepo @("add", ".") $Phase | Out-Null
+    Invoke-TW $plainRepo @("commit", "-m", "plaintext") $Phase | Out-Null
+    Invoke-TW $plainRepo @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
+    $plainPush = Invoke-TW $plainRepo @("push", "origin") $Phase -TimeoutSec 1800
     $refused = ($plainPush.Exit -ne 0)
     # The refusal must be ABOUT encryption. Any old failure passing here would
     # make this drill green for the wrong reason.
@@ -251,10 +251,10 @@ try {
     # key", breaking the most ordinary workflow there is.
     $mclone = Join-Path $QA.Work "$mtag-clone"
     if (Test-Path $mclone) { Remove-Item -Recurse -Force $mclone }
-    $mcl = Invoke-MG $null @("clone", $msrv.Url, $mclone) $Phase -TimeoutSec 3600
+    $mcl = Invoke-TW $null @("clone", $msrv.Url, $mclone) $Phase -TimeoutSec 3600
     if ($mcl.Exit -ne 0) { throw "clone failed: $($mcl.Out)" }
-    $pull1 = Invoke-MG $mclone @("pull", "origin") $Phase -TimeoutSec 1800
-    $pull2 = Invoke-MG $mclone @("pull", "origin") $Phase -TimeoutSec 1800
+    $pull1 = Invoke-TW $mclone @("pull", "origin") $Phase -TimeoutSec 1800
+    $pull2 = Invoke-TW $mclone @("pull", "origin") $Phase -TimeoutSec 1800
     Rec "EM2-repeat-pull-on-encrypted-clone" (($pull1.Exit -eq 0) -and ($pull2.Exit -eq 0)) `
       ("pull1=$($pull1.Exit) pull2=$($pull2.Exit) (a bail here means adopt_repo_key is on the pull path)")
 
@@ -262,8 +262,8 @@ try {
     # It used to fail deep in the compressor with an MGEN envelope message that
     # named nothing the user could act on.
     $keyless = New-SandboxRepo "$mtag-keyless" $Phase
-    Invoke-MG $keyless @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
-    $klPull = Invoke-MG $keyless @("pull", "origin") $Phase -TimeoutSec 1800
+    Invoke-TW $keyless @("remote", "add", "origin", $msrv.Url) $Phase | Out-Null
+    $klPull = Invoke-TW $keyless @("pull", "origin") $Phase -TimeoutSec 1800
     $klRefused = ($klPull.Exit -ne 0)
     $klClear = ($klPull.Out -match "(?i)encryption key")
     $klNotRaw = -not ($klPull.Out -match "(?i)MGEN envelope")

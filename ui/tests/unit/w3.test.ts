@@ -137,7 +137,7 @@ describe('storage and maintenance stores', () => {
     expect(api.gc).toHaveBeenLastCalledWith('/repos/hero', false, true, {}, undefined, expect.any(Function))
     expect(m.gc?.preview).toBe(false)
     expect(m.last['/repos/hero']?.gc).toBeGreaterThan(0)
-    expect(JSON.parse(localStorage.getItem('mg.maint.last')!)['/repos/hero'].gc).toBeGreaterThan(0)
+    expect(JSON.parse(localStorage.getItem('tw.maint.last')!)['/repos/hero'].gc).toBeGreaterThan(0)
   })
 
   it('fsck and verify keep their reports apart; findings raise a warning, not a failure', async () => {
@@ -395,8 +395,8 @@ describe('look and repository settings', () => {
     look.theme = 'light'
     look.density = 'compact'
     await nextTick()
-    expect(localStorage.getItem('mg.theme')).toBe('"light"')
-    expect(localStorage.getItem('mg.density')).toBe('"compact"')
+    expect(localStorage.getItem('tw.theme')).toBe('"light"')
+    expect(localStorage.getItem('tw.density')).toBe('"compact"')
     expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     look.theme = 'system'
     look.density = 'comfortable'
@@ -404,8 +404,8 @@ describe('look and repository settings', () => {
   })
 
   it('starts from what was saved', () => {
-    localStorage.setItem('mg.theme', '"dark"')
-    localStorage.setItem('mg.density', '"compact"')
+    localStorage.setItem('tw.theme', '"dark"')
+    localStorage.setItem('tw.density', '"compact"')
     setActivePinia(createPinia())
     const look = useLookStore()
     expect(look.theme).toBe('dark')

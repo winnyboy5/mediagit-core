@@ -2331,9 +2331,9 @@ mod tests {
                 .unwrap();
             p
         };
-        let old_pack = mk("mg-repack-old", 7200);
+        let old_pack = mk("tw-repack-old", 7200);
         let old_index = mk("pack_index_old.tmp", 7200);
-        let fresh = mk("mg-repack-fresh", 10);
+        let fresh = mk("tw-repack-fresh", 10);
         let foreign = mk("other-old", 7200);
 
         core::sweep_stale_staging(dir.path(), core::STALE_STAGING_AGE).await;
@@ -2354,7 +2354,7 @@ mod tests {
         );
         let staging = storage.staging_dir().unwrap();
         std::fs::create_dir_all(&staging).unwrap();
-        let old = staging.join("mg-repack-crashed");
+        let old = staging.join("tw-repack-crashed");
         std::fs::File::create(&old)
             .unwrap()
             .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))

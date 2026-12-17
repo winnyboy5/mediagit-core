@@ -18,7 +18,7 @@
 #     the server is started (or repos_dir rescanned), same as run_remote.ps1 does.
 #   - Start-QaServer therefore creates one bare repo "proj-<RunId>" inside the per-run data dir,
 #     writes its storage config from config\backends\<backend>.toml with tokens substituted, then
-#     starts the server and returns Url already pointing AT that repo (ready for `mg remote add`).
+#     starts the server and returns Url already pointing AT that repo (ready for `tw remote add`).
 #     The per-run repo name avoids collisions with leftover objects from a prior run under the
 #     same bucket/container (repo_namespace config key is known-ignored; storage keys derive from
 #     the bare-repo folder name instead - see project_pending_items memory / BUG-RM-2).
@@ -72,7 +72,7 @@
 #      total). The budget silently varied 5x with the failure mode.
 # A wall-clock deadline fixes both and makes the timeout mean what it says.
 $script:QA_SERVER_HEALTH_TIMEOUT_SEC =
-  [int]$(if ($env:MG_QA_SERVER_HEALTH_TIMEOUT_SEC) { $env:MG_QA_SERVER_HEALTH_TIMEOUT_SEC } else { 120 })
+  [int]$(if ($env:TW_QA_SERVER_HEALTH_TIMEOUT_SEC) { $env:TW_QA_SERVER_HEALTH_TIMEOUT_SEC } else { 120 })
 
 # Poll <BaseUrl>/health until 200, the process exits, or the deadline passes.
 # Returns $true only on a real 200. Single implementation on purpose: this loop
@@ -121,7 +121,7 @@ function _QaBackendConfig([string]$Backend) {
       if (-not $QA.MinioAccessKey -or -not $QA.MinioSecretKey -or -not $QA.MinioEndpoint) {
         throw "SKIP: MinIO not configured (QA.MinioEndpoint/MinioAccessKey/MinioSecretKey)"
       }
-      $bucket = _Env "MG_QA_MINIO_BUCKET" "takewhale-qa-suite"
+      $bucket = _Env "TW_QA_MINIO_BUCKET" "takewhale-qa-suite"
       return @{ Template = "minio.toml"; Tokens = @{
         ENDPOINT = $QA.MinioEndpoint; BUCKET = $bucket
         ACCESS_KEY = $QA.MinioAccessKey; SECRET_KEY = $QA.MinioSecretKey; REGION = "us-east-1"
@@ -130,11 +130,11 @@ function _QaBackendConfig([string]$Backend) {
     "aws" {
       $ak = [Environment]::GetEnvironmentVariable("AWS_ACCESS_KEY_ID")
       $sk = [Environment]::GetEnvironmentVariable("AWS_SECRET_ACCESS_KEY")
-      $bucket = [Environment]::GetEnvironmentVariable("MG_QA_AWS_BUCKET")
+      $bucket = [Environment]::GetEnvironmentVariable("TW_QA_AWS_BUCKET")
       $region = [Environment]::GetEnvironmentVariable("AWS_DEFAULT_REGION")
       if (-not $region) { $region = _Env "AWS_REGION" "us-east-1" }
       if (-not $ak -or -not $sk -or -not $bucket) {
-        throw "SKIP: AWS not configured (need AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, MG_QA_AWS_BUCKET env vars)"
+        throw "SKIP: AWS not configured (need AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, TW_QA_AWS_BUCKET env vars)"
       }
       return @{ Template = "aws.toml"; Tokens = @{
         ACCESS_KEY = $ak; SECRET_KEY = $sk; BUCKET = $bucket; REGION = $region
@@ -143,9 +143,9 @@ function _QaBackendConfig([string]$Backend) {
     "azure" {
       $acct = [Environment]::GetEnvironmentVariable("AZURE_STORAGE_ACCOUNT")
       $key  = [Environment]::GetEnvironmentVariable("AZURE_STORAGE_KEY")
-      $cont = [Environment]::GetEnvironmentVariable("MG_QA_AZURE_CONTAINER")
+      $cont = [Environment]::GetEnvironmentVariable("TW_QA_AZURE_CONTAINER")
       if (-not $acct -or -not $key -or -not $cont) {
-        throw "SKIP: Azure not configured (need AZURE_STORAGE_ACCOUNT, AZURE_STORAGE_KEY, MG_QA_AZURE_CONTAINER env vars)"
+        throw "SKIP: Azure not configured (need AZURE_STORAGE_ACCOUNT, AZURE_STORAGE_KEY, TW_QA_AZURE_CONTAINER env vars)"
       }
       return @{ Template = "azure.toml"; Tokens = @{ ACCOUNT = $acct; KEY = $key; CONTAINER = $cont } }
     }
@@ -161,7 +161,7 @@ function _QaBackendConfig([string]$Backend) {
       if ($creds) { $credsLine = 'credentials_path = "' + ($creds -replace '\\', '/') + '"' }
       # Per-run prefix, deliberately non-empty: the server used to drop it, so a rooted
       # layout is the regression signal. Also keeps concurrent runs from colliding.
-      $prefix = [Environment]::GetEnvironmentVariable("MG_QA_GCS_PREFIX")
+      $prefix = [Environment]::GetEnvironmentVariable("TW_QA_GCS_PREFIX")
       if (-not $prefix) { $prefix = "qa/$($QA.RunId)" }
       return @{ Template = "gcs.toml"; Tokens = @{ PROJECT = $proj; BUCKET = $bucket; PREFIX = $prefix; CREDS_LINE = $credsLine } }
     }
@@ -249,7 +249,7 @@ function Start-QaServer {
   # deleting another's objects. The bug was here.
   #
   # Hit in campaign 20260730-camp2: phase 07 was killed mid-run, and re-running it under
-  # the SAME MG_QA_RUN_ID produced the same repo name with a new repo_id, so the server
+  # the SAME TW_QA_RUN_ID produced the same repo name with a new repo_id, so the server
   # refused to start. Resuming a phase is exactly what the chunked-campaign workflow does
   # after a kill, so this made campaigns non-resumable against minio/aws/azure/gcs while
   # looking fine on local. `Restart-QaServer` reuses an existing handle and never calls
@@ -264,7 +264,7 @@ function Start-QaServer {
   # stranded bucket namespace cannot be matched to anything in the logs).
   $repoName = "proj-$($QA.RunId)-$Phase-$PID-$($script:QaSrvSeq)"
   $repoDir = Join-Path $srvDir "repos\$repoName"
-  $r = Invoke-MG $null @("init", "--bare", $repoDir) $Phase
+  $r = Invoke-TW $null @("init", "--bare", $repoDir) $Phase
   if ($r.Exit -ne 0) { throw "init --bare failed for $repoDir : $($r.Out)" }
 
   $tokens = $bc.Tokens

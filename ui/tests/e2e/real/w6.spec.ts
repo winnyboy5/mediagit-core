@@ -33,8 +33,8 @@ test('watcher: an outside write updates the Files count within 3 s, no refresh',
   await setLastRepo(page, repo)
   await page.evaluate(
     ([p, recent]) => {
-      localStorage.setItem('mg.repo', JSON.stringify(p))
-      localStorage.setItem('mg.recent', recent!)
+      localStorage.setItem('tw.repo', JSON.stringify(p))
+      localStorage.setItem('tw.recent', recent!)
     },
     [repo, JSON.stringify([{ path: repo, name: 'watch-repo', openedAt: Date.now(), branch: 'main' }])] as [string, string],
   )

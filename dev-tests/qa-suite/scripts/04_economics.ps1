@@ -108,7 +108,7 @@ foreach ($fam in $families.Keys) {
   }
 
   $rp = Join-Path $EC $fam
-  $init = Invoke-MG $null @("init", $rp) $Phase
+  $init = Invoke-TW $null @("init", $rp) $Phase
   if ($init.Exit -ne 0) { Write-QaLog $Phase "init failed for $fam : $($init.Out)"; continue }
 
   $ext = [IO.Path]::GetExtension($files[0])
@@ -122,8 +122,8 @@ foreach ($fam in $families.Keys) {
     # the number the addSec column and the report both claim to show. This used to
     # discard the add result and record the COMMIT time under the addSec heading -
     # a near-zero figure that made the expensive half of the pipeline look free.
-    $a = Invoke-MG $rp @("add", "asset$ext") $Phase
-    $c = Invoke-MG $rp @("commit", "-m", "v$i") $Phase
+    $a = Invoke-TW $rp @("add", "asset$ext") $Phase
+    $c = Invoke-TW $rp @("commit", "-m", "v$i") $Phase
     $odb = Get-DirMB (Join-Path $rp ".takewhale")
     $fmb = [math]::Round((Get-Item $f).Length / 1MB, 2)
     $growth = [math]::Round($odb - $prev, 2)
@@ -140,14 +140,14 @@ foreach ($fam in $families.Keys) {
   }
 
   # repack + fsck invariant
-  Invoke-MG $rp @("gc", "--repack", "-y") $Phase | Out-Null
-  $fsck = Invoke-MG $rp @("fsck", "--full") $Phase
+  Invoke-TW $rp @("gc", "--repack", "-y") $Phase | Out-Null
+  $fsck = Invoke-TW $rp @("fsck", "--full") $Phase
   $fsckClean = ($fsck.Exit -eq 0) -and ($fsck.Out -notmatch "corrupt|missing|failed")
   Write-QaGate $Phase "fsck-clean-$fam" $fsckClean "exit=$($fsck.Exit)"
   if (-not $fsckClean) { $gateFailCount++ }
 
   # stats --json totals vs measured ODB dir size, within 2%
-  $statsRes = Invoke-MG $rp @("stats", "--json") $Phase
+  $statsRes = Invoke-TW $rp @("stats", "--json") $Phase
   $odbActualMB = Get-DirMB (Join-Path $rp ".takewhale")
   try {
     $statsJson = $statsRes.Out | ConvertFrom-Json
@@ -228,7 +228,7 @@ function Edit-QaBytes([string]$Path, [int]$Seed, [int]$SliceLen = 4096) {
 # "" leaves the knob unset (product default). Returns Repo, Ext, Oids, Bytes (store size).
 function New-QaChainRepo([string]$Name, [string[]]$Files, [string]$StreamCuts) {
   $rp = Join-Path $EC $Name
-  $init = Invoke-MG $null @("init", $rp) $Phase
+  $init = Invoke-TW $null @("init", $rp) $Phase
   if ($init.Exit -ne 0) { throw "init failed for $Name : $($init.Out)" }
   $ext = [IO.Path]::GetExtension($Files[0])
   $oids = @()
@@ -239,8 +239,8 @@ function New-QaChainRepo([string]$Name, [string[]]$Files, [string]$StreamCuts) {
     foreach ($f in $Files) {
       $i++
       Copy-Item $f (Join-Path $rp "asset$ext") -Force
-      Invoke-MG $rp @("add", "asset$ext") $Phase -TimeoutSec 3600 | Out-Null
-      $c = Invoke-MG $rp @("commit", "-m", "v$i") $Phase -TimeoutSec 3600
+      Invoke-TW $rp @("add", "asset$ext") $Phase -TimeoutSec 3600 | Out-Null
+      $c = Invoke-TW $rp @("commit", "-m", "v$i") $Phase -TimeoutSec 3600
       $oids += $(if ($c.Out -match "Created commit ([0-9a-fA-F]{8,})") { $Matches[1] } else { $null })
     }
   } finally {
@@ -258,7 +258,7 @@ function Test-QaChainExact($Chain, [string[]]$Sources) {
     # Delete first: checkout skips a file that already matches, so without this the
     # last (or only) version would be hashed against itself and never read from the store.
     Remove-Item -LiteralPath $asset -Force -EA SilentlyContinue
-    $rs = Invoke-MG $Chain.Repo @("reset", "--hard", $Chain.Oids[$v]) $Phase -TimeoutSec 3600
+    $rs = Invoke-TW $Chain.Repo @("reset", "--hard", $Chain.Oids[$v]) $Phase -TimeoutSec 3600
     $ok = ($rs.Exit -eq 0) -and (Test-Path $asset) -and ((Get-QaHash $asset) -eq (Get-QaHash $Sources[$v]))
     if (-not $ok) { $bad += "v$($v + 1):exit=$($rs.Exit)" }
   }
@@ -282,7 +282,7 @@ if ($figFiles.Count -lt 3) {
   $le = $figOn.Bytes -lt $figOff.Bytes
   Write-QaGate $Phase "stream-cuts-fig-store-not-larger" $le "default=$($figOn.Bytes) off=$($figOff.Bytes) (default must be < off)"
   if (-not $le) { $gateFailCount++ }
-  $ff = Invoke-MG $figOn.Repo @("fsck", "--full") $Phase -TimeoutSec 3600
+  $ff = Invoke-TW $figOn.Repo @("fsck", "--full") $Phase -TimeoutSec 3600
   $ffOk = ($ff.Exit -eq 0) -and ($ff.Out -notmatch "corrupt|missing|failed")
   Write-QaGate $Phase "stream-cuts-fig-fsck" $ffOk "exit=$($ff.Exit)"
   if (-not $ffOk) { $gateFailCount++ }

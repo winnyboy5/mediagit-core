@@ -4,7 +4,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT, showHandler } from './ipc-
 
 // W4b design-review fixes: plain-words hints, danger grouping, live counts, dirty settings.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const PUSHED = { remote: 'origin', result: 'pushed', ref_updates: [], skipped_up_to_date: 0, bytes_uploaded: 0, objects_sent: 0 }
 
 async function open(page: Page, route: string, heading: string, commands: Record<string, unknown> = {}) {

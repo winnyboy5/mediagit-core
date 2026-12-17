@@ -47,8 +47,8 @@ test('a. Welcome shows the engine version from the real engine_info', async () =
   await setLastRepo(page, null)
   await page.evaluate(
     ([recent]) => {
-      localStorage.removeItem('mg.repo')
-      localStorage.setItem('mg.recent', recent!)
+      localStorage.removeItem('tw.repo')
+      localStorage.setItem('tw.recent', recent!)
     },
     [JSON.stringify([{ path: st.repo, name: 'hero-film', openedAt: Date.now(), branch: 'main' }])],
   )

@@ -42,7 +42,7 @@ function New-SyntheticFile([string]$Path, [int]$SizeMB) {
 }
 
 function Parse-BenchLines([string]$Text) {
-  # [bench] goes to stderr; Invoke-MG's 2>&1 wraps it in PS NativeCommandError rendering:
+  # [bench] goes to stderr; Invoke-TW's 2>&1 wraps it in PS NativeCommandError rendering:
   # prefixed "takewhale.exe : ", wrapped at console width, followed by "At line..."/"+ ..." decoration.
   # Slice from each [bench] marker to the next decoration line, unwrap, then parse key=value pairs.
   $records = @()
@@ -235,8 +235,8 @@ foreach ($case in $cases) {
 
   $env:TAKEWHALE_BENCH = "1"
   try {
-    $addRes = Invoke-MG $sb @("add", $case.name) $Phase -TimeoutSec 1800
-    $commitRes = Invoke-MG $sb @("commit", "-m", "perf-$sizeMB") $Phase -TimeoutSec 1800
+    $addRes = Invoke-TW $sb @("add", $case.name) $Phase -TimeoutSec 1800
+    $commitRes = Invoke-TW $sb @("commit", "-m", "perf-$sizeMB") $Phase -TimeoutSec 1800
   } finally {
     Remove-Item Env:\TAKEWHALE_BENCH -EA SilentlyContinue
   }
@@ -353,18 +353,18 @@ foreach ($co in $coSrcs) {
   $sb = New-SandboxRepo "perf-$($co.op)-$coMB" $Phase
   $asset = Join-Path $sb "asset$($co.ext)"
   Copy-Item $co.src $asset -Force
-  Invoke-MG $sb @("add", "asset$($co.ext)") $Phase -TimeoutSec 3600 | Out-Null
-  $c1 = Invoke-MG $sb @("commit", "-m", "co-v1") $Phase -TimeoutSec 3600
+  Invoke-TW $sb @("add", "asset$($co.ext)") $Phase -TimeoutSec 3600 | Out-Null
+  $c1 = Invoke-TW $sb @("commit", "-m", "co-v1") $Phase -TimeoutSec 3600
   Edit-QaBytes $asset 7301
-  Invoke-MG $sb @("add", "asset$($co.ext)") $Phase -TimeoutSec 3600 | Out-Null
-  $c2 = Invoke-MG $sb @("commit", "-m", "co-v2") $Phase -TimeoutSec 3600
+  Invoke-TW $sb @("add", "asset$($co.ext)") $Phase -TimeoutSec 3600 | Out-Null
+  $c2 = Invoke-TW $sb @("commit", "-m", "co-v2") $Phase -TimeoutSec 3600
   $v2Hash = Get-QaHash $asset
   $oid1 = if ($c1.Out -match "Created commit ([0-9a-fA-F]{8,})") { $Matches[1] } else { $null }
   $oid2 = if ($c2.Out -match "Created commit ([0-9a-fA-F]{8,})") { $Matches[1] } else { $null }
   if (-not $oid1 -or -not $oid2) { Write-QaLog $Phase "$($co.op): could not parse commit oids - SKIPPED"; continue }
-  Invoke-MG $sb @("reset", "--hard", $oid1) $Phase -TimeoutSec 3600 | Out-Null
+  Invoke-TW $sb @("reset", "--hard", $oid1) $Phase -TimeoutSec 3600 | Out-Null
 
-  $coRes = Invoke-MG $sb @("reset", "--hard", $oid2) $Phase -TimeoutSec 3600
+  $coRes = Invoke-TW $sb @("reset", "--hard", $oid2) $Phase -TimeoutSec 3600
   $coOk = ($coRes.Exit -eq 0) -and ((Get-QaHash $asset) -eq $v2Hash)
   Write-QaRow $TIMING_OUT $TIMING_HEADER @($coMB, $co.op, $coRes.Sec)
   # Own gate, not a regression count: with no baseline the aggregate below is WARN, which

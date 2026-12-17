@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, pagedLogHandler, RECENT, showHandler } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const oid = (n: number) => n.toString(16).padStart(4, '0').repeat(10)
 
 const list = (page: Page) => page.getByRole('listbox', { name: 'Versions, newest first' })

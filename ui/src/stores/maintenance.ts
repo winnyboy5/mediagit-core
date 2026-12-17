@@ -6,7 +6,7 @@ import { useAction } from './action'
 import { useRepoStore } from './repo'
 import { useUnlockStore } from './unlock'
 
-const KEY = 'mg.maint.last'
+const KEY = 'tw.maint.last'
 export type Task = 'gc' | 'fsck' | 'verify'
 
 export interface Run<T> {
@@ -46,7 +46,7 @@ export const useMaintenanceStore = defineStore('maintenance', () => {
   /** Which task is running, for its card. */
   const task = ref<Task | null>(null)
   /** When each task last ran, per repository. */
-  const last = ref<Record<string, Partial<Record<Task, number>>>>(load('mg.maint.last', {}))
+  const last = ref<Record<string, Partial<Record<Task, number>>>>(load('tw.maint.last', {}))
 
   function stamp(t: Task) {
     if (!repo.path) return

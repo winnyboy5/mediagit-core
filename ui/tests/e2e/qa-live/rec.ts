@@ -57,7 +57,7 @@ export class Recorder {
   private cliNoise: string[] = []
   private repos = new Set<string>()
   private t0 = Date.now()
-  private mgBefore: number[]
+  private twBefore: number[]
   page: Page | null = null
   private appBrowser: Browser | null = null
 
@@ -67,7 +67,7 @@ export class Recorder {
     mkdirSync(this.dir, { recursive: true })
     this.log = join(OUT, `${id}-${slug}.log`)
     writeFileSync(this.log, `# ${id} ${slug}\n# started ${new Date().toISOString()}\n# cli ${CLI}\n\n`)
-    this.mgBefore = pidsOf('takewhale.exe')
+    this.twBefore = pidsOf('takewhale.exe')
   }
 
   static async start(id: string, slug: string, opts: { gui?: boolean } = {}): Promise<Recorder> {
@@ -237,7 +237,7 @@ killed by the harness after ${opts.timeoutMs} ms`; killTree(p.pid!) }, opts.time
     const a: Check[] = []
     a.push({ ok: this.pageErrors.length === 0, what: 'ambient: no page errors', detail: this.pageErrors.slice(0, 8).join(' | ') })
     a.push({ ok: this.cliNoise.length === 0, what: 'ambient: no panic or backtrace in CLI output', detail: this.cliNoise.join(' | ') })
-    const stray = () => pidsOf('takewhale.exe').filter((p) => !this.mgBefore.includes(p))
+    const stray = () => pidsOf('takewhale.exe').filter((p) => !this.twBefore.includes(p))
     const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
     // Describe each stray while it is still alive: it can exit between the last poll and the report.
     const seen = new Map<number, string>()

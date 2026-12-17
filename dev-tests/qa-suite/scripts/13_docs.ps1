@@ -37,7 +37,7 @@ if (-not (Test-Path $DOCS_DIR)) {
 }
 
 function Get-HelpText([string[]]$CmdArgs) {
-  $r = Invoke-MG $null (@($CmdArgs) + @("--help")) $Phase -TimeoutSec 60
+  $r = Invoke-TW $null (@($CmdArgs) + @("--help")) $Phase -TimeoutSec 60
   if ($r.Exit -ne 0) { return $null }
   return $r.Out
 }
@@ -101,6 +101,8 @@ foreach ($page in $pages) {
   }
 
   $text = Get-Content $page.FullName -Raw -EA SilentlyContinue
+  # Heading anchors (`](#what---repack-does)`) are slugs, not flags.
+  if ($text) { $text = [regex]::Replace($text, '\]\(#[^)]*\)', ']()') }
   $documented = @{}
   if ($text) {
     foreach ($m in [regex]::Matches($text, '--[a-z][a-z0-9-]+')) { $documented[$m.Value] = $true }

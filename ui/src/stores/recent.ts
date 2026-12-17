@@ -9,7 +9,7 @@ export interface RecentRepo {
   branch?: string | null
 }
 
-const KEY = 'mg.recent'
+const KEY = 'tw.recent'
 const MAX = 8
 
 /** Recently opened repositories, newest first, kept in localStorage. */

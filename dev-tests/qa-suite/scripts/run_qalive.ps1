@@ -48,7 +48,7 @@ if ($Cases) {
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $ui   = Join-Path $repo "ui"
-$qaRoot = if ($env:MG_QA_ROOT) { $env:MG_QA_ROOT } else { Join-Path (Split-Path $repo -Parent) "qa-live" }
+$qaRoot = if ($env:TW_QA_ROOT) { $env:TW_QA_ROOT } else { Join-Path (Split-Path $repo -Parent) "qa-live" }
 $qaRoot = [IO.Path]::GetFullPath($qaRoot).TrimEnd('\')
 $work   = Join-Path $qaRoot "work"
 $runDir = Join-Path $qaRoot $RunId
@@ -57,7 +57,7 @@ $procNames = @("takewhale", "takewhale-server", "takewhale-desktop")
 
 # The only folder this script ever deletes. Refuse anything not named <...qa-live>\work.
 if ((Split-Path $work -Leaf) -ne "work" -or (Split-Path $qaRoot -Leaf) -notmatch 'qa-live$') {
-  Say "FATAL: refusing to wipe '$work': the QA root folder name must end in 'qa-live' (set MG_QA_ROOT accordingly)"
+  Say "FATAL: refusing to wipe '$work': the QA root folder name must end in 'qa-live' (set TW_QA_ROOT accordingly)"
   exit 71
 }
 
@@ -217,13 +217,13 @@ $kcBefore = @(Get-LoopbackTargets)
 New-Item -ItemType Directory -Path $runDir -Force | Out-Null
 
 # S-13 needs the Silo client; GA's native Silo keeps it in <profile>\silo. Unset and absent = S-13 records SKIP.
-if (-not $env:MG_QA_MCLI) {
+if (-not $env:TW_QA_MCLI) {
   $mcli = Join-Path $env:USERPROFILE "silo\mcli.exe"
-  if (Test-Path $mcli) { $env:MG_QA_MCLI = $mcli; Say "MG_QA_MCLI = $mcli" } else { Say "MG_QA_MCLI unset and $mcli not found: S-13 will SKIP" }
+  if (Test-Path $mcli) { $env:TW_QA_MCLI = $mcli; Say "TW_QA_MCLI = $mcli" } else { Say "TW_QA_MCLI unset and $mcli not found: S-13 will SKIP" }
 }
 
-$env:MG_QA_ROOT = $qaRoot
-$env:MG_QA_DAY  = $RunId
+$env:TW_QA_ROOT = $qaRoot
+$env:TW_QA_DAY  = $RunId
 $env:QALIVE_IDS = ($ids -join ',')
 $log    = Join-Path $runDir "playwright.log"
 $pwJson = Join-Path $runDir "playwright.json"

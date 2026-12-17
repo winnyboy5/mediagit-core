@@ -6,7 +6,7 @@ import { useIdentityStore } from './identity'
 import { useOpsStore } from './ops'
 import { useRepoStore } from './repo'
 
-const OWNER_KEY = 'mg.lock.owner'
+const OWNER_KEY = 'tw.lock.owner'
 
 export type LockFilter = 'all' | 'mine' | 'others'
 

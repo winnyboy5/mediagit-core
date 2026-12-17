@@ -6,22 +6,22 @@
 # Teardown (demo-setup.ts) stops only the processes this run recorded. The cloud cleaner
 # refuses while ANY takewhale process runs, so a user session left open fails the run (exit 3).
 # Silo wipe: objects under takewhale-qa-suite/demo-video-silo/ on :9000, nothing else. Creds from
-# MG_DEMO_SILO_KEY / MG_DEMO_SILO_SECRET, else the local-only dev pair S-13 uses (read from its
+# TW_DEMO_SILO_KEY / TW_DEMO_SILO_SECRET, else the local-only dev pair S-13 uses (read from its
 # spec at run time, never printed). Skipped with a warning when :9000 is down.
-# Cloud variables come from campaign_env.ps1 unless MG_DEMO_NO_ENV is set.
+# Cloud variables come from campaign_env.ps1 unless TW_DEMO_NO_ENV is set.
 
 param([string]$Chapters = "")
 
 $ErrorActionPreference = "Continue"
 function Say([string]$m) { Write-Host ("[demo] " + $m) }
 
-if (-not $env:MG_DEMO_NO_ENV) { . (Join-Path $PSScriptRoot "campaign_env.ps1") }
+if (-not $env:TW_DEMO_NO_ENV) { . (Join-Path $PSScriptRoot "campaign_env.ps1") }
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $ui   = Join-Path $repo "ui"
 $out  = "D:\own\saas\qa-live\demo"
 New-Item -ItemType Directory -Force $out | Out-Null
-$env:MG_DEMO_OUT = $out
+$env:TW_DEMO_OUT = $out
 
 $grep = @()
 if ($Chapters) {
@@ -35,15 +35,15 @@ function Wipe-Silo {
   $up = $false
   try { $up = ((Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:9000/minio/health/live").StatusCode -eq 200) } catch { }
   if (-not $up) { Say "WARNING: Silo not answering on :9000, skipping the Silo wipe"; return $true }
-  $mcli = $env:MG_QA_MCLI
+  $mcli = $env:TW_QA_MCLI
   if (-not $mcli) { $mcli = Join-Path $env:USERPROFILE "silo\mcli.exe" }
-  if (-not (Test-Path $mcli)) { Say "Silo wipe FAILED: no mcli client (set MG_QA_MCLI)"; return $false }
-  $key = $env:MG_DEMO_SILO_KEY; $secret = $env:MG_DEMO_SILO_SECRET
+  if (-not (Test-Path $mcli)) { Say "Silo wipe FAILED: no mcli client (set TW_QA_MCLI)"; return $false }
+  $key = $env:TW_DEMO_SILO_KEY; $secret = $env:TW_DEMO_SILO_SECRET
   if (-not $key -or -not $secret) {
     $spec = Get-Content (Join-Path $ui "tests\e2e\qa-live\S-13-silo-storage.spec.ts") -Raw
     if ($spec -match "key: '([^']+)', secret: '([^']+)'") { $key = $matches[1]; $secret = $matches[2] }
   }
-  if (-not $key -or -not $secret) { Say "Silo wipe FAILED: no credentials (set MG_DEMO_SILO_KEY / MG_DEMO_SILO_SECRET)"; return $false }
+  if (-not $key -or -not $secret) { Say "Silo wipe FAILED: no credentials (set TW_DEMO_SILO_KEY / TW_DEMO_SILO_SECRET)"; return $false }
   $env:MC_HOST_s = "http://${key}:${secret}@127.0.0.1:9000"
   $target = "s/takewhale-qa-suite/demo-video-silo/"
   try {
@@ -58,10 +58,10 @@ function Wipe-Silo {
 $code = 0
 Push-Location $ui
 try {
-  # Narration: synthesize every caption once (cached) before recording. MG_DEMO_TTS=none skips it; default sapi.
+  # Narration: synthesize every caption once (cached) before recording. TW_DEMO_TTS=none skips it; default sapi.
   # A stale manifest from another engine would narrate with the wrong voice, so none also removes it.
-  if (-not $env:MG_DEMO_VOICE) { $env:MG_DEMO_VOICE = "expr-voice-3-m" }
-  if ($env:MG_DEMO_TTS -eq "none") {
+  if (-not $env:TW_DEMO_VOICE) { $env:TW_DEMO_VOICE = "expr-voice-3-m" }
+  if ($env:TW_DEMO_TTS -eq "none") {
     Remove-Item (Join-Path $out "tts-cache\manifest.json") -ErrorAction SilentlyContinue
   } else {
     & node (Join-Path $ui "tests\e2e\demo\narrate.mjs") $out

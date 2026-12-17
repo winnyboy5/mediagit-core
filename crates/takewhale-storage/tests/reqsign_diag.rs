@@ -18,7 +18,7 @@ use reqsign_core::{Context, Signer};
 fn creds() -> Option<(String, String, String)> {
     let a = std::env::var("AZURE_STORAGE_ACCOUNT").ok()?;
     let k = std::env::var("AZURE_STORAGE_KEY").ok()?;
-    let c = std::env::var("MG_QA_AZURE_CONTAINER").ok()?;
+    let c = std::env::var("TW_QA_AZURE_CONTAINER").ok()?;
     if a.is_empty() || k.is_empty() || c.is_empty() {
         return None;
     }

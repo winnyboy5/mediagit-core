@@ -232,7 +232,7 @@ own sections: `TAKEWHALE_API_KEY` and `TAKEWHALE_CHUNK_WRITE_CONCURRENCY`.
 | `TAKEWHALE_BENCH_NEGATIVE_CONTROL` | unset (OFF) | 0.6.0-rc.1 | dev/bench | experimental | `1` makes `dedup_report` pair each `_v2` with the `_v1` of a different pair (rotated by one) and emit `"negative_control": true`; dedup and delta should collapse to ~0, otherwise the harness is measuring something other than version similarity. Not read by the CLI or server. |
 | `TAKEWHALE_REQUIRE_TEST_FILES` | `0` (OFF) | 0.3.0-rc.4 | dev/test | stable | Turn a missing fixture root into a test FAILURE instead of a skip. `test-files/` and `dev-tests/dedup-pairs/` are gitignored, so they exist on a developer machine and never in CI, and the media tests must skip there. Set `=1` on a machine that HAS the fixtures to prove those tests actually ran — without it, "skipped" and "passed" are indistinguishable from the outside. Read only by `TestPaths::announce_fixture_root`; never by product code. |
 
-Not documented here (test-harness only, gated behind `#[ignore]` integration tests, never read by product code): `TAKEWHALE_TEST_REAL_KEYRING`, `TAKEWHALE_GCS_BUCKET`, `TAKEWHALE_GCS_PROJECT` (GCS integration tests use `GOOGLE_CLOUD_PROJECT` as a fallback for the latter).
+Not documented here (test-harness only, gated behind `#[ignore]` integration tests, never read by product code): `TAKEWHALE_TEST_REAL_KEYRING`, `TAKEWHALE_GCS_BUCKET`, `TAKEWHALE_GCS_PROJECT` (GCS integration tests use `GOOGLE_CLOUD_PROJECT` as a fallback for the latter). `TAKEWHALE_TEST_GC_LOCK_HOLD` is likewise test-only: `cli_gc_lock_test` passes it to a child process that holds `gc.lock`.
 
 ## Notes
 

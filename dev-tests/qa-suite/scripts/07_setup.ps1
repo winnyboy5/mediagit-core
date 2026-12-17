@@ -104,7 +104,7 @@ try {
   # Bootable proof: init a bare repo in repos_dir, then boot the wizard's config.
   $repoName = "proj-$($QA.RunId)"
   $bareRepo = Join-Path $reposOn $repoName
-  $bareInit = Invoke-MG $null @("init", "--bare", $bareRepo) $Phase
+  $bareInit = Invoke-TW $null @("init", "--bare", $bareRepo) $Phase
   $srv = Start-FromConfig $cfgOn $baseUrl "setup-on"
   $repoUrl = "$baseUrl/$repoName"
 
@@ -149,7 +149,7 @@ try {
     $tok = $lr.tokens.access_token
   } catch {}
   if ($tok) {
-    $store = Invoke-MG $null @("auth", "login", "--server", $baseUrl, "--token", $tok) $Phase
+    $store = Invoke-TW $null @("auth", "login", "--server", $baseUrl, "--token", $tok) $Phase
     $loginOk = ($store.Exit -eq 0)
   }
   # Seed content onto the server repo so there is a 'main' branch to clone
@@ -157,17 +157,17 @@ try {
   # the CLONE under test then runs with NO env, resolving the keychain by origin.
   $seed = New-SandboxRepo "setup-seed-$($QA.RunId)" $Phase
   Set-Content (Join-Path $seed "seed.txt") "seed" -Encoding Ascii
-  Invoke-MG $seed @("add", "seed.txt") $Phase | Out-Null
-  Invoke-MG $seed @("commit", "-m", "seed") $Phase | Out-Null
-  Invoke-MG $seed @("remote", "add", "origin", $repoUrl) $Phase | Out-Null
+  Invoke-TW $seed @("add", "seed.txt") $Phase | Out-Null
+  Invoke-TW $seed @("commit", "-m", "seed") $Phase | Out-Null
+  Invoke-TW $seed @("remote", "add", "origin", $repoUrl) $Phase | Out-Null
   $env:TAKEWHALE_TOKEN = $tok
-  Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 600 | Out-Null
+  Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 600 | Out-Null
   Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
   # Clone with NO env var - credential must come from the keychain by origin.
   $cloneDir = Join-Path $setupDir "clone-owner"
-  $clone = Invoke-MG $null @("clone", $repoUrl, $cloneDir) $Phase -TimeoutSec 600
+  $clone = Invoke-TW $null @("clone", $repoUrl, $cloneDir) $Phase -TimeoutSec 600
   $cloneOk = ($clone.Exit -eq 0)
-  $statusOut = (Invoke-MG $cloneDir @("auth", "status", "--server", $baseUrl) $Phase).Out
+  $statusOut = (Invoke-TW $cloneDir @("auth", "status", "--server", $baseUrl) $Phase).Out
   $tierNamed = ($statusOut -match "keychain")
   Rec "S2-login-no-env" ($loginOk -and $cloneOk -and $tierNamed) `
     "login-store=$loginOk clone-no-env=$cloneOk status-names-keychain=$tierNamed"
@@ -177,13 +177,13 @@ try {
   # commit author (config [author]) so commits are attributed to the user.
   $cfgFile = Join-Path $cloneDir ".takewhale\config.toml"
   $authorBefore = if (Test-Path $cfgFile) { (Get-Content $cfgFile -Raw) -match '(?ms)\[author\][^\[]*name\s*=\s*"' } else { $false }
-  Invoke-MG $cloneDir @("auth", "login", "--server", $baseUrl, "--token", $tok) $Phase | Out-Null
+  Invoke-TW $cloneDir @("auth", "login", "--server", $baseUrl, "--token", $tok) $Phase | Out-Null
   $cfgAfter = if (Test-Path $cfgFile) { Get-Content $cfgFile -Raw } else { "" }
   $authorSet = ($cfgAfter -match 'name\s*=\s*"qa-owner"') -and ($cfgAfter -match 'qa-owner@qa\.local')
   Rec "S2c-login-sets-author" $authorSet "author-written=$authorSet (before-had-name=$authorBefore)"
 
   # ---- S3-apikey ----
-  $keyCreate = Invoke-MG $cloneDir @("auth", "key", "create", "--name", "ci-key", "--server", $baseUrl) $Phase
+  $keyCreate = Invoke-TW $cloneDir @("auth", "key", "create", "--name", "ci-key", "--server", $baseUrl) $Phase
   $apiKey = $null
   if ($keyCreate.Exit -eq 0) {
     # The plaintext key is 64 hex chars (printed on its own line); the id is
@@ -195,13 +195,13 @@ try {
   if ($apiKey) {
     New-Item -ItemType File -Path (Join-Path $cloneDir "ci.txt") -Force | Out-Null
     Set-Content (Join-Path $cloneDir "ci.txt") "ci" -Encoding Ascii
-    Invoke-MG $cloneDir @("add", "ci.txt") $Phase | Out-Null
-    Invoke-MG $cloneDir @("commit", "-m", "ci commit") $Phase | Out-Null
+    Invoke-TW $cloneDir @("add", "ci.txt") $Phase | Out-Null
+    Invoke-TW $cloneDir @("commit", "-m", "ci commit") $Phase | Out-Null
     $prevTok2 = $env:TAKEWHALE_TOKEN; $prevNk = $env:TAKEWHALE_NO_KEYRING
     Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
     $env:TAKEWHALE_NO_KEYRING = "1"  # force it to use the API key env, not the keychain token
     $env:TAKEWHALE_API_KEY = $apiKey
-    $apiPush = Invoke-MG $cloneDir @("push", "origin") $Phase -TimeoutSec 600
+    $apiPush = Invoke-TW $cloneDir @("push", "origin") $Phase -TimeoutSec 600
     $apiPushOk = ($apiPush.Exit -eq 0)
     Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
     $env:TAKEWHALE_TOKEN = $prevTok2; $env:TAKEWHALE_NO_KEYRING = $prevNk
@@ -210,12 +210,12 @@ try {
     "key-create=$($keyCreate.Exit) key-parsed=$([bool]$apiKey) apikey-push=$apiPushOk"
 
   # ---- logout invalidation ----
-  Invoke-MG $cloneDir @("auth", "logout", "--server", $baseUrl) $Phase | Out-Null
+  Invoke-TW $cloneDir @("auth", "logout", "--server", $baseUrl) $Phase | Out-Null
   Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
   Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
   New-Item -ItemType File -Path (Join-Path $cloneDir "after-logout.txt") -Force | Out-Null
-  Invoke-MG $cloneDir @("add", "after-logout.txt") $Phase | Out-Null
-  Invoke-MG $cloneDir @("commit", "-m", "post logout") $Phase | Out-Null
+  Invoke-TW $cloneDir @("add", "after-logout.txt") $Phase | Out-Null
+  Invoke-TW $cloneDir @("commit", "-m", "post logout") $Phase | Out-Null
   # A logged-out push must be REJECTED, and rejected PROMPTLY. "exit -ne 0" alone
   # cannot tell those apart, and 20260825-ga18 is what that costs:
   #
@@ -233,7 +233,7 @@ try {
   # 60s is far above a loopback auth round-trip and far below the 600s timeout,
   # so it separates the two without being sensitive to a slow box.
   $swLogout = [Diagnostics.Stopwatch]::StartNew()
-  $postLogoutPush = Invoke-MG $cloneDir @("push", "origin") $Phase
+  $postLogoutPush = Invoke-TW $cloneDir @("push", "origin") $Phase
   $swLogout.Stop()
   $logoutSecs = [math]::Round($swLogout.Elapsed.TotalSeconds, 1)
   $rejected = ($postLogoutPush.Exit -ne 0)
@@ -269,18 +269,18 @@ try {
   $initOffExit = $LASTEXITCODE
   $offRepo = "proj-off-$($QA.RunId)"
   $offBare = Join-Path $reposOff $offRepo
-  Invoke-MG $null @("init", "--bare", $offBare) $Phase | Out-Null
+  Invoke-TW $null @("init", "--bare", $offBare) $Phase | Out-Null
   $srvOff = Start-FromConfig $cfgOff $baseUrl2 "setup-off"
   # Plain round-trip against an auth-off server.
   $wc = New-SandboxRepo "setup-off-work" $Phase
   Set-Content (Join-Path $wc "a.txt") "hello" -Encoding Ascii
-  Invoke-MG $wc @("add", "a.txt") $Phase | Out-Null
-  Invoke-MG $wc @("commit", "-m", "off base") $Phase | Out-Null
-  Invoke-MG $wc @("remote", "add", "origin", "$baseUrl2/$offRepo") $Phase | Out-Null
-  $offPush = Invoke-MG $wc @("push", "origin") $Phase -TimeoutSec 600
+  Invoke-TW $wc @("add", "a.txt") $Phase | Out-Null
+  Invoke-TW $wc @("commit", "-m", "off base") $Phase | Out-Null
+  Invoke-TW $wc @("remote", "add", "origin", "$baseUrl2/$offRepo") $Phase | Out-Null
+  $offPush = Invoke-TW $wc @("push", "origin") $Phase -TimeoutSec 600
   # auth status/login must exit 0 with the disabled message, NOT an error.
-  $offStatus = Invoke-MG $wc @("auth", "status", "--server", $baseUrl2) $Phase
-  $offLogin = Invoke-MG $null @("auth", "login", "--server", $baseUrl2, "--username", "nobody", "--token", "x") $Phase
+  $offStatus = Invoke-TW $wc @("auth", "status", "--server", $baseUrl2) $Phase
+  $offLogin = Invoke-TW $null @("auth", "login", "--server", $baseUrl2, "--username", "nobody", "--token", "x") $Phase
   $disabledMsg = ($offStatus.Out -match "authentication disabled") -or ($offStatus.Out -match "disabled")
   Rec "S5-wizard-auth-off" (($initOffExit -eq 0) -and ($offPush.Exit -eq 0) -and ($offStatus.Exit -eq 0) -and $disabledMsg) `
     "init-off-exit=$initOffExit off-push=$($offPush.Exit) status-exit=$($offStatus.Exit) disabled-msg=$disabledMsg"
@@ -307,7 +307,7 @@ try {
 } finally {
   if ($srv) { Stop-QaServer @{ Proc = $srv.Proc } }
   # Best-effort: clear any keychain entries this phase created for its origins.
-  Invoke-MG $null @("auth", "logout", "--all") $Phase 2>$null | Out-Null
+  Invoke-TW $null @("auth", "logout", "--all") $Phase 2>$null | Out-Null
   $env:TAKEWHALE_TOKEN = $prevToken
   $env:TAKEWHALE_API_KEY = $prevApiKey
   $env:TAKEWHALE_NO_KEYRING = $prevNoKeyring

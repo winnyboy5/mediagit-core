@@ -5,7 +5,7 @@ Tokens (all appear exactly once unless noted "repeated"):
   {{RUN_ID}}                 - $QA.RunId
   {{RUN_DATE}}                - human-readable date the report was generated
   {{TIER}}                    - $QA.Tier (STANDARD | STRESS)
-  {{MG_VERSION}}              - output of `takewhale version`
+  {{TW_VERSION}}              - output of `takewhale version`
   {{BACKENDS}}                - comma-joined $QA.Backends actually exercised this run
   {{VERDICT}}                 - short prose verdict (PASS / PASS-WITH-FINDINGS / FAIL + one-liner why)
   {{GATE_TABLE_ROWS}}         - markdown table rows, one per phase gate (from gates.tsv)
@@ -22,7 +22,7 @@ literal token in place.
 -->
 # Takewhale QA Suite - Report
 
-**Run:** {{RUN_ID}} | **Date:** {{RUN_DATE}} | **Tier:** {{TIER}} | **Build:** {{MG_VERSION}} | **Backends:** {{BACKENDS}}
+**Run:** {{RUN_ID}} | **Date:** {{RUN_DATE}} | **Tier:** {{TIER}} | **Build:** {{TW_VERSION}} | **Backends:** {{BACKENDS}}
 
 ---
 

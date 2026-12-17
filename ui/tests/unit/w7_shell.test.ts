@@ -88,7 +88,7 @@ describe('shell store', () => {
     expect(shell.inspectorVisible).toBe(true)
     shell.toggleInspector()
     expect(shell.inspectorVisible).toBe(false)
-    expect(load('mg.inspector', true)).toBe(false)
+    expect(load('tw.inspector', true)).toBe(false)
   })
 
   it('on a narrow window the inspector is an overlay that is not remembered', () => {
@@ -98,7 +98,7 @@ describe('shell store', () => {
     shell.toggleInspector()
     expect(shell.inspectorVisible).toBe(true)
     expect(shell.inspectorOpen).toBe(true)
-    expect(localStorage.getItem('mg.inspector')).toBeNull()
+    expect(localStorage.getItem('tw.inspector')).toBeNull()
   })
 
   it('follows the viewport media query until the scope is disposed', () => {
@@ -137,7 +137,7 @@ describe('recent store', () => {
     expect(recent.list.map((r) => r.path)).toEqual(['/b'])
     setActivePinia(createPinia())
     expect(useRecentStore().list.map((r) => r.path)).toEqual(['/b'])
-    save('mg.recent', [null, { nope: 1 }, { path: '/ok', name: 'ok', openedAt: 1 }])
+    save('tw.recent', [null, { nope: 1 }, { path: '/ok', name: 'ok', openedAt: 1 }])
     setActivePinia(createPinia())
     expect(useRecentStore().list.map((r) => r.path)).toEqual(['/ok'])
   })

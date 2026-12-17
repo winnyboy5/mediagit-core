@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const HEAD = '0000000000000000000000000000000000000000'
 const file = (page: Page, name: string | RegExp) => page.getByRole('list', { name: 'Changed files' }).getByRole('button', { name })
 const pane = (page: Page) => page.getByTestId('compare-pane')

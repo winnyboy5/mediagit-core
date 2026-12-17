@@ -5,7 +5,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT, showHandler } from './ipc-
 // W4c finish-review fixes: rail active state, section counts, header height, Sync header actions,
 // the Versions column (Compare / Tag / Undo), pills, disabled buttons.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 
 async function boot(page: Page, path: string, commands: Record<string, unknown> = {}) {
   await mockIpc(page, {

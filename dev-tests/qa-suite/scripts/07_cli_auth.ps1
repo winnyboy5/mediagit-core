@@ -17,7 +17,7 @@
 #
 # Mechanics that matter here:
 #   - Every subcommand takes --server, so no repo remote is needed.
-#   - register/passwd/create-user/reset-password prompt via dialoguer; Invoke-MG -StdIn
+#   - register/passwd/create-user/reset-password prompt via dialoguer; Invoke-TW -StdIn
 #     feeds one line per prompt (password prompts ask twice: value + confirmation).
 #   - TAKEWHALE_TOKEN is read ahead of the OS keychain (crates/takewhale-cli/src/repo.rs),
 #     and TAKEWHALE_NO_KEYRING=1 keeps the dev box's real keychain out of the drill.
@@ -50,7 +50,7 @@ function Invoke-Auth([string[]]$AuthArgs, [string[]]$StdIn = $null, [string]$Tok
   try {
     # 60s: every one of these is a single request to a loopback server, so anything
     # slower is a hang worth failing on rather than waiting out.
-    return Invoke-MG $null (@("auth") + $AuthArgs) $Phase -TimeoutSec 60 -StdIn $StdIn
+    return Invoke-TW $null (@("auth") + $AuthArgs) $Phase -TimeoutSec 60 -StdIn $StdIn
   } finally {
     $env:TAKEWHALE_TOKEN = $prev
     $env:TAKEWHALE_API_KEY = $prevKey
@@ -143,7 +143,7 @@ try {
 
   # The key must WORK before revocation, or "rejected after revoke" proves nothing.
   $env:TAKEWHALE_API_KEY = $keyPlain
-  $beforeRevoke = Invoke-MG $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
+  $beforeRevoke = Invoke-TW $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
   $keyWorked = ($beforeRevoke.Exit -eq 0)
   Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 
@@ -151,7 +151,7 @@ try {
 
   # ...and must be refused on the next authenticated op once revoked.
   $env:TAKEWHALE_API_KEY = $keyPlain
-  $afterRevoke = Invoke-MG $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
+  $afterRevoke = Invoke-TW $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
   $revokedRejected = ($afterRevoke.Exit -ne 0)
   Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 

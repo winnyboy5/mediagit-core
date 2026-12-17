@@ -439,8 +439,8 @@ cd <repo root>\dev-tests\qa-suite
 
 # Credentials for the cloud backends are dot-sourced from campaign_env.ps1;
 # MinIO defaults to http://localhost:9000 (use 127.0.0.1 on Windows if an
-# IPv6 localhost proxy is stale). MG_QA_BACKENDS selects which backends run.
-$env:MG_QA_BACKENDS = "minio,aws,azure,gcs"
+# IPv6 localhost proxy is stale). TW_QA_BACKENDS selects which backends run.
+$env:TW_QA_BACKENDS = "minio,aws,azure,gcs"
 powershell -NoProfile -Command ". .\scripts\campaign_env.ps1; .\scripts\run_all.ps1 -Phases '01','06' -ContinueOnFail"
 
 # Per-backend, per-op results written to:

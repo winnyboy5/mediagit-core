@@ -540,7 +540,7 @@ maintainer accumulates locally, not something a fresh clone has — build your o
 harness rather than looking for one that isn't there:
 
 ```bash
-mkdir -p /tmp/mg-dev && cd /tmp/mg-dev
+mkdir -p /tmp/tw-dev && cd /tmp/tw-dev
 /path/to/target/debug/takewhale-server init --non-interactive --data-dir ./repos
 /path/to/target/debug/takewhale-server
 ```
@@ -562,7 +562,7 @@ This runs `pgsty/silo` — the Pigsty community fork of MinIO, adopted after
 upstream discontinued its open-source edition. Silo keeps the S3 API and
 on-disk format, so it's a drop-in; the service, container, and volume are
 still named `minio` on purpose, since the QA suite's A7 backend-outage drill
-and the documented `MG_QA_MINIO` endpoint knob depend on that name (see the
+and the documented `TW_QA_MINIO` endpoint knob depend on that name (see the
 header comment in `docker-compose.minio.yml`).
 
 S3 API on `localhost:9000`, web console on `localhost:9001`, default
@@ -582,7 +582,7 @@ credentials via `dev-tests/qa-suite/scripts/campaign_env.ps1`).
 
 A default run executes `00`–`08`, then `12` (safety), `13` (docs) and `14`
 (docs surface), and finally `09`, which aggregates them into the report; the
-`SCALE` tier (`MG_QA_TIER=SCALE`) inserts `10` before `09`. Phase `11`
+`SCALE` tier (`TW_QA_TIER=SCALE`) inserts `10` before `09`. Phase `11`
 (memprofile) is opt-in via `-Phases`. A phase *token* globs to
 `scripts\<token>*.ps1`, so one token can run several scripts — `07` alone
 covers abuse, auth, cli_auth, creds, ratelimit, setup and users.

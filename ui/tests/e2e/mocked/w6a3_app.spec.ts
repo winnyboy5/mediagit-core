@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const NOT_A_REPO = fixture<{ __error: unknown }>('status_error')
 
 test.describe('BUG-005: the rail creates, clones and opens in place', () => {
@@ -53,7 +53,7 @@ test.describe('BUG-005: the rail creates, clones and opens in place', () => {
     await page.goto('/#/files/all', { waitUntil: 'domcontentloaded' })
     await page.getByTestId('repo-switcher').click()
     await page.getByRole('menuitem', { name: 'Open a repository…' }).click()
-    await expect(page.locator('.mg-d', { hasText: 'Not a Takewhale repository' })).toBeVisible()
+    await expect(page.locator('.tw-d', { hasText: 'Not a Takewhale repository' })).toBeVisible()
     await expect(page).toHaveURL(/#\/files\/all$/)
     await expect(page.getByTestId('repo-switcher')).toContainText('hero-film')
   })

@@ -6,7 +6,7 @@ import { fixture, healthy, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 // Skipped in normal runs. Output: ui/.impeccable/review/<name>-<w>-<theme>.png
 test.skip(!process.env.SHOTS, 'screenshots only on demand')
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('tree') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('tree') }
 const SIZES = [
   { w: 1440, h: 900 },
   { w: 1024, h: 700 },
@@ -23,7 +23,7 @@ for (const { w, h } of SIZES) {
     test.use({ viewport: { width: w, height: h } })
 
     test('welcome', async ({ page }, info) => {
-      await mockIpc(page, { commands: healthy(), storage: { 'mg.recent': RECENT } })
+      await mockIpc(page, { commands: healthy(), storage: { 'tw.recent': RECENT } })
       await page.goto('/#/welcome')
       await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible()
       await shot(page, 'V1-welcome', info.project.name, w)

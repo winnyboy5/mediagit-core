@@ -207,18 +207,18 @@ fn storage_test_reports_failure_as_json_and_exit_code() {
 }
 
 /// BUG-043: a missing bucket is refused in plain words and never created.
-/// Needs a local Silo (MG_SILO_ENDPOINT, default 127.0.0.1:9000); skips when down.
+/// Needs a local Silo (TW_SILO_ENDPOINT, default 127.0.0.1:9000); skips when down.
 #[test]
 fn storage_test_refuses_missing_bucket_without_creating_it() {
     let endpoint =
-        std::env::var("MG_SILO_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:9000".into());
+        std::env::var("TW_SILO_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:9000".into());
     let addr = endpoint.trim_start_matches("http://");
     if std::net::TcpStream::connect(addr).is_err() {
         eprintln!("skip: no Silo at {endpoint}");
         return;
     }
     let bucket = format!(
-        "mg-bug043-srv-{}",
+        "tw-bug043-srv-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

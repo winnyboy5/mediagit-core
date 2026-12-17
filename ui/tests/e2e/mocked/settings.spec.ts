@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const card = (page: Page, id: string) => page.getByTestId(id)
 
 async function boot(page: Page, commands: Record<string, unknown> = {}, scripts: Record<string, unknown[]> = {}) {
@@ -64,7 +64,7 @@ test.describe('Settings: appearance', () => {
     expect(await root(page, 'data-theme')).toBeNull()
     await card(page, 'appearance').getByRole('button', { name: 'Dark' }).click()
     expect(await root(page, 'data-theme')).toBe('dark')
-    expect(await page.evaluate(() => localStorage.getItem('mg.theme'))).toBe('"dark"')
+    expect(await page.evaluate(() => localStorage.getItem('tw.theme'))).toBe('"dark"')
     await expect(page.locator('body')).toHaveCSS('background-color', /rgb\(\d+, \d+, \d+\)/)
     await expectNoAxeViolations(page)
     await page.reload()
@@ -84,7 +84,7 @@ test.describe('Settings: appearance', () => {
     await card(page, 'appearance').getByRole('button', { name: 'Compact' }).click()
     expect(await root(page, 'data-density')).toBe('compact')
     expect(await rowH()).toBe('28px')
-    expect(await page.evaluate(() => localStorage.getItem('mg.density'))).toBe('"compact"')
+    expect(await page.evaluate(() => localStorage.getItem('tw.density'))).toBe('"compact"')
     await expectNoAxeViolations(page)
     await card(page, 'appearance').getByRole('button', { name: 'Comfortable' }).click()
     expect(await root(page, 'data-density')).toBeNull()

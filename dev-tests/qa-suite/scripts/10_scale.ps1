@@ -1,6 +1,6 @@
 # Phase 10 - scale & aggression suite. ASCII-only, PS 5.1 compatible.
 # Opt-in: runs under `-Phases 10`, and is appended to the default set only when
-# MG_QA_TIER=SCALE (run_all.ps1). Sizes/counts come from the SCALE knobs in config.ps1
+# TW_QA_TIER=SCALE (run_all.ps1). Sizes/counts come from the SCALE knobs in config.ps1
 # ($QA.Scale, .FileCount, .Concurrency, .ChurnCommits, .CloudMaxMB, .DiskBudgetGB,
 #  .RssPrivateCeilMB - S4 gates private bytes; .RssCeilMB bounds the working-set report).
 #
@@ -17,7 +17,7 @@
 #                                minio/local must meet the throughput SLO floor; dedup savedPct >= floor.
 #
 # Output: $QA.Logs\scale_results.tsv (drill, backend, metric, value, pass, detail)
-# Teardown: post-phase (finally) purges this phase's work/ scratch unless MG_QA_KEEP_SCRATCH=1.
+# Teardown: post-phase (finally) purges this phase's work/ scratch unless TW_QA_KEEP_SCRATCH=1.
 
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
@@ -48,7 +48,7 @@ $DEDUP_FLOOR_PCT = 35.0
 # Seconds to idle between S5 backends. S5 is the only drill that runs multi-GB
 # payloads back-to-back across backends, and 186cb4d made that local-then-MinIO
 # without a pause: ~22 GB through the host I/O path in minutes. 0 disables.
-$S5_COOLDOWN_SEC = [int]($env:MG_QA_S5_COOLDOWN_SEC | ForEach-Object { if ($_) { $_ } else { 60 } })
+$S5_COOLDOWN_SEC = [int]($env:TW_QA_S5_COOLDOWN_SEC | ForEach-Object { if ($_) { $_ } else { 60 } })
 # Cloud backends are WAN-bound, so their throughput floor is an operator-set knob rather
 # than a fixed SLO. `0` records the number without gating.
 #
@@ -158,7 +158,7 @@ function New-ScaleBlob([string]$Path, [int]$SizeMB, [int]$Seed) {
 }
 
 function Test-QaFsckClean([string]$Repo) {
-  $r = Invoke-MG $Repo @("fsck") $Phase
+  $r = Invoke-TW $Repo @("fsck") $Phase
   return -not (($r.Out -match "(?i)corrupt|missing|error|failed") -or ($r.Exit -ne 0))
 }
 
@@ -221,15 +221,15 @@ function Drill-S1-ForBackend([string]$backend) {
     # and pushing the full corpus over a WAN link would dominate the runtime.
     $isFast = ($backend -eq "minio" -or $backend -eq "local")
     $src = New-ScaleDir "s1-src-$backend"
-    Invoke-MG $null @("init", $src) $Phase | Out-Null
+    Invoke-TW $null @("init", $src) $Phase | Out-Null
     if (Test-Path $ManyFiles) { Copy-Item $ManyFiles (Join-Path $src "manyfiles") -Recurse }
     $blobMB = if ($isFast) { 64 } else { [math]::Max(8, [math]::Min(64, [int]($QA.CloudMaxMB / 8))) }
     New-ScaleBlob (Join-Path $src "blob_a.bin") $blobMB 71001
     New-ScaleBlob (Join-Path $src "blob_b.bin") $blobMB 71002
-    Invoke-MG $src @("add", ".") $Phase -TimeoutSec 1800 | Out-Null
-    Invoke-MG $src @("commit", "-m", "s1 payload") $Phase | Out-Null
-    Invoke-MG $src @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $r = Invoke-MG $src @("push", "origin") $Phase -TimeoutSec 3600
+    Invoke-TW $src @("add", ".") $Phase -TimeoutSec 1800 | Out-Null
+    Invoke-TW $src @("commit", "-m", "s1 payload") $Phase | Out-Null
+    Invoke-TW $src @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $r = Invoke-TW $src @("push", "origin") $Phase -TimeoutSec 3600
     if ($r.Exit -ne 0) { Rec $drill $backend "clones-converge" 0 $false "push failed exit=$($r.Exit)"; return }
     $srcHashes = Get-QaTreeHashes $src
 
@@ -246,7 +246,7 @@ function Drill-S1-ForBackend([string]$backend) {
         # Emit the exit code AND the output: a clone that fails needs its error text
         # to be diagnosable, and a panic must not be invisible to the caller.
         "$LASTEXITCODE`n---OUT---`n$out"
-      } -ArgumentList $QA.MG, $srv.Url, $dest
+      } -ArgumentList $QA.TW, $srv.Url, $dest
     }
     $done = Wait-Job $jobs -Timeout 3600
     $timedOut = @($jobs | Where-Object { $_.State -ne "Completed" }).Count
@@ -264,7 +264,7 @@ function Drill-S1-ForBackend([string]$backend) {
 
       # PERSIST the failing clone's own words.
       #
-      # These clones run under Start-Job, not Invoke-MG, so they never reach the
+      # These clones run under Start-Job, not Invoke-TW, so they never reach the
       # <Phase>-cmds.log that every other command in this suite writes to. The
       # job block above deliberately captures stdout+stderr and says in its own
       # comment that "a clone that fails needs its error text to be
@@ -328,11 +328,11 @@ function Drill-S2-Churn {
   $srv = $null
   try {
     $repo = New-ScaleDir "s2-repo"
-    Invoke-MG $null @("init", $repo) $Phase | Out-Null
+    Invoke-TW $null @("init", $repo) $Phase | Out-Null
     $asset = Join-Path $repo "asset.bin"
     New-ScaleBlob $asset 32 72000
-    Invoke-MG $repo @("add", "asset.bin") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "s2 base") $Phase | Out-Null
+    Invoke-TW $repo @("add", "asset.bin") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "s2 base") $Phase | Out-Null
 
     $iters = $QA.ChurnCommits
     $rng = New-Object System.Random(72001)
@@ -351,8 +351,8 @@ function Drill-S2-Churn {
       $fs = [System.IO.File]::Open($asset, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write)
       try { $fs.Seek(($k % 30) * 1MB, [System.IO.SeekOrigin]::Begin) | Out-Null; $fs.Write($buf, 0, $buf.Length) }
       finally { $fs.Close() }
-      Invoke-MG $repo @("add", "asset.bin") $Phase | Out-Null
-      Invoke-MG $repo @("commit", "-m", "churn $k") $Phase | Out-Null
+      Invoke-TW $repo @("add", "asset.bin") $Phase | Out-Null
+      Invoke-TW $repo @("commit", "-m", "churn $k") $Phase | Out-Null
       if ($k % 100 -eq 0) {
         $blockTimes += [math]::Round($blockSw.Elapsed.TotalSeconds, 1)
         $blockSw.Restart()
@@ -422,8 +422,8 @@ function Drill-S2-Churn {
       Rec $drill "minio" "still-pushable" "" $false "server unavailable: $_"; return
     }
     $script:Servers += $srv
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $r = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 3600
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $r = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 3600
     Rec $drill "minio" "still-pushable" ($r.Exit -eq 0) ($r.Exit -eq 0) "push exit=$($r.Exit)"
     if ($r.Exit -ne 0) { return }
 
@@ -432,7 +432,7 @@ function Drill-S2-Churn {
     # this drill exists for, and a push exit code alone cannot see it.
     $back = Join-Path $QA.Work "scale10-s2-cloneback"
     if (Test-Path $back) { Remove-Item -Recurse -Force $back -ErrorAction SilentlyContinue }
-    $c = Invoke-MG $null @("clone", $srv.Url, $back) $Phase -TimeoutSec 3600
+    $c = Invoke-TW $null @("clone", $srv.Url, $back) $Phase -TimeoutSec 3600
     $backAsset = Join-Path $back "asset.bin"
     $roundTripOk = ($c.Exit -eq 0) -and (Test-Path $backAsset) -and ((Get-QaHash $backAsset) -eq $postChurnHash)
     $backFsck = if (Test-Path $back) { Test-QaFsckClean $back } else { $false }
@@ -457,14 +457,14 @@ function Drill-S3-Conflicts {
   try {
     # Base repo: main with a stable baseline file + three feature branches touching shared.txt.
     $base = New-ScaleDir "s3-base"
-    Invoke-MG $null @("init", $base) $Phase | Out-Null
+    Invoke-TW $null @("init", $base) $Phase | Out-Null
     Set-Content (Join-Path $base "baseline.txt") "immutable baseline" -Encoding Ascii
     Set-Content (Join-Path $base "shared.txt") "line0`n" -Encoding Ascii
-    Invoke-MG $base @("add", ".") $Phase | Out-Null
-    Invoke-MG $base @("commit", "-m", "s3 base") $Phase | Out-Null
+    Invoke-TW $base @("add", ".") $Phase | Out-Null
+    Invoke-TW $base @("commit", "-m", "s3 base") $Phase | Out-Null
     $baselineHash = Get-QaHash (Join-Path $base "baseline.txt")
 
-    # Contender count: 3 by default; MG_QA_CONCURRENCY raises it when an operator wants
+    # Contender count: 3 by default; TW_QA_CONCURRENCY raises it when an operator wants
     # more simultaneous rewrites (names cycle a..z so the set stays deterministic).
     $opCount = [math]::Max(3, [math]::Min(26, $QA.Concurrency))
     $ops = @()
@@ -473,17 +473,17 @@ function Drill-S3-Conflicts {
       $ops += @{ Name = "feat-$letter"; Line = "$([char](65 + $oi)) change" }
     }
     foreach ($op in $ops) {
-      Invoke-MG $base @("branch", "create", $op.Name) $Phase | Out-Null
-      Invoke-MG $base @("branch", "switch", $op.Name) $Phase | Out-Null
+      Invoke-TW $base @("branch", "create", $op.Name) $Phase | Out-Null
+      Invoke-TW $base @("branch", "switch", $op.Name) $Phase | Out-Null
       Add-Content (Join-Path $base "shared.txt") ($op.Line + "`n")
-      Invoke-MG $base @("add", ".") $Phase | Out-Null
-      Invoke-MG $base @("commit", "-m", ("s3 " + $op.Name)) $Phase | Out-Null
-      Invoke-MG $base @("branch", "switch", "main") $Phase | Out-Null
+      Invoke-TW $base @("add", ".") $Phase | Out-Null
+      Invoke-TW $base @("commit", "-m", ("s3 " + $op.Name)) $Phase | Out-Null
+      Invoke-TW $base @("branch", "switch", "main") $Phase | Out-Null
     }
     # advance main too, so each branch merge/rebase is a real 3-way conflict on shared.txt
     Add-Content (Join-Path $base "shared.txt") "main change`n"
-    Invoke-MG $base @("add", ".") $Phase | Out-Null
-    Invoke-MG $base @("commit", "-m", "s3 main advance") $Phase | Out-Null
+    Invoke-TW $base @("add", ".") $Phase | Out-Null
+    Invoke-TW $base @("commit", "-m", "s3 main advance") $Phase | Out-Null
 
     # N concurrent clones, each attempting a different rewrite op against its branch.
     $verbs = @("merge", "rebase", "cherry-pick")
@@ -511,7 +511,7 @@ function Drill-S3-Conflicts {
         $out += & $m -C $d rebase --abort 2>&1 | Out-String
         $out += & $m -C $d cherry-pick --abort 2>&1 | Out-String
         "$ec`n---OUT---`n$out"
-      } -ArgumentList $QA.MG, $dest, $verb, $op.Name
+      } -ArgumentList $QA.TW, $dest, $verb, $op.Name
     }
     Wait-Job $jobs -Timeout 1800 | Out-Null
     $timedOut = @($jobs | Where-Object { $_.State -ne "Completed" }).Count
@@ -535,9 +535,9 @@ function Drill-S3-Conflicts {
       if (Test-QaFsckClean $dest) { $consistent++ }
       # The abort must close the stopped op, not only restore files: a leftover state
       # file makes the next commit in that repo refuse. shared.txt alone cannot show it.
-      $mgDir = Join-Path $dest ".takewhale"
+      $twDir = Join-Path $dest ".takewhale"
       $open = @("MERGE_HEAD", "rebase-apply", "CHERRY_PICK_STATE", "REVERT_STATE") |
-        Where-Object { Test-Path -LiteralPath (Join-Path $mgDir $_) }
+        Where-Object { Test-Path -LiteralPath (Join-Path $twDir $_) }
       if (-not $open) { $opClosed++ } else { Write-QaLog $Phase "S3 clone-$i op still open after abort: $($open -join ',')" }
       $bl = Join-Path $dest "baseline.txt"
       if ((Test-Path $bl) -and ((Get-QaHash $bl) -eq $baselineHash)) { $baselineIntact++ }
@@ -577,7 +577,7 @@ function Drill-S4-ResourcePressure {
   $repo = $null
   try {
     $repo = New-ScaleDir "s4-repo"
-    Invoke-MG $null @("init", $repo) $Phase | Out-Null
+    Invoke-TW $null @("init", $repo) $Phase | Out-Null
 
     # one big blob (streaming) + count pressure from the corpus
     # 4096MB ceiling: above this the drill stops testing streaming behaviour and starts
@@ -589,8 +589,8 @@ function Drill-S4-ResourcePressure {
     if (Test-Path $ManyFiles) { Copy-Item $ManyFiles (Join-Path $repo "manyfiles") -Recurse }
 
     $m = Measure-PeakRSS -Phase $Phase -Label "s4" -Action {
-      Invoke-MG $repo @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
-      Invoke-MG $repo @("commit", "-m", "s4 giant+corpus") $Phase
+      Invoke-TW $repo @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
+      Invoke-TW $repo @("commit", "-m", "s4 giant+corpus") $Phase
     }
     $commit = $m.Result
     $noOom = ($commit.Exit -eq 0)                       # 124=timeout/kill, nonzero=crash
@@ -625,15 +625,15 @@ function Drill-S4-ResourcePressure {
       Rec $drill "minio" "giant-roundtrip" "" $false "server unavailable: $_"; return
     }
     $script:Servers += $srv
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $p = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 7200
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $p = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 7200
     if ($p.Exit -ne 0) {
       Rec $drill "minio" "giant-roundtrip" $false $false "push exit=$($p.Exit)"
       return
     }
     $back = Join-Path $QA.Work "scale10-s4-cloneback"
     if (Test-Path $back) { Remove-Item -Recurse -Force $back -ErrorAction SilentlyContinue }
-    $c = Invoke-MG $null @("clone", $srv.Url, $back) $Phase -TimeoutSec 7200
+    $c = Invoke-TW $null @("clone", $srv.Url, $back) $Phase -TimeoutSec 7200
     $backGiant = Join-Path $back "giant.bin"
     $hashOk = ($c.Exit -eq 0) -and (Test-Path $backGiant) -and ((Get-QaHash $backGiant) -eq $giantHash)
     Rec $drill "minio" "giant-roundtrip" $hashOk $hashOk `
@@ -661,7 +661,7 @@ function Drill-S5-ThroughputDedup {
   try {
   # shared full-scale source built once; cloud backends push a capped subset of it.
   $src = New-ScaleDir "s5-src"
-  Invoke-MG $null @("init", $src) $Phase | Out-Null
+  Invoke-TW $null @("init", $src) $Phase | Out-Null
   $blobMB = [math]::Max(256, $BlobBudgetMB)
   $nBlobs = 4
   $per = [int]($blobMB / $nBlobs)
@@ -672,17 +672,17 @@ function Drill-S5-ThroughputDedup {
   if (Test-Path $mlDir) { $mlFiles = @(Get-ChildItem $mlDir -Filter "model_v*.safetensors" -File | Sort-Object Name) }
   if ($mlFiles.Count -gt 0) { New-Item -ItemType Directory -Path (Join-Path $src "ml") -Force | Out-Null }
   foreach ($f in $mlFiles) { Copy-Item $f.FullName (Join-Path $src ("ml\" + $f.Name)) -Force }
-  Invoke-MG $src @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
-  Invoke-MG $src @("commit", "-m", "s5 payload") $Phase | Out-Null
+  Invoke-TW $src @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
+  Invoke-TW $src @("commit", "-m", "s5 payload") $Phase | Out-Null
 
   # dedup: measure the safetensors chain in a DEDICATED repo - the throughput $src also
   # holds 512MB of random blobs, so its whole-odb footprint says nothing about chain dedup.
   if ($mlFiles.Count -ge 2) {
     $dr = New-ScaleDir "s5-dedup"
-    Invoke-MG $null @("init", $dr) $Phase | Out-Null
+    Invoke-TW $null @("init", $dr) $Phase | Out-Null
     foreach ($f in $mlFiles) { Copy-Item $f.FullName (Join-Path $dr $f.Name) -Force }
-    Invoke-MG $dr @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
-    Invoke-MG $dr @("commit", "-m", "dedup chain") $Phase | Out-Null
+    Invoke-TW $dr @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
+    Invoke-TW $dr @("commit", "-m", "dedup chain") $Phase | Out-Null
     $rawMB = [math]::Round((($mlFiles | Measure-Object Length -Sum).Sum) / 1MB, 2)
     $odbMB = Get-DirMB (Join-Path $dr ".takewhale\objects")
     $savedPct = if ($rawMB -gt 0) { [math]::Round((1.0 - $odbMB / $rawMB) * 100.0, 1) } else { 0 }
@@ -706,7 +706,7 @@ function Drill-S5-ThroughputDedup {
     # Let the page cache and the host's filesystem filter drain before the next
     # multi-GB payload. Between backends only, so a single-backend run is unaffected.
     if (-not $s5First -and $S5_COOLDOWN_SEC -gt 0) {
-      Write-QaLog $Phase "S5 cooldown ${S5_COOLDOWN_SEC}s before [$backend] (MG_QA_S5_COOLDOWN_SEC=0 disables)"
+      Write-QaLog $Phase "S5 cooldown ${S5_COOLDOWN_SEC}s before [$backend] (TW_QA_S5_COOLDOWN_SEC=0 disables)"
       Start-Sleep -Seconds $S5_COOLDOWN_SEC
     }
     $s5First = $false
@@ -728,32 +728,32 @@ function Drill-S5-ThroughputDedup {
       } else {
         if (-not $cloudSrc) {
           $cloudSrc = New-ScaleDir "s5-cloudsrc"
-          Invoke-MG $null @("init", $cloudSrc) $Phase | Out-Null
+          Invoke-TW $null @("init", $cloudSrc) $Phase | Out-Null
           $cloudMB = [math]::Min($blobMB, $QA.CloudMaxMB)
           $cn = 4; $cper = [math]::Max(16, [int]($cloudMB / $cn))
           for ($ci = 1; $ci -le $cn; $ci++) { New-ScaleBlob (Join-Path $cloudSrc "blobs\c_$ci.bin") $cper (76000 + $ci) }
-          Invoke-MG $cloudSrc @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
-          Invoke-MG $cloudSrc @("commit", "-m", "s5 cloud payload") $Phase | Out-Null
+          Invoke-TW $cloudSrc @("add", ".") $Phase -TimeoutSec 3600 | Out-Null
+          Invoke-TW $cloudSrc @("commit", "-m", "s5 cloud payload") $Phase | Out-Null
         }
         $pushSrc = $cloudSrc
       }
 
-      Invoke-MG $pushSrc @("remote", "remove", "origin") $Phase | Out-Null
-      Invoke-MG $pushSrc @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+      Invoke-TW $pushSrc @("remote", "remove", "origin") $Phase | Out-Null
+      Invoke-TW $pushSrc @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
       $payloadMB = Get-DirMB $pushSrc -ExcludeOdb
-      $r = Invoke-MG $pushSrc @("push", "origin") $Phase -TimeoutSec 7200
+      $r = Invoke-TW $pushSrc @("push", "origin") $Phase -TimeoutSec 7200
       $pushMbs = if ($r.Sec -gt 0) { [math]::Round($payloadMB / $r.Sec, 2) } else { 0 }
       # Fast backends are held to the SLO floor. Cloud backends are WAN-bound, so their
-      # floor is the MG_QA_CLOUD_MBS_FLOOR knob: 0 (default) records the number without
+      # floor is the TW_QA_CLOUD_MBS_FLOOR knob: 0 (default) records the number without
       # gating, so a link's real capability can be measured before a threshold is set.
       $obsFloor = Get-ObservedFloor $backend "push-mbs"
       $floor = if ($isFast) { [math]::Max($PUSH_FLOOR_MBS, $obsFloor) } else { $CLOUD_FLOOR_MBS }
       $pushPass = ($r.Exit -eq 0) -and (($floor -le 0) -or ($pushMbs -ge $floor))
       $floorTxt = if ($isFast -and $obsFloor -gt $PUSH_FLOOR_MBS) { "$floor (observed-regression floor; SLO is $PUSH_FLOOR_MBS)" }
                   elseif ($isFast) { "$PUSH_FLOOR_MBS (SLO)" }
-                  elseif ($CLOUD_FLOOR_MBS -gt 0) { "$CLOUD_FLOOR_MBS (MG_QA_CLOUD_MBS_FLOOR)" }
-                  else { "none (WAN, informational - set MG_QA_CLOUD_MBS_FLOOR to gate)" }
+                  elseif ($CLOUD_FLOOR_MBS -gt 0) { "$CLOUD_FLOOR_MBS (TW_QA_CLOUD_MBS_FLOOR)" }
+                  else { "none (WAN, informational - set TW_QA_CLOUD_MBS_FLOOR to gate)" }
       # Cloud MB/s is a single sample over whatever the operator's uplink was doing at the
       # time - it is a regression tripwire, never a performance claim. Labelled inline so a
       # number lifted out of this TSV into a report carries its own caveat. Real throughput
@@ -866,7 +866,7 @@ function Drill-S5-ThroughputDedup {
 
       $clone = Join-Path $QA.Work "scale10-s5-clone-$backend"
       if (Test-Path $clone) { Remove-Item -Recurse -Force $clone -ErrorAction SilentlyContinue }
-      $r = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 7200
+      $r = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 7200
       $cloneMbs = if ($r.Sec -gt 0) { [math]::Round($payloadMB / $r.Sec, 2) } else { 0 }
       $parity = ($r.Exit -eq 0) -and (Test-Path $clone) -and `
         ((Compare-Object (Get-QaTreeHashes $pushSrc) (Get-QaTreeHashes $clone) | Measure-Object).Count -eq 0)
@@ -875,7 +875,7 @@ function Drill-S5-ThroughputDedup {
       $clonePass = $parity -and (($cloneFloor -le 0) -or ($cloneMbs -ge $cloneFloor))
       $cloneFloorTxt = if ($isFast -and $obsCloneFloor -gt $PULL_FLOOR_MBS) { "$cloneFloor (observed-regression floor; SLO is $PULL_FLOOR_MBS)" }
                        elseif ($isFast) { "$PULL_FLOOR_MBS (SLO)" }
-                       elseif ($CLOUD_FLOOR_MBS -gt 0) { "$CLOUD_FLOOR_MBS (MG_QA_CLOUD_MBS_FLOOR)" }
+                       elseif ($CLOUD_FLOOR_MBS -gt 0) { "$CLOUD_FLOOR_MBS (TW_QA_CLOUD_MBS_FLOOR)" }
                        else { "none (WAN, informational)" }
       # parity is the load-bearing assertion here, not cloneMbs: byte-identical clone-back
       # is backend correctness and holds regardless of link quality.
@@ -899,7 +899,7 @@ function Drill-S5-ThroughputDedup {
 
 # ---------------------------------------------------------------------------
 # Teardown: reclaim this phase's work/ scratch. Only phase-owned dirs are removed;
-# test-files/logs/reports are never touched. MG_QA_KEEP_SCRATCH=1 preserves for triage.
+# test-files/logs/reports are never touched. TW_QA_KEEP_SCRATCH=1 preserves for triage.
 # ---------------------------------------------------------------------------
 function Invoke-ScaleTeardown {
   foreach ($s in $script:Servers) { Stop-QaServer $s }
@@ -909,21 +909,21 @@ function Invoke-ScaleTeardown {
   if ($QA.PurgeFixtures -and -not $QA.KeepScratch) {
     $sf = Join-Path $QA.Fixtures "scale"
     if (Test-Path $sf) { Remove-Item -Recurse -Force $sf -ErrorAction SilentlyContinue }
-    Write-QaLog $Phase "MG_QA_PURGE_FIXTURES=1 - deleted generated scale fixtures"
+    Write-QaLog $Phase "TW_QA_PURGE_FIXTURES=1 - deleted generated scale fixtures"
   }
 }
 
 # ---------------------------------------------------------------------------
-# MG_QA_DRILLS lets a killed/resumed run finish just the drills it lost (each
+# TW_QA_DRILLS lets a killed/resumed run finish just the drills it lost (each
 # drill builds its own fixtures, so any subset is valid). Empty = all. e.g. "S4,S5".
-$only = ($env:MG_QA_DRILLS -split "," | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
+$only = ($env:TW_QA_DRILLS -split "," | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
 function _Want([string]$s) { -not $only -or ($only -contains $s) }
-# Announce a filtered run. A stale MG_QA_DRILLS left in the shell would otherwise
+# Announce a filtered run. A stale TW_QA_DRILLS left in the shell would otherwise
 # reduce this phase to one drill and still report it green - the variable is a
 # resume/reproduction knob, and nothing about a shortened phase is visible in the
 # gate list unless it says so. Same guard as 07_abuse.
 if ($only) {
-    Write-QaLog $Phase ("MG_QA_DRILLS is set - running ONLY: " + ($only -join ",") +
+    Write-QaLog $Phase ("TW_QA_DRILLS is set - running ONLY: " + ($only -join ",") +
         ". This is a PARTIAL phase; a campaign must run with it unset.")
 }
 try {

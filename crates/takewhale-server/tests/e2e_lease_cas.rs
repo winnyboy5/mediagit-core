@@ -36,15 +36,15 @@ fn lease(old: Option<Oid>, new: Oid) -> RefUpdateRequest {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_leases_with_same_expected_value_exactly_one_wins() {
     let repos = TempDir::new().unwrap();
-    let mg = repos.path().join("r").join(".takewhale");
-    tokio::fs::create_dir_all(mg.join("refs/heads"))
+    let tw = repos.path().join("r").join(".takewhale");
+    tokio::fs::create_dir_all(tw.join("refs/heads"))
         .await
         .unwrap();
     let base = start(repos.path().to_path_buf()).await;
 
     for round in 0..5u8 {
         let start_oid = Oid::hash(&[round, 0]);
-        RefDatabase::new(&mg)
+        RefDatabase::new(&tw)
             .write(&Ref::new_direct("refs/heads/main".into(), start_oid))
             .await
             .unwrap();
@@ -67,8 +67,8 @@ async fn concurrent_leases_with_same_expected_value_exactly_one_wins() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lease_expecting_absent_is_refused_when_branch_exists_and_vice_versa() {
     let repos = TempDir::new().unwrap();
-    let mg = repos.path().join("r").join(".takewhale");
-    tokio::fs::create_dir_all(mg.join("refs/heads"))
+    let tw = repos.path().join("r").join(".takewhale");
+    tokio::fs::create_dir_all(tw.join("refs/heads"))
         .await
         .unwrap();
     let base = start(repos.path().to_path_buf()).await;
@@ -81,7 +81,7 @@ async fn lease_expecting_absent_is_refused_when_branch_exists_and_vice_versa() {
     assert!(client.update_refs(lease(None, a)).await.unwrap().success);
     // Branch exists, lease expects absent: refused.
     assert!(!client.update_refs(lease(None, b)).await.unwrap().success);
-    let tip = RefDatabase::new(&mg).read("refs/heads/main").await.unwrap();
+    let tip = RefDatabase::new(&tw).read("refs/heads/main").await.unwrap();
     assert_eq!(tip.oid, Some(a));
 }
 
@@ -97,11 +97,11 @@ fn set(name: &str, old: Option<Oid>, new: Oid, delete: bool) -> RefUpdate {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_invalid_ref_leaves_the_others_unwritten() {
     let repos = TempDir::new().unwrap();
-    let mg = repos.path().join("r").join(".takewhale");
-    tokio::fs::create_dir_all(mg.join("refs/heads"))
+    let tw = repos.path().join("r").join(".takewhale");
+    tokio::fs::create_dir_all(tw.join("refs/heads"))
         .await
         .unwrap();
-    let refdb = RefDatabase::new(&mg);
+    let refdb = RefDatabase::new(&tw);
     let base = start(repos.path().to_path_buf()).await;
     let client = ProtocolClient::new(format!("{base}/r"));
     let (a, b) = (Oid::hash(b"a"), Oid::hash(b"b"));
@@ -153,9 +153,9 @@ async fn one_invalid_ref_leaves_the_others_unwritten() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn storage_error_in_write_phase_reports_applied_per_ref() {
     let repos = TempDir::new().unwrap();
-    let mg = repos.path().join("r").join(".takewhale");
+    let tw = repos.path().join("r").join(".takewhale");
     // refs/heads/blocked is a directory, so writing that ref fails.
-    tokio::fs::create_dir_all(mg.join("refs/heads/blocked"))
+    tokio::fs::create_dir_all(tw.join("refs/heads/blocked"))
         .await
         .unwrap();
     let base = start(repos.path().to_path_buf()).await;

@@ -176,7 +176,7 @@ function Start-QaWatchdog {
         # So: name the process really holding the endpoint port, and consult
         # docker only if a container is actually there.
         $s3Port = 9000
-        if ($env:MG_QA_MINIO -and ($env:MG_QA_MINIO -match ':(\d+)')) { $s3Port = [int]$matches[1] }
+        if ($env:TW_QA_MINIO -and ($env:TW_QA_MINIO -match ':(\d+)')) { $s3Port = [int]$matches[1] }
         try {
           $conn = Get-NetTCPConnection -LocalPort $s3Port -State Listen -EA SilentlyContinue | Select-Object -First 1
           if ($conn) {

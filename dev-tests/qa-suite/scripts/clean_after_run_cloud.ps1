@@ -45,15 +45,16 @@ $scripts = $PSScriptRoot
 
 function Say([string]$m) { Write-Host ("[cloud-clean] " + $m) }
 
+# Real cloud resource names; they predate the Takewhale rename and cannot be renamed.
 $allow = @{
-  aws   = "takewhale-s3-dev-bucket"
-  gcs   = "takewhale-dev2-storage"
-  azure = "takewhale-server-repos"
+  aws   = "mediagit-s3-dev-bucket"
+  gcs   = "mediagit-dev2-storage"
+  azure = "mediagit-server-repos"
 }
 $targets = @{
-  aws   = $env:MG_QA_AWS_BUCKET
+  aws   = $env:TW_QA_AWS_BUCKET
   gcs   = $env:GCS_BUCKET_NAME
-  azure = $env:MG_QA_AZURE_CONTAINER
+  azure = $env:TW_QA_AZURE_CONTAINER
 }
 
 # ---- 1. allowlist ---------------------------------------------------------
@@ -72,7 +73,7 @@ if ($busy) {
 }
 
 # ---- GCS setup (process-scoped) -------------------------------------------
-$gcfg = Join-Path $env:TEMP "mg-cloud-clean-gcloud"
+$gcfg = Join-Path $env:TEMP "tw-cloud-clean-gcloud"
 New-Item -ItemType Directory -Force $gcfg | Out-Null
 $pem = Join-Path $gcfg "windows-roots.pem"
 $sb = New-Object System.Text.StringBuilder

@@ -131,7 +131,7 @@ async fn a_transient_pack_put_is_retried_not_abandoned() {
 
     // std temp dir rather than adding a `tempfile` dev-dependency for two files.
     let tmp =
-        std::env::temp_dir().join(format!("mg-packretry-transient-{}.tmp", std::process::id()));
+        std::env::temp_dir().join(format!("tw-packretry-transient-{}.tmp", std::process::id()));
 
     takewhale_protocol::ensure_crypto_provider();
     let http = reqwest::Client::builder().build().unwrap();
@@ -210,7 +210,7 @@ async fn a_permanent_pack_put_error_is_not_retried() {
     ));
 
     let tmp =
-        std::env::temp_dir().join(format!("mg-packretry-permanent-{}.tmp", std::process::id()));
+        std::env::temp_dir().join(format!("tw-packretry-permanent-{}.tmp", std::process::id()));
 
     takewhale_protocol::ensure_crypto_provider();
     let http = reqwest::Client::builder().build().unwrap();
@@ -274,7 +274,7 @@ async fn an_expired_pack_put_signature_is_re_presigned_not_replayed() {
         Arc::clone(&presigns),
     ));
 
-    let tmp = std::env::temp_dir().join(format!("mg-packretry-refresh-{}.tmp", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("tw-packretry-refresh-{}.tmp", std::process::id()));
 
     takewhale_protocol::ensure_crypto_provider();
     let http = reqwest::Client::builder().build().unwrap();

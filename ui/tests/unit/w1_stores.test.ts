@@ -293,7 +293,7 @@ describe('repo store', () => {
     api.lastRepoGet.mockResolvedValue('/repos/hero')
     await repo.restoreLast()
     expect(repo.path).toBe('/repos/hero')
-    expect(JSON.parse(localStorage.getItem('mg.repo')!)).toBe('/repos/hero')
+    expect(JSON.parse(localStorage.getItem('tw.repo')!)).toBe('/repos/hero')
   })
 
   it('R-03: no desktop record, an error, or a repo opened meanwhile keeps the current path', async () => {

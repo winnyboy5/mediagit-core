@@ -26,6 +26,8 @@ const NEW_REPO = '__new__'
 const options = computed(() => [...server.pickable.map((t) => ({ value: t.id, label: t.label })), { value: TYPE, label: 'Type an address…' }])
 const chosen = ref<string>(TYPE)
 const typed = ref('')
+/** Set by a user pick or keystroke, never by the default assignment in onMounted. */
+const touched = ref(false)
 const picked = computed(() => server.pickable.find((t) => t.id === chosen.value) ?? null)
 const local = computed(() => server.servers?.find((s) => localTarget(s.id) === chosen.value) ?? null)
 const stopped = computed(() => !!local.value && local.value.state !== 'running' && local.value.state !== 'elsewhere')
@@ -117,6 +119,7 @@ watch(
 
 onMounted(async () => {
   if (!server.listed) await server.refreshLocal()
+  if (touched.value) return // the user already chose or typed while the list loaded
   const o = originOf(address.value)
   const keep = o ? server.pickable.find((t) => t.url === o) : undefined
   if (keep) seed = repoNameOf(address.value)
@@ -127,10 +130,10 @@ onMounted(async () => {
 
 <template>
   <div class="picker" data-testid="server-picker">
-    <Select v-model="chosen" label="Server" :options="options" data-testid="picker-server" />
+    <Select :model-value="chosen" @update:model-value="(v?: string) => ((touched = true), (chosen = v!))" label="Server" :options="options" data-testid="picker-server" />
 
     <template v-if="chosen === TYPE">
-      <TextField v-model="typed" :label="typedLabel ?? 'Address'" placeholder="https://takewhale.studio.example/hero-film" :error="typedError" mono />
+      <TextField :model-value="typed" @update:model-value="(v: string) => ((touched = true), (typed = v))" :label="typedLabel ?? 'Address'" placeholder="https://takewhale.studio.example/hero-film" :error="typedError" mono />
     </template>
 
     <template v-else>

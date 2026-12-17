@@ -14,7 +14,7 @@
 #
 # Service, container and volume names are deliberately still "minio": the A7
 # outage drill (07_abuse.ps1) stops and starts `takewhale-minio` by name, and
-# MG_QA_MINIO is the documented endpoint knob. Renaming them buys nothing and
+# TW_QA_MINIO is the documented endpoint knob. Renaming them buys nothing and
 # breaks a drill.
 
 services:
