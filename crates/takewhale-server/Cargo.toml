@@ -46,6 +46,8 @@ pin-project-lite = "0.2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }
+# #112: implements `takewhale_versioning::ChunkSource` for cloud-packed chunks.
+async-trait = { workspace = true }
 blake3 = { workspace = true }
 hex = { workspace = true }
 tracing = { workspace = true }
@@ -90,7 +92,6 @@ takewhale-observability = { path = "../takewhale-observability" }
 tempfile = { workspace = true }
 reqwest = { workspace = true }
 futures = "0.3"
-async-trait = { workspace = true }
 serde_json = { workspace = true }
 takewhale-test-utils = { path = "../takewhale-test-utils" }
 

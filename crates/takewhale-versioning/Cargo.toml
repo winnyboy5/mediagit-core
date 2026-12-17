@@ -48,6 +48,9 @@ zstd.workspace = true
 tempfile = "3.13"
 roaring = "0.11.4"
 ignore = "0.4"  # gitignore-style pattern matching, reused for sparse-checkout pattern mode
+# #112: `ChunkSource`, the hook the server uses to supply chunks that live
+# only in cloud packs. Already in the tree through the server and storage.
+async-trait.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Stat-cache file identity (NTFS file index); already in the tree via walkdir.
@@ -60,7 +63,6 @@ takewhale-security = { version = "0.8.0-rc.1", path = "../takewhale-security", d
 proptest.workspace = true
 criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }
 uuid = { version = "1.11", features = ["v4"] }
-async-trait.workspace = true
 tracing-subscriber = { workspace = true }
 
 [[bench]]

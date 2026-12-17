@@ -1284,6 +1284,13 @@ pub struct VerifyObjectsResponse {
 /// (commits/trees/blobs) through the server's ODB. Complements the chunk-level
 /// verify above: `push --repair` needs this for blobs stored un-chunked, which
 /// the chunk-manifest walk never sees (CHK20's poisoned object was one).
+///
+/// Chunked blobs whose chunks live only in cloud packs are read through
+/// `handlers::packed_read::CloudPackChunkSource` (#112). With
+/// eviction on, such a blob is never deleted; only the pack entries proven
+/// corrupt are evicted. The stream stops at a blob's first bad chunk, so one
+/// run may find only some of its corrupt entries; the chunk-level verify that
+/// repair runs next checks every chunk.
 pub async fn verify_object_integrity(
     Path(repo): Path<String>,
     State(state): State<Arc<AppState>>,
@@ -1303,31 +1310,78 @@ pub async fn verify_object_integrity(
         return Err(StatusCode::NOT_FOUND);
     }
     let odb = std::sync::Arc::new(get_or_init_odb(&state, &repo_path).await?);
+    // #112: a default push leaves a large file's chunks only inside cloud
+    // packs, which the ODB cannot see. The pack index is lazy, so load it once
+    // before any blob asks for a packed chunk.
+    if !state.pack_index.read().await.contains_key(&repo) {
+        crate::handlers::load_jsonl_index(&state, &repo, &repo_path).await?;
+    }
+    let storage = get_or_init_storage(&state, &repo_path).await?;
+    let compressor = std::sync::Arc::new(crate::handlers::repo_compressor(&state, &repo_path)?);
 
-    let invalid: Vec<String> = futures::stream::iter(req.oids)
+    struct Checked {
+        oid_hex: String,
+        ok: bool,
+        chunked: bool,
+        /// Pack entries found corrupt while reading this blob (#112).
+        corrupt: Vec<(String, PackLoc)>,
+    }
+
+    let checked: Vec<Checked> = futures::stream::iter(req.oids)
         .map(|oid_hex| {
             let odb = std::sync::Arc::clone(&odb);
+            let state = Arc::clone(&state);
+            let repo = repo.clone();
+            let storage = Arc::clone(&storage);
+            let compressor = Arc::clone(&compressor);
             async move {
                 let Ok(oid) = takewhale_versioning::Oid::from_hex(&oid_hex) else {
-                    return Some(oid_hex);
+                    return Checked {
+                        oid_hex,
+                        ok: false,
+                        chunked: false,
+                        corrupt: Vec::new(),
+                    };
                 };
                 // Chunked blobs can be far larger than RAM: stream them into a
-                // sink; `stream_object_to` checks every chunk and the
-                // whole-object hash against the oid.
+                // sink; `stream_object_to_with_source` checks every chunk and
+                // the whole-object hash against the oid. Chunks that live only
+                // in a cloud pack come from the source, one per blob so its
+                // corrupt entries belong to this blob alone.
                 if matches!(odb.is_chunked(&oid).await, Ok(true)) {
-                    return match odb.stream_object_to(&oid, &mut tokio::io::sink()).await {
-                        Ok(_) => None,
-                        Err(_) => Some(oid_hex),
+                    let source = Arc::new(crate::handlers::packed_read::CloudPackChunkSource::new(
+                        state, repo, storage, compressor,
+                    ));
+                    let as_source: Arc<dyn takewhale_versioning::ChunkSource> = source.clone();
+                    let ok = odb
+                        .stream_object_to_with_source(&oid, &mut tokio::io::sink(), Some(as_source))
+                        .await
+                        .is_ok();
+                    let corrupt = if ok {
+                        Vec::new()
+                    } else {
+                        source.corrupt_entries()
+                    };
+                    return Checked {
+                        oid_hex,
+                        ok,
+                        chunked: true,
+                        corrupt,
                     };
                 }
-                match odb.read(&oid).await {
-                    Ok(data) if blake3::hash(&data).to_hex().to_string() == oid_hex => None,
-                    _ => Some(oid_hex),
+                let ok = matches!(
+                    odb.read(&oid).await,
+                    Ok(data) if blake3::hash(&data).to_hex().to_string() == oid_hex
+                );
+                Checked {
+                    oid_hex,
+                    ok,
+                    chunked: false,
+                    corrupt: Vec::new(),
                 }
             }
         })
         .buffer_unordered(20)
-        .filter_map(|r| async move { r })
         .collect()
         .await;
 
@@ -1337,16 +1391,60 @@ pub async fn verify_object_integrity(
             .unwrap_or("1")
             != "0";
 
+    let invalid: Vec<String> = checked
+        .iter()
+        .filter(|c| !c.ok)
+        .map(|c| c.oid_hex.clone())
+        .collect();
+
     let mut evicted = Vec::new();
     if evict_enabled {
-        for oid_hex in &invalid {
-            if let Ok(oid) = takewhale_versioning::Oid::from_hex(oid_hex) {
+        // Whole objects stored un-chunked: drop the loose copy so the
+        // re-push isn't skipped by `odb.write`'s exists()-dedup (QA-013).
+        for c in checked.iter().filter(|c| !c.ok && !c.chunked) {
+            if let Ok(oid) = takewhale_versioning::Oid::from_hex(&c.oid_hex) {
                 match odb.delete_object(&oid).await {
-                    Ok(()) => evicted.push(oid_hex.clone()),
+                    Ok(()) => evicted.push(c.oid_hex.clone()),
                     Err(e) => {
-                        tracing::warn!(oid = %oid_hex, error = %e, "Failed to evict invalid object")
+                        tracing::warn!(oid = %c.oid_hex, error = %e, "Failed to evict invalid object")
                     }
                 }
+            }
+        }
+
+        // Chunked blobs (#112): deleting the blob's oid removes nothing, so
+        // evict only the pack entries proven corrupt. An entry that could not
+        // be read or checked was never recorded, so it is never evicted.
+        let mut by_pack: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+            Default::default();
+        for c in checked.iter().filter(|c| !c.ok && c.chunked) {
+            for (chunk, loc) in &c.corrupt {
+                by_pack
+                    .entry(loc.pack_oid.clone())
+                    .or_default()
+                    .insert(chunk.clone());
+            }
+        }
+        let mut evicted_chunks = std::collections::HashSet::new();
+        for (pack_oid, chunks) in by_pack {
+            let chunks: Vec<String> = chunks.into_iter().collect();
+            match crate::handlers::evict_pack_entries(&state, &repo_path, &repo, &pack_oid, &chunks)
+                .await
+            {
+                Ok(()) => evicted_chunks.extend(chunks),
+                Err(e) => tracing::warn!(
+                    pack = %pack_oid,
+                    error = ?e,
+                    "Failed to evict corrupt pack entries"
+                ),
+            }
+        }
+        for c in checked.iter().filter(|c| !c.ok && c.chunked) {
+            if c.corrupt
+                .iter()
+                .any(|(chunk, _)| evicted_chunks.contains(chunk))
+            {
+                evicted.push(c.oid_hex.clone());
             }
         }
     }
@@ -1516,6 +1614,341 @@ mod tests {
 
         let idx = state.pack_index.read().await;
         assert!(idx.get(&repo).unwrap().get(&chunk_id).is_some());
+    }
+
+    /// #112 fixture: a chunked blob whose chunks live ONLY in one cloud pack,
+    /// the default push layout. The chunks are registered in `pack_index` and
+    /// the pack's JSONL manifest exactly as `complete_pack` would, and the
+    /// blob's chunk manifest is stored in the server ODB. Chunk `corrupt`, if
+    /// any, has its last compressed byte flipped inside the pack.
+    async fn write_cloud_packed_blob(
+        state: &AppState,
+        storage: &dyn StorageBackend,
+        repo: &str,
+        repo_path: &std::path::Path,
+        pack_oid: &str,
+        corrupt: Option<usize>,
+    ) -> (String, Vec<String>) {
+        use takewhale_versioning::chunking::{ChunkManifest, ChunkRef, ChunkType, CodecHint};
+        let parts: [&[u8]; 2] = [
+            b"first chunk of a large media file, packed in the cloud",
+            b"second chunk of the same file, in the same cloud pack",
+        ];
+        let compressor = SmartCompressor::new();
+        let mut pack_bytes = Vec::new();
+        let mut locs = Vec::new();
+        let mut refs = Vec::new();
+        let mut offset_in_file = 0u64;
+        for (i, part) in parts.iter().enumerate() {
+            let id = takewhale_versioning::Oid::hash(part);
+            let mut compressed = compressor.compress(part).expect("compress");
+            if corrupt == Some(i) {
+                let last = compressed.len() - 1;
+                compressed[last] ^= 0xFF;
+            }
+            let offset = pack_bytes.len() as u64;
+            pack_bytes.extend_from_slice(&[0u8; 5]);
+            pack_bytes.extend_from_slice(&compressed);
+            locs.push((
+                id.to_hex(),
+                PackLoc {
+                    pack_oid: pack_oid.to_string(),
+                    offset,
+                    length: (5 + compressed.len()) as u32,
+                    compressed_hash: None,
+                },
+            ));
+            refs.push(ChunkRef {
+                id,
+                offset: offset_in_file,
+                size: part.len(),
+                chunk_type: ChunkType::Generic,
+                codec_hint: CodecHint::default(),
+            });
+            offset_in_file += part.len() as u64;
+        }
+        storage
+            .put(&format!("packs/{pack_oid}"), &pack_bytes)
+            .await
+            .expect("put pack");
+
+        let mut jsonl = String::new();
+        {
+            let mut idx = state.pack_index.write().await;
+            let repo_idx = idx.entry(repo.to_string()).or_default();
+            for (id, loc) in &locs {
+                repo_idx.insert(id.clone(), loc.clone());
+                let line = PackIndexLine {
+                    chunk_oid: id.clone(),
+                    pack_oid: loc.pack_oid.clone(),
+                    offset: loc.offset,
+                    length: loc.length,
+                    compressed_hash: None,
+                };
+                jsonl.push_str(&serde_json::to_string(&line).unwrap());
+                jsonl.push('\n');
+            }
+        }
+        let manifest_dir = repo_path
+            .join(".takewhale")
+            .join("packs")
+            .join(&pack_oid[..2]);
+        tokio::fs::create_dir_all(&manifest_dir).await.unwrap();
+        tokio::fs::write(manifest_dir.join(format!("{pack_oid}.jsonl")), jsonl)
+            .await
+            .unwrap();
+
+        let whole: Vec<u8> = parts.concat();
+        let oid = takewhale_versioning::Oid::hash(&whole);
+        let manifest = ChunkManifest {
+            chunks: refs,
+            total_size: whole.len() as u64,
+            filename: None,
+        };
+        let odb = get_or_init_odb(state, repo_path).await.unwrap();
+        odb.put_manifest(&oid, &manifest).await.unwrap();
+        (oid.to_hex(), locs.into_iter().map(|(id, _)| id).collect())
+    }
+
+    /// A served repo whose storage is the one the handlers use, so pack
+    /// objects land under the repo's namespace exactly as a push puts them.
+    async fn cloud_pack_repo() -> (
+        tempfile::TempDir,
+        String,
+        std::path::PathBuf,
+        Arc<dyn StorageBackend>,
+        Arc<AppState>,
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = "test-repo".to_string();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let storage = get_or_init_storage(&state, &repo_path)
+            .await
+            .expect("repo storage");
+        (tmp, repo, repo_path, storage, state)
+    }
+
+    async fn verify_objects(
+        state: &Arc<AppState>,
+        repo: &str,
+        oids: Vec<String>,
+        evict_invalid: bool,
+    ) -> VerifyObjectsResponse {
+        verify_object_integrity(
+            Path(repo.to_string()),
+            State(Arc::clone(state)),
+            None,
+            Json(VerifyObjectsRequest {
+                oids,
+                evict_invalid,
+            }),
+        )
+        .await
+        .expect("handler ok")
+        .0
+    }
+
+    /// #112 acceptance 1: chunks that live only in a cloud pack are healthy.
+    #[tokio::test]
+    async fn verify_objects_passes_blob_whose_chunks_are_only_in_a_cloud_pack() {
+        let _guard = EVICT_ENV_LOCK.lock().await;
+        takewhale_test_utils::remove_var("TAKEWHALE_REPAIR_EVICT_PACK_ENTRIES");
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (blob, _) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            None,
+        )
+        .await;
+
+        let resp = verify_objects(&state, &repo, vec![blob], true).await;
+        assert!(
+            resp.invalid.is_empty(),
+            "healthy packed blob reported invalid: {:?}",
+            resp.invalid
+        );
+        assert!(resp.evicted.is_empty());
+    }
+
+    /// #112 acceptance 2: a corrupt packed chunk is reported, and with eviction
+    /// on, exactly that pack entry goes. Its healthy neighbour stays.
+    #[tokio::test]
+    async fn verify_objects_evicts_only_the_corrupt_packed_chunk() {
+        let _guard = EVICT_ENV_LOCK.lock().await;
+        takewhale_test_utils::remove_var("TAKEWHALE_REPAIR_EVICT_PACK_ENTRIES");
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (blob, chunks) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            Some(1),
+        )
+        .await;
+        let (good, bad) = (&chunks[0], &chunks[1]);
+
+        let resp = verify_objects(&state, &repo, vec![blob.clone()], true).await;
+        assert_eq!(resp.invalid, vec![blob.clone()]);
+        assert_eq!(resp.evicted, vec![blob]);
+
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).unwrap();
+        assert!(
+            repo_idx.get(bad).is_none(),
+            "corrupt chunk must leave the index"
+        );
+        assert!(repo_idx.get(good).is_some(), "healthy chunk must stay");
+        drop(idx);
+        let manifest =
+            tokio::fs::read_to_string(repo_path.join(".takewhale/packs/ab/ab12cd34ef.jsonl"))
+                .await
+                .unwrap();
+        assert!(!manifest.contains(bad.as_str()));
+        assert!(manifest.contains(good.as_str()));
+    }
+
+    /// #112: a pack that can't be read says nothing about its bytes. Report the
+    /// blob, but evict nothing.
+    #[tokio::test]
+    async fn verify_objects_never_evicts_when_the_pack_is_unreadable() {
+        let _guard = EVICT_ENV_LOCK.lock().await;
+        takewhale_test_utils::remove_var("TAKEWHALE_REPAIR_EVICT_PACK_ENTRIES");
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (blob, chunks) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            None,
+        )
+        .await;
+        storage.delete("packs/ab12cd34ef").await.unwrap();
+
+        let resp = verify_objects(&state, &repo, vec![blob.clone()], true).await;
+        assert_eq!(resp.invalid, vec![blob]);
+        assert!(
+            resp.evicted.is_empty(),
+            "unreadable is not corrupt: {:?}",
+            resp.evicted
+        );
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).unwrap();
+        assert!(chunks.iter().all(|c| repo_idx.contains_key(c)));
+    }
+
+    /// A backend whose ranged reads come back one byte short with no error,
+    /// as some cloud SDKs allow.
+    #[derive(Debug)]
+    struct ShortRanges(Arc<dyn StorageBackend>);
+
+    #[async_trait::async_trait]
+    impl StorageBackend for ShortRanges {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.0.get(key).await
+        }
+        async fn get_range(&self, key: &str, offset: u64, len: u64) -> anyhow::Result<Vec<u8>> {
+            let mut bytes = self.0.get_range(key, offset, len).await?;
+            bytes.pop();
+            Ok(bytes)
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.0.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.0.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.0.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.0.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.0.head(key).await
+        }
+    }
+
+    /// #112 review: a short read says nothing about the bytes in the pack, so
+    /// it must never evict the entry.
+    #[tokio::test]
+    async fn verify_objects_never_evicts_on_a_short_read() {
+        let _guard = EVICT_ENV_LOCK.lock().await;
+        takewhale_test_utils::remove_var("TAKEWHALE_REPAIR_EVICT_PACK_ENTRIES");
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (blob, chunks) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            None,
+        )
+        .await;
+        state
+            .storage_backends
+            .write()
+            .await
+            .insert(repo_path.clone(), Arc::new(ShortRanges(storage)));
+
+        let resp = verify_objects(&state, &repo, vec![blob.clone()], true).await;
+        assert_eq!(resp.invalid, vec![blob]);
+        assert!(
+            resp.evicted.is_empty(),
+            "a short read is not corruption: {:?}",
+            resp.evicted
+        );
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).unwrap();
+        assert!(chunks.iter().all(|c| repo_idx.contains_key(c)));
+    }
+
+    /// #112 review: eviction names the pack it found corrupt. If the chunk has
+    /// since been registered in another pack, that newer entry must stay.
+    #[tokio::test]
+    async fn evict_pack_entries_keeps_an_entry_that_moved_to_another_pack() {
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (_blob, chunks) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            None,
+        )
+        .await;
+        let moved = &chunks[0];
+        state
+            .pack_index
+            .write()
+            .await
+            .get_mut(&repo)
+            .unwrap()
+            .get_mut(moved)
+            .unwrap()
+            .pack_oid = "cd56ef7890".to_string();
+
+        crate::handlers::evict_pack_entries(&state, &repo_path, &repo, "ab12cd34ef", &chunks)
+            .await
+            .unwrap();
+
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).unwrap();
+        assert_eq!(
+            repo_idx.get(moved).map(|l| l.pack_oid.as_str()),
+            Some("cd56ef7890"),
+            "the entry in the newer pack must survive"
+        );
+        assert!(
+            repo_idx.get(&chunks[1]).is_none(),
+            "the old pack's entry still goes"
+        );
     }
 
     /// #138 pinned `ObjectDatabase::write` to write-once (`put_new`). Whole-object

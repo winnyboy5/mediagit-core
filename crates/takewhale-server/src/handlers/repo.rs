@@ -2886,6 +2886,10 @@ pub async fn complete_pack(
 ///
 /// No-op if the manifest file is missing; still drops any stale in-memory
 /// entries in that case.
+///
+/// An in-memory entry is dropped only while it still points into `pack_oid`:
+/// a concurrent `complete_pack` may have re-registered the chunk in a newer,
+/// healthy pack, and that entry must survive (#112 review).
 pub(crate) async fn evict_pack_entries(
     state: &AppState,
     repo_path: &std::path::Path,
@@ -2913,7 +2917,9 @@ pub(crate) async fn evict_pack_entries(
         Err(_) => {
             if let Some(repo_idx) = idx.get_mut(repo) {
                 for id in chunk_oids {
-                    repo_idx.remove(id);
+                    if repo_idx.get(id).is_some_and(|l| l.pack_oid == pack_oid) {
+                        repo_idx.remove(id);
+                    }
                 }
             }
             return Ok(());
@@ -2955,7 +2961,9 @@ pub(crate) async fn evict_pack_entries(
 
     if let Some(repo_idx) = idx.get_mut(repo) {
         for id in chunk_oids {
-            repo_idx.remove(id);
+            if repo_idx.get(id).is_some_and(|l| l.pack_oid == pack_oid) {
+                repo_idx.remove(id);
+            }
         }
     }
 

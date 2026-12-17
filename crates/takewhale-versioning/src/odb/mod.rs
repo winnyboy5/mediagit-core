@@ -1054,6 +1054,25 @@ impl Clone for ObjectDatabase {
     }
 }
 
+/// Somewhere outside this ODB that may hold a full (non-delta) chunk.
+///
+/// The server keeps chunks pushed in cloud packs in its own `pack_index`,
+/// which this crate cannot see. A caller that knows about such a place lends
+/// it to one read through [`ObjectDatabase::get_chunk_with_source`] or
+/// [`ObjectDatabase::stream_object_to_with_source`] (#112).
+///
+/// The ODB asks only when a base chunk is not loose and its local-pack read
+/// failed (missing, or failed its own checks), and it hash-checks whatever
+/// comes back against the id before using it, so a source can add reach but
+/// can never vouch for bytes. A source that has no copy answers `Ok(None)`,
+/// which keeps the ODB's own "not found" error.
+#[async_trait::async_trait]
+pub trait ChunkSource: Send + Sync {
+    /// The decompressed bytes of full chunk `id`, `Ok(None)` when this source
+    /// does not hold it, or `Err` when it holds it but could not read it.
+    async fn fetch_full_chunk(&self, id: &Oid) -> anyhow::Result<Option<Vec<u8>>>;
+}
+
 mod pack_locator;
 use pack_locator::{PackLocation, PackLocator};
 pub(crate) mod chunks;

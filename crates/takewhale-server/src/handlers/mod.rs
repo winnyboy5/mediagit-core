@@ -35,6 +35,7 @@ pub(crate) mod browse;
 pub(crate) mod chunks;
 pub(crate) mod escrow;
 pub(crate) mod locks;
+pub(crate) mod packed_read;
 pub(crate) mod repo;
 pub(crate) mod repos_admin;
 pub(crate) mod transfer;

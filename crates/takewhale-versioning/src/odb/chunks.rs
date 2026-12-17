@@ -2678,6 +2678,21 @@ impl ObjectDatabase {
     where
         W: tokio::io::AsyncWrite + Unpin + Send,
     {
+        self.stream_object_to_with_source(oid, writer, None).await
+    }
+
+    /// [`Self::stream_object_to`], with `source` lent to every chunk read (see
+    /// [`Self::get_chunk_with_source`]). Every check is the same; the source
+    /// only adds a place to find a full chunk that is not local (#112).
+    pub async fn stream_object_to_with_source<W>(
+        &self,
+        oid: &Oid,
+        writer: &mut W,
+        source: Option<Arc<dyn crate::odb::ChunkSource>>,
+    ) -> anyhow::Result<u64>
+    where
+        W: tokio::io::AsyncWrite + Unpin + Send,
+    {
         use tokio::io::AsyncWriteExt;
 
         // Check for chunk manifest (use to_hex() for consistent storage paths)
@@ -2732,21 +2747,24 @@ impl ObjectDatabase {
         let total_bytes: u64 = wanted.iter().map(|(_, s)| *s as u64).sum();
         let prefetch = checkout_chunk_prefetch_for(total_bytes, wanted.len());
 
-        let mut stream = futures::stream::iter(wanted.into_iter().map(|(id, size)| async move {
-            // get_chunk() handles both full and delta-encoded chunks
-            let decompressed = self
-                .get_chunk(&id)
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to read chunk {}: {}", id.to_hex(), e))?;
-            // Per-chunk hash runs in the read-ahead future (blocking pool
-            // for large chunks) so it overlaps; the check itself is in the
-            // consumer loop, unchanged and still in manifest order.
-            let (decompressed, computed_chunk_oid) = run_cpu(decompressed.len(), move || {
-                let h = Oid::hash(&decompressed);
-                (decompressed, h)
-            })
-            .await?;
-            Ok::<_, anyhow::Error>((id, size, decompressed, computed_chunk_oid))
+        let mut stream = futures::stream::iter(wanted.into_iter().map(|(id, size)| {
+            let source = source.clone();
+            async move {
+                // get_chunk() handles both full and delta-encoded chunks
+                let decompressed = self
+                    .get_chunk_with_source(&id, source.as_deref())
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Failed to read chunk {}: {}", id.to_hex(), e))?;
+                // Per-chunk hash runs in the read-ahead future (blocking pool
+                // for large chunks) so it overlaps; the check itself is in the
+                // consumer loop, unchanged and still in manifest order.
+                let (decompressed, computed_chunk_oid) = run_cpu(decompressed.len(), move || {
+                    let h = Oid::hash(&decompressed);
+                    (decompressed, h)
+                })
+                .await?;
+                Ok::<_, anyhow::Error>((id, size, decompressed, computed_chunk_oid))
+            }
         }))
         .buffered(prefetch);
 
@@ -3304,7 +3322,22 @@ impl ObjectDatabase {
     /// Reads and decompresses a single chunk, reconstructing from delta if needed.
     /// Supports ALL file types: AI/ML models, creative projects, 3D, text, etc.
     pub async fn get_chunk(&self, chunk_id: &Oid) -> anyhow::Result<Vec<u8>> {
-        self.get_chunk_limited(chunk_id, Some(MAX_DELTA_DEPTH as usize))
+        self.get_chunk_limited(chunk_id, Some(MAX_DELTA_DEPTH as usize), None)
+            .await
+    }
+
+    /// [`Self::get_chunk`], plus one extra place to look for a full chunk.
+    ///
+    /// `source` is asked only when the chain's full base is neither loose nor
+    /// in a local pack, and its bytes get the same integrity check as any other
+    /// base before a delta is applied on top. With `None` this is exactly
+    /// `get_chunk`. See [`crate::ChunkSource`] (#112).
+    pub async fn get_chunk_with_source(
+        &self,
+        chunk_id: &Oid,
+        source: Option<&dyn crate::odb::ChunkSource>,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.get_chunk_limited(chunk_id, Some(MAX_DELTA_DEPTH as usize), source)
             .await
     }
 
@@ -3317,7 +3350,7 @@ impl ObjectDatabase {
     /// refusing them is precisely why it needs repairing. Nothing on a read or
     /// transfer path may call this — they must keep enforcing the limit.
     pub async fn reconstruct_chunk_unbounded(&self, chunk_id: &Oid) -> anyhow::Result<Vec<u8>> {
-        self.get_chunk_limited(chunk_id, None).await
+        self.get_chunk_limited(chunk_id, None, None).await
     }
 
     /// Shared implementation of [`Self::get_chunk`] /
@@ -3329,6 +3362,7 @@ impl ObjectDatabase {
         &self,
         chunk_id: &Oid,
         max_chain: Option<usize>,
+        source: Option<&dyn crate::odb::ChunkSource>,
     ) -> anyhow::Result<Vec<u8>> {
         // Walk the delta chain iteratively (no async recursion) to bound stack
         // usage regardless of chain length and to detect cycles. Each iteration
@@ -3411,13 +3445,33 @@ impl ObjectDatabase {
                         }
                     };
                 }
-                self.read_from_packs(&base_id).await.map_err(|e| {
-                    anyhow::anyhow!(
-                        "Failed to read base chunk {}: not found loose or in packs: {}",
-                        base_id,
-                        e
-                    )
-                })?
+                match self.read_from_packs(&base_id).await {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let not_found = || {
+                            anyhow::anyhow!(
+                                "Failed to read base chunk {}: not found loose or in packs: {}",
+                                base_id,
+                                e
+                            )
+                        };
+                        // Last resort, and never trusted: the integrity check
+                        // below runs on these bytes like on any other base.
+                        match source {
+                            Some(src) => match src.fetch_full_chunk(&base_id).await {
+                                Ok(Some(d)) => d,
+                                Ok(None) => return Err(not_found()),
+                                Err(se) => {
+                                    return Err(se.context(format!(
+                                        "base chunk {base_id} is not local and the chunk \
+                                         source could not read it"
+                                    )));
+                                }
+                            },
+                            None => return Err(not_found()),
+                        }
+                    }
+                }
             }
         };
 
@@ -5496,5 +5550,182 @@ mod write_once_tests {
         odb.write_full_chunk(&id, &data).await.unwrap();
 
         assert_eq!(odb.get_chunk(&id).await.unwrap(), data);
+    }
+}
+
+/// #112: the server keeps some chunks in cloud packs that only its own
+/// `pack_index` knows about. `ChunkSource` lets it lend that knowledge to the
+/// ODB for one read without the ODB learning anything about cloud packs.
+#[cfg(test)]
+mod chunk_source_tests {
+    use super::*;
+    use crate::chunking::{ChunkType, CodecHint};
+    use crate::odb::ChunkSource;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use takewhale_storage::mock::MockBackend;
+
+    /// A source that answers from a map and counts how often it was asked.
+    #[derive(Default)]
+    struct MapSource {
+        chunks: HashMap<Oid, Vec<u8>>,
+        asked: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl ChunkSource for MapSource {
+        async fn fetch_full_chunk(&self, id: &Oid) -> anyhow::Result<Option<Vec<u8>>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(self.chunks.get(id).cloned())
+        }
+    }
+
+    fn odb() -> (ObjectDatabase, Arc<MockBackend>) {
+        let storage = Arc::new(MockBackend::new());
+        (
+            ObjectDatabase::with_smart_compression(storage.clone(), 100),
+            storage,
+        )
+    }
+
+    fn source_with(entries: &[(&Oid, &[u8])]) -> Arc<MapSource> {
+        let mut s = MapSource::default();
+        for (id, bytes) in entries {
+            s.chunks.insert(**id, bytes.to_vec());
+        }
+        Arc::new(s)
+    }
+
+    #[tokio::test]
+    async fn get_chunk_with_source_reads_a_chunk_only_the_source_has() {
+        let (odb, _) = odb();
+        let content = b"a chunk that only lives in a cloud pack".to_vec();
+        let id = Oid::hash(&content);
+        let src = source_with(&[(&id, &content)]);
+
+        assert!(odb.get_chunk(&id).await.is_err(), "no source: still a miss");
+        let got = odb
+            .get_chunk_with_source(&id, Some(src.as_ref()))
+            .await
+            .expect("source has it");
+        assert_eq!(got, content);
+    }
+
+    #[tokio::test]
+    async fn get_chunk_with_source_rebuilds_a_delta_over_a_source_base() {
+        let (odb, _) = odb();
+        let base: Vec<u8> = (0..4096u32).flat_map(|i| i.to_le_bytes()).collect();
+        let mut target = base.clone();
+        target[100] ^= 0x5a;
+        target[3000] ^= 0xa5;
+        let (base_id, target_id) = (Oid::hash(&base), Oid::hash(&target));
+        let delta = DeltaEncoder::encode(&base, &target).to_bytes();
+        let payload = odb
+            .smart_compressor
+            .as_ref()
+            .expect("smart odb")
+            .compress_typed(&delta, CompressionObjectType::Unknown)
+            .unwrap();
+        odb.write_chunk_delta_over_base(&target_id, &base_id, &payload, base.clone())
+            .await
+            .expect("delta stored");
+
+        assert!(
+            odb.get_chunk(&target_id).await.is_err(),
+            "base is not local, so without a source the delta can't be rebuilt"
+        );
+        let src = source_with(&[(&base_id, &base)]);
+        let got = odb
+            .get_chunk_with_source(&target_id, Some(src.as_ref()))
+            .await
+            .expect("rebuilt over the source's base");
+        assert_eq!(got, target);
+    }
+
+    #[tokio::test]
+    async fn get_chunk_with_source_rejects_wrong_bytes_from_the_source() {
+        let (odb, _) = odb();
+        let id = Oid::hash(b"what the id promises");
+        let src = source_with(&[(&id, b"something else entirely")]);
+        let err = odb
+            .get_chunk_with_source(&id, Some(src.as_ref()))
+            .await
+            .expect_err("bytes that don't hash to the id must be refused");
+        assert!(err.to_string().contains("integrity"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn get_chunk_prefers_local_copy_over_the_source() {
+        let (odb, storage) = odb();
+        let content = b"local chunk".to_vec();
+        let id = Oid::hash(&content);
+        let compressed = odb
+            .smart_compressor
+            .as_ref()
+            .unwrap()
+            .compress_typed(&content, CompressionObjectType::Unknown)
+            .unwrap();
+        storage
+            .put(&format!("chunks/{}", id.to_hex()), &compressed)
+            .await
+            .unwrap();
+        let src = source_with(&[(&id, b"never used")]);
+
+        let got = odb
+            .get_chunk_with_source(&id, Some(src.as_ref()))
+            .await
+            .unwrap();
+        assert_eq!(got, content);
+        assert_eq!(
+            src.asked.load(Ordering::SeqCst),
+            0,
+            "local hit: source not asked"
+        );
+    }
+
+    #[tokio::test]
+    async fn stream_object_to_with_source_reassembles_and_verifies() {
+        let (odb, _) = odb();
+        let a = b"first half of a large file, ".to_vec();
+        let b = b"second half of a large file.".to_vec();
+        let whole: Vec<u8> = [a.clone(), b.clone()].concat();
+        let oid = Oid::hash(&whole);
+        let (ida, idb) = (Oid::hash(&a), Oid::hash(&b));
+        let manifest = ChunkManifest {
+            chunks: vec![
+                ChunkRef {
+                    id: ida,
+                    offset: 0,
+                    size: a.len(),
+                    chunk_type: ChunkType::Generic,
+                    codec_hint: CodecHint::default(),
+                },
+                ChunkRef {
+                    id: idb,
+                    offset: a.len() as u64,
+                    size: b.len(),
+                    chunk_type: ChunkType::Generic,
+                    codec_hint: CodecHint::default(),
+                },
+            ],
+            total_size: whole.len() as u64,
+            filename: None,
+        };
+        odb.put_manifest(&oid, &manifest).await.unwrap();
+        let src: Arc<dyn ChunkSource> = source_with(&[(&ida, &a), (&idb, &b)]);
+
+        assert!(
+            odb.stream_object_to(&oid, &mut tokio::io::sink())
+                .await
+                .is_err(),
+            "without a source the chunks are missing"
+        );
+        let mut out = Vec::new();
+        let n = odb
+            .stream_object_to_with_source(&oid, &mut out, Some(src))
+            .await
+            .expect("streams through the source");
+        assert_eq!(n, whole.len() as u64);
+        assert_eq!(out, whole);
     }
 }
