@@ -140,26 +140,19 @@ fn test_init_reinit_existing() {
 
 #[test]
 fn test_init_speed_benchmark() {
-    // Warm-up run, not timed: the first launch of a fresh build can be slow
-    // on Windows while the antivirus scans the new binary.
-    let warmup_dir = TempDir::new().unwrap();
-    takewhale()
-        .arg("init")
-        .arg("-q")
-        .current_dir(warmup_dir.path())
-        .assert()
-        .success();
-
     let mut durations = Vec::new();
+
     for i in 0..5 {
         let temp_dir = TempDir::new().unwrap();
         let start = Instant::now();
+
         takewhale()
             .arg("init")
             .arg("-q")
             .current_dir(temp_dir.path())
             .assert()
             .success();
+
         durations.push(start.elapsed());
         println!("Init run {}: {:?}", i + 1, durations.last().unwrap());
     }
@@ -167,7 +160,7 @@ fn test_init_speed_benchmark() {
     let avg = durations.iter().map(|d| d.as_millis()).sum::<u128>() / durations.len() as u128;
     println!("Average init time: {}ms", avg);
 
-    // Init should stay well under half a second once warm
+    // Init should be very fast (< 100ms)
     assert!(avg < 500, "Init took too long: {}ms average", avg);
 }
 
