@@ -130,7 +130,10 @@ onMounted(async () => {
 
 <template>
   <div class="picker" data-testid="server-picker">
-    <Select :model-value="chosen" @update:model-value="(v?: string) => ((touched = true), (chosen = v!))" label="Server" :options="options" data-testid="picker-server" />
+    <!-- Opening the menu counts as a choice: picking the option that is already shown emits nothing. -->
+    <div @pointerdown.capture="touched = true" @keydown.capture="touched = true">
+      <Select :model-value="chosen" @update:model-value="(v?: string) => ((touched = true), (chosen = v!))" label="Server" :options="options" data-testid="picker-server" />
+    </div>
 
     <template v-if="chosen === TYPE">
       <TextField :model-value="typed" @update:model-value="(v: string) => ((touched = true), (typed = v))" :label="typedLabel ?? 'Address'" placeholder="https://takewhale.studio.example/hero-film" :error="typedError" mono />

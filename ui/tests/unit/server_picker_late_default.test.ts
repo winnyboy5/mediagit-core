@@ -61,6 +61,16 @@ describe('ServerPicker late default', () => {
     expect(w.findComponent(TextField).exists()).toBe(true)
   })
 
+  it('keeps "Type an address" when the user opens the menu and re-picks it before the list lands', async () => {
+    const { w, land } = await mountPending()
+    // Re-picking the value already shown emits no update, so the open counts as the choice.
+    await w.find('[data-testid="picker-server"] .trigger').trigger('pointerdown')
+    land()
+    await flushPromises()
+    expect(w.findComponent(Select).props('modelValue')).toBe('__type__')
+    expect(w.findComponent(TextField).exists()).toBe(true)
+  })
+
   it('does not override an address typed before the server list lands', async () => {
     const { w, land } = await mountPending()
     w.findComponent(TextField).vm.$emit('update:modelValue', 'https://x.example/repo')
