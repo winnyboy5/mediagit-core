@@ -4,9 +4,10 @@ Consolidated and **priority-ordered** registry of planned features, code-level T
 known limitations for Takewhale. Items are sourced from documentation and source code;
 each entry cites the file it was verified against.
 
-> Last updated: 2026-11-02 | v0.7.0-rc.1 | Every open item re-verified against code on this date.
-> Closed items (6, 16, 21-24, 26, 27, 29, 32, 33, 34, 37, 38, 41) were removed; their record is in CHANGELOG.md and git history.
-> Item 45 added 2026-12-01 (v0.8.0-rc.1 GA follow-ups, GitHub #112-#118); the other items were not re-verified on that date.
+> Last updated: 2026-12-02 | v0.8.0-rc.1 tagged and released 2026-12-02 | Every open item re-verified against code on 2026-11-02.
+> 2026-12-02 cleanup: items 43 (a, c, d, e, f, g) and 44 (b) re-checked in code and still open; item 46 added (0.9.0-rc.1 work);
+> the Known Limitations table no longer repeats the items that have their own section; the packaging line follows the 2026-11-24 decision.
+> Closed items (5, 6, 16, 21-24, 26, 27, 29, 32, 33, 34, 37, 38, 41) were removed (5 on 2026-12-02: branch switch, rebase and the worktree guard use `checkout_diff`, which compares tree OIDs and writes only changed paths); their record is in CHANGELOG.md and git history.
 
 **Priority levels:**
 - **P0** — Quick win or active blocker — ≤1 day effort, implement immediately
@@ -18,10 +19,17 @@ each entry cites the file it was verified against.
 
 | # | Item | Priority | Effort | Blocks / Enables |
 |---|------|----------|--------|-----------------|
+| 47 | Move a repository to another server from the desktop app | **P3** | 2-4 days | Several local servers since 0.9.0; see Open items |
+| 46 | 0.9.0-rc.1: installer PATH, user-wide author identity, `merge`/`tag` author guess, noisy WARN lines | **P1** | 2-4 days | First-run experience of the released desktop app; see Open items |
+| 45 | v0.8.0-rc.1 GA follow-ups (GitHub #112-#118) | **P2** (#112 highest) | 1-2 wk | Cloud-pack integrity and repair; see Open items |
+| 30 | Transport retry for `send_with_rate_limit_retry` (R-SEND2) | **P2** | 3-5 days | Needs A7 between each verb group; see Open items |
+| 36 | Container structure chunking above 100 MB (MKV/WebM/AVI, 3D) | **P2** | 1-2 wk | Measure the win first; see Open items |
+| 43 | Cross-platform alignment leftovers (a-h) | **P2** | 1-2 wk | See Open items |
+| 44 | v0.7.0-rc.1 GA follow-ups (per-clone pack builds, S1 null compare, S4 server memory, delta-base cache) | **P2** | 1 wk | See Open items |
+| 28 | Loopback stall (D5), intermittent, not root-caused | **P1** (diligence) | Unscoped | See Open items |
 | 2 | HTTP/3 via reqwest feature flag | **P3** | 1 day | When reqwest `http3` stabilizes (~2026 Q4) |
-| 3 | Git migration tooling (rewrite filter/install/track) | **P3** | 2-3 wk | Crate deleted in `c5d0a23`; rewrite, not re-integration. The SaaS readiness review ranks a Git LFS importer as roadmap Phase 1: re-prioritize when started |
+| 3 | Git migration tooling (rewrite filter/install/track) | **P3** | 2-3 wk | Crate deleted in `c5d0a23`; rewrite, not re-integration. The SaaS readiness roadmap places a Git LFS importer after v1.0 (reordered 2026-10-26) |
 | 4 | `takewhale://` URL scheme | **P3** | 1 day | Post-HTTP/3 adoption |
-| 5 | Differential checkout (only changed files) | **P3** | 1-2 wk | 70% branch switch latency reduction |
 | 7 | Pack file format documentation | **P3** | 0.5 day | Book completeness |
 | 8 | TOML-configurable similarity thresholds | **P3** | 0.5-3 day | User tunability; ~32 values across 2 tables, not 3 |
 | 9 | Windows ARM64 native binaries | **P3** | — | Blocked on GitHub runner availability |
@@ -35,7 +43,8 @@ each entry cites the file it was verified against.
 | 18 | Cross-process chunk-delta write lock | **P3** | 2-3 days | In-process race fixed 2026-07-07; multi-process writers to one local repo could still race (CLI never does this) |
 | 19 | phash.idx compaction | **P3** | 0.5 day | Append-only today; only matters >1M entries (~16 MB) |
 | 20 | PSD spot-color channel parse failure | **P3** | Unscoped (needs upstream fix or crate swap) | `psd` crate 0.3.5 errors "invalid channel id 3" on PSDs with a spot-color channel; found 2026-07-10, M5b |
-| 25 | Truth-up the prose in `book/src/cli/` (39 pages) | **P3** (partial) | 1-2 days | Mechanical claims swept v0.4.0. **Narrative behavioural prose across the 39 pages is still unswept.** See the Known Limitations row |
+| 25 | Truth-up the prose in `book/src/cli/` (39 pages) | **P3** (partial) | 1-2 days | Mechanical claims swept v0.4.0. **Narrative behavioural prose across the 39 pages is still unswept.** See Open items |
+| 31, 35, 39, 40, 42 | A8 needs elevation; re-encode dedup ~0% (inherent); stream-cut and safetensors bounds; gc leftovers | **P3** | — | See Open items |
 
 ---
 
@@ -84,8 +93,8 @@ Git/git-LFS import is currently documented as **unsupported**, which is a decisi
 than an omission — Takewhale is a standalone VCS for media.
 
 Trigger: user requests for git/git-LFS → Takewhale migration tooling. **Update 2026-10-26:**
-The SaaS readiness review makes a one-way Git LFS importer roadmap Phase 1 (the
-on-ramp for LFS users), so this trigger is effectively met once that phase starts. Effort: **2-3 weeks**
+the roadmap was reordered (hardening, desktop GUI, studio trials); a one-way Git LFS
+importer is now listed after v1.0, demand-ordered (SaaS readiness §8). Effort: **2-3 weeks**
 (rewrite + a dependency path that does not reintroduce openssl).
 
 ---
@@ -95,26 +104,6 @@ on-ramp for LFS users), so this trigger is effectively met once that phase start
 
 A native `takewhale://` URL scheme for brand identity, post-HTTP/3 adoption. Maps to
 `https://` or `quic://` internally. Effort: **1 day** (low value until HTTP/3 is live).
-
----
-
-### 5. Differential Checkout (Tree-Diff, Not Per-File Hashing)
-*Source: `crates/takewhale-versioning/src/checkout.rs` — verified 2026-08-26*
-
-**Partly done already.** Earlier revisions said branch switching "rewrites all files even
-if only a subset changed" — it does not. `checkout_entry_differential`
-(`checkout.rs:152`) stats the on-disk file, compares size against
-`odb.get_object_size`, then compares a full `Oid::from_file` hash, and skips the write when
-they match. `branch.rs:650` reaches it via `checkout_commit` → `checkout_tree_optimized`
-→ `checkout.rs:577`, so an ordinary branch switch already avoids rewriting unchanged files.
-
-What remains is the cost the skip does **not** avoid: every path in the target tree is still
-visited, stat'd and fully hashed. A real tree diff would compare the source and target trees
-and never visit an unchanged path at all. The **~70% reduction** (496ms → ~150ms, medium
-repos) claimed here was measured against the pre-skip behaviour, so it is **stale as an
-estimate** — re-baseline before scoping.
-
-Requires a tree diff engine in `takewhale-versioning`. Effort: **1-2 weeks**.
 
 ---
 
@@ -186,12 +175,13 @@ implementation plan yet. Effort: **2-3 weeks** (research + implementation).
 
 ### Unscheduled — carried over from the old v0.3.0 plan
 None of these shipped in v0.3.0–v0.6.0. Checked 2026-10-26.
-- `takewhale diff` with media-aware visual diffing (image pixel diff, audio waveform)
+- Media-aware visual diff: images are done in the desktop app (side by side, onion skin, swipe; `ui/src/views/CompareView.vue`); audio waveform diff and a media-aware CLI `diff` are not
 - Conflict markers for PSD/Blend/FBX with editor integrations
 - Shallow clone (`--depth N`) for large repositories (no `--depth` flag on `clone`)
 - `takewhale migrate` — import from Git-LFS repositories *(see item 3)*
-- Chocolatey and Homebrew: manifests exist in `packaging/chocolatey` and
-  `packaging/homebrew`; publication to the public feeds is not verified
+- Packaging: Homebrew ships from the project's own tap (`HOMEBREW_TAP_TOKEN` set
+  2026-12-01). Chocolatey, AUR and APT were dropped on 2026-11-24 because they were
+  never published; `packaging/chocolatey` and `packaging/apt` are leftovers
 - Official VS Code extension (file status, staging UI)
 
 ### v1.0.0 — Production-Grade Enterprise Features
@@ -205,26 +195,21 @@ None of these shipped in v0.3.0–v0.6.0. Checked 2026-10-26.
 
 ---
 
-## Known Limitations
+## Open items — detail
+
+Items 2-11 have their own section above. The rows below are the items without one.
 
 | # | Priority | Area | Description | Source |
 |---|----------|------|-------------|--------|
-| 2 | P3 | **HTTP/3** | reqwest `http3` feature not yet stable | R&D 2026-03 |
-| 3 | P3 | **Git migration CLI** | `takewhale-git` deleted in `c5d0a23` (its clean filter destroyed file content); git/git-LFS import documented unsupported | `c5d0a23` |
-| 4 | P3 | **`takewhale://` scheme** | No native URL scheme; uses `http://` | R&D 2026-03 |
-| 5 | P3 | **Differential checkout** | Unchanged files already skipped by hash; every path still visited + hashed, no tree diff | `checkout.rs:152` |
-| 7 | P3 | **Pack file docs** | Pack v3 internal format (header, entries, index, trailer) not documented; only the `packs/` path is | `file-formats.md`, `pack.rs` |
-| 8 | P3 | **Similarity thresholds** | Hardcoded in `similarity.rs` (19 arms) + `odb/mod.rs` (`delta_ratio_threshold`), not configurable via `config.toml` | `similarity.rs` |
-| 9 | P3 | **Windows ARM64** | No native pre-built binary; x64 emulation works but slower | `windows-arm64.md` |
-| 10 | P3 | **Metal GPU** | No GPU-accelerated image processing on Apple Silicon | `macos-arm64.md:88` |
-| 11 | P3 | **SIEM / audit** | No Splunk/ELK connectors; SOC 2/GDPR export is v1.0.0 | `audit.rs` |
+| 47 | P3 | **Move a repository to another server** | The desktop app now lists several local servers and picks one per repository, but a repository cannot be moved between them. Today the user pushes to the new server by hand (Add remote, Send, then switch the picker). Wanted: one action that copies the repository and its branches, locks and access to the other server, checks it with fsck, then points `origin` there and offers to delete the old copy. | Branch `fix/gui-errors-sync` (T12 server per repo), 2026-12-09 |
+| 46 | P1 | **0.9.0-rc.1 first-run gaps** (found installing v0.8.0-rc.1, 2026-12-02; branch `feat/v0.9.0-rc.1`, local) | (1) The desktop NSIS/MSI installer does not add `C:\Program Files\Takewhale` to `PATH` (no installer hook in `tauri.conf.json`), so a terminal `takewhale` can resolve to an older install. (2) `author.name`/`author.email` are per-repository only, so the first save in every new repository fails on a fresh install; options are a user-wide config or a desktop prompt on first save. `a287f796` already makes the failure say why (`author_missing`, with an "Open Settings" action). (3) `merge` and `tag` still fall back to a guessed author name; `commit` refuses to guess. (4) Tracing WARN lines in human mode print source paths (`at crates\...schema.rs:407`) and raw ANSI codes when piped. | open |
 | 14 | P3 | **FBX structure chunking** | Top-level EndOffset walker ≈ CDC (Objects node holds ~98% of bytes); beating CDC needs an Objects-descending walker | fair trial 2026-07-07 |
 | 15 | P3 | **EXR chunking** | No structure-aware chunking; blocked on real EXR fixtures | plan 2026-07-07 |
 | 17 | P3 | **Video pHash** | No perceptual delta-base nomination for video; no viable crate | R&D 2026-07-07 |
 | 18 | P3 | **Cross-process delta lock** | Chunk-delta cycle guard is per-process; concurrent multi-process writers to one local repo could still race | fix 2026-07-07 |
 | 20 | P3 | **PSD spot-color channels** | `psd` crate 0.3.5 errors `"invalid channel id 3"` on PSDs with a spot-color channel; falls back to generic chunking, no crash/data-loss | found 2026-07-10, M5b |
-| 28 | P1 | **Loopback stall (S0) unexplained; strongest candidate refuted** | Campaign ga49 stalled on `GET /info/refs` with the server reporting `accepted` 4->9 while `routed` stayed frozen at 13 and `idle_s` reached 699 — five TCP connections arrived, none reached the router. **Worker starvation by `get_refs` is REFUTED by measurement** (v0.4.0 P0.5): a single `/info/refs` costs ~908ms over 4000 refs, yet `/health` is served promptly with six of them in flight on a 2-worker runtime. `refdb.read(..).await` sits inside the walk loop, so the handler yields on every ref — the blocking is real but too fine-grained to starve anything. Guard test: `crates/takewhale-server/tests/info_refs_does_not_block_runtime.rs`; do NOT "fix" that walk with `spawn_blocking` expecting a stall to vanish, the test passes either way. Also eliminated by inspection: stale pooled connections — `axum::serve` has no HTTP builder config and no timeout layer, so the server has no idle keep-alive timeout. Still open: Windows ephemeral-port/TIME_WAIT pressure (untested), hyper connection-task scheduling, and the CLI single-worker runtime (`takewhale-cli/src/main.rs:440`) as a CLIENT-side cause — the refutation is server-side only and says nothing about ga47's 65 client `send()` failures. **Status 2026-10-26:** not seen in any campaign since 2026-10-15 (ga-video1, ga-050rc1-1..4, ga-060rc1-1..2). Absence of evidence, not a fix; no change aimed at it has landed. | open, intermittent |
-| 31 | P3 | **A8 disk-full passes, but a normal campaign still skips it** | **Run and passing as of 2026-09-11** — the first execution in the project's history. Under an elevated shell, `takewhale add` of a 55MB incompressible fixture into a repo on a 100MB NTFS volume fails with `Store chunk: There is not enough space on the disk. (os error 112)`, exit 1 and no panic; `fsck` immediately after reports PERFECT with the pre-existing commit intact, and a subsequent add + commit + fsck is PERFECT. Three setup faults had to be cleared to get there, each invisible until the drill actually ran: a 150MB fixture on a 100MB volume (fixed to 55MB with the invariant `fixtureMB < usable AND 2*fixtureMB > usable` documented in place); an absolute path passed to `New-SandboxRepo`, which resolves names under `work/`, so `Join-Path` threw before diskpart's volume was used; and a clean-`fsck` assertion on a repo with no commits, where `takewhale init` leaves HEAD pointing at a `refs/heads/main` that does not exist yet and `Test-QaFsckClean` substring-matches the resulting warning on "missing". **What remains a limitation:** `diskpart attach vdisk` needs admin and there is no non-elevated equivalent on Windows, so the drill still SKIPs in any campaign started from a normal shell — the coverage exists but is not automatic. To exercise it: `Start-Process powershell -Verb RunAs`, then `$env:MG_QA_DRILLS='A8'; .\07_abuse.ps1`. | v0.4.0, run under elevation |
+| 28 | P1 | **Loopback stall (S0) unexplained; strongest candidate refuted** | Campaign ga49 stalled on `GET /info/refs` with the server reporting `accepted` 4->9 while `routed` stayed frozen at 13 and `idle_s` reached 699 — five TCP connections arrived, none reached the router. **Worker starvation by `get_refs` is REFUTED by measurement** (v0.4.0 P0.5): a single `/info/refs` costs ~908ms over 4000 refs, yet `/health` is served promptly with six of them in flight on a 2-worker runtime. `refdb.read(..).await` sits inside the walk loop, so the handler yields on every ref — the blocking is real but too fine-grained to starve anything. Guard test: `crates/takewhale-server/tests/info_refs_does_not_block_runtime.rs`; do NOT "fix" that walk with `spawn_blocking` expecting a stall to vanish, the test passes either way. Also eliminated by inspection: stale pooled connections — `axum::serve` has no HTTP builder config and no timeout layer, so the server has no idle keep-alive timeout. Still open: Windows ephemeral-port/TIME_WAIT pressure (untested), hyper connection-task scheduling, and the CLI single-worker runtime (`takewhale-cli/src/main.rs:440`) as a CLIENT-side cause — the refutation is server-side only and says nothing about ga47's 65 client `send()` failures. **Status 2026-10-26:** not seen in any campaign since 2026-10-15 (ga-video1, ga-050rc1-1..4, ga-060rc1-1..2). **2026-12-02:** the v0.7.0-rc.1 and v0.8.0-rc.1 clearing campaigns (`ga-070rc1-9`, `ga-080rc1-12`, `-13`) had 0 failures. Absence of evidence, not a fix; no change aimed at it has landed. | open, intermittent |
+| 31 | P3 | **A8 disk-full passes, but a normal campaign still skips it** | **Run and passing as of 2026-09-11** — the first execution in the project's history. Under an elevated shell, `takewhale add` of a 55MB incompressible fixture into a repo on a 100MB NTFS volume fails with `Store chunk: There is not enough space on the disk. (os error 112)`, exit 1 and no panic; `fsck` immediately after reports PERFECT with the pre-existing commit intact, and a subsequent add + commit + fsck is PERFECT. Three setup faults had to be cleared to get there, each invisible until the drill actually ran: a 150MB fixture on a 100MB volume (fixed to 55MB with the invariant `fixtureMB < usable AND 2*fixtureMB > usable` documented in place); an absolute path passed to `New-SandboxRepo`, which resolves names under `work/`, so `Join-Path` threw before diskpart's volume was used; and a clean-`fsck` assertion on a repo with no commits, where `takewhale init` leaves HEAD pointing at a `refs/heads/main` that does not exist yet and `Test-QaFsckClean` substring-matches the resulting warning on "missing". **What remains a limitation:** `diskpart attach vdisk` needs admin and there is no non-elevated equivalent on Windows, so the drill still SKIPs in any campaign started from a normal shell — the coverage exists but is not automatic. To exercise it: `Start-Process powershell -Verb RunAs`, then `$env:TW_QA_DRILLS='A8'; .\07_abuse.ps1`. | v0.4.0, run under elevation |
 | 30 | P2 | **R-SEND2: transport retry for `send_with_rate_limit_retry` — audited, NOT implemented** | `send_with_rate_limit_retry` (`client/mod.rs:835`) retries ONLY 429; `let resp = make().await?` propagates a transport error on the first attempt across all **46** call sites. The mechanism already exists and is proven — `send_idempotent_pack_request` (`pack_builder.rs:86`), which wraps it with a wall-clock budget and whose doc comment already states the safety rule. So the work is CLASSIFICATION, not construction. Audit by HTTP verb: **GET x8** (browse:68, pull:451/573/729/749/885/1242/1341) — inherently idempotent, zero classification risk. **PUT x11** (escrow:109, push:675/703/1326/1397/1500/1549/2220/2292/2378/2424) — content-addressed keys, so a re-PUT of the same bytes is idempotent by construction. **POST x19 — CONTAINS UNSAFE MEMBERS, do not blanket-retry**: `mod.rs:1010` is `POST /refs/update`, an `old_oid` compare-and-swap where a transport error cannot distinguish "never arrived" from "applied, response lost" — retrying fails the CAS and reports a spurious conflict; `locks.rs:45` `POST /locks` is an acquire. Others in that group ARE safe (`mpu/abort` is idempotent, `chunks/check` is a read-only query despite the verb) but each needs individual judgement. **8 more** call sites are indirect (generic wrappers in `mod.rs`, `push.rs:379`) and need tracing to their real verb. **Not implemented because QA phase A7 asserts a CLEAN FAILURE on some of these paths and A7 cannot be run outside the campaign harness.** One misclassification is a correctness bug that appears only under transport failure — invisible in normal testing, surfacing in a campaign. Suggested order when picked up: GET subset first (provably safe), then PUT, then POST individually, running A7 between each. | v0.4.0, needs A7 |
 | 35 | P3 | **Re-encoded video dedups at ~0%, and that is inherent — do not file it as a chunking bug** | Established by code read 2026-09-14. Takewhale dedups **byte-identical and byte-shifted** content: a re-commit is 100%, and a trim, append or mid-file edit is handled well because that is what CDC exists for. A **re-encode is none of those**. Different quantisation decisions from the first frame mean every subsequent byte differs, so no CDC cut point lands in the same place with the same content and no chunk hash matches. No chunking strategy recovers this — the bytes genuinely are not the same. **Two mechanisms that look like they should help, and do not:** (1) delta encoding runs, but its similarity detector hashes a handful of fixed-size byte samples (`similarity.rs:246`), and two encodes of the same footage share no byte-level samples, so no base is ever selected — and a delta between two encodes would be as large as the content anyway; (2) a `perceptual_hash` field on `ContentChunk` that was never set or read has since been deleted (verified 2026-10-26); perceptual hashes exist only for still images in `takewhale-media` (`image.rs`). **Real re-encode dedup is a different feature**: frame- or GOP-level content addressing, decoding both sides to compare, format-specific and large. Consistent with [[G0]]: ~26.5% is the measured pipeline ceiling and the 46.4% figure in the planning docs is an optimistic synthetic number (real creative-save corpora land 5-25%). | documented limitation, not scheduled |
 | 36 | P2 | **Format-aware container chunking is skipped above 100 MB for MKV/WebM/AVI and 3D formats** | **MP4/MOV are no longer affected:** since 0.5.0-rc.1 they are chunked on frame boundaries at any size by a streaming planner (`mp4_stream::Mp4Plan`, `chunker.rs:277-281`), checked before the cap. The rest of this row applies to the other structure-parsed formats: files with a structure parser (`mkv/webm/avi`, plus the 3D formats) only get the walker when they are **≤ `TAKEWHALE_CONTAINER_CHUNK_CAP_MB`, default 100 MB** (`chunker.rs:479`). Above that they fall back to plain `StreamCDC` with no structural awareness at all — so a 4 GB master, which is the normal case for this product, never gets `ftyp`/`moov`/`mdat` split onto their own boundaries. **The cap is deliberate, not an oversight**, and the reason is documented in place (`chunking/mod.rs:292-301`): the walkers accumulate every `ContentChunk` — each owning a `Vec<u8>` copy of its bytes — into one `Vec` before forwarding any of them, and `fill_coverage_gaps` re-sorts that whole `Vec`, so peak heap scales with file size. **The upgrade path is already written down there**: make `fill_coverage_gaps` track a running cursor instead of re-scanning, then thread a channel sender through the walkers so chunks stream out as found, which removes the cap entirely. **Measure before assuming it pays**: CDC already handles shifted content, so the win is limited to metadata-only edits and container re-wraps where atom alignment matters — quantify that on a real corpus before spending the refactor. Note this is NOT a fix for item 35; re-encodes stay at ~0% either way. | open |
@@ -254,3 +239,13 @@ Measured during the v0.6.0-rc.1 container-savings work and not shipped.
 - **Tensor delta-depth cap and folded multi-hop XP decoder**: no gain on a real repo.
 - **Post-GA candidate**: `.prproj` (single gzip XML stream) preflate spike; needs real Premiere saves.
 - After Effects, Premiere and DaVinci (`.aep`, `.prproj`, `.drp`) are handled generically (zstd + FastCDC + delta for files of 10 MB or more) and unmeasured.
+
+**Update 2026-12-08 (branch `research/container-fit`, outside report "Rust Container Storage Optimization"):**
+The bench logs cited below are local-only (gitignored under `dev-tests/`).
+- **Shipped: reverse zstd prefix delta in `gc --repack`.** HEAD stays as stored today; old versions become `deltas/<oid>` against the next newer version, depth cap 4, BLAKE3-checked before the raw form is dropped.
+  - Hook 1 (whole objects < 5 MiB): arXiv store -72.5% (`dev-tests/container-spike/logs/bench_hook1.20261203-173937.md`).
+  - Hook 2 (chunked files, up to 64 MiB): store -68% botocore wheels, -44% Debian Packages.gz, -29.8% Figma; add <=1.11x, HEAD checkout <=1.13x, oldest checkout <=1.34x, gc --repack 2.0-2.3x (logs/bench_hook2.20261207-230810.md, local-only).
+  - Push re-chunks converted versions, so remotes never store the differences. Space is freed by a later gc after `TAKEWHALE_GC_GRACE_SECS` (default 3600).
+- **Still parked, with numbers:** deflate token-replay (S0 kill-test, logs/s0_results.md, local-only), PDF f1040 transforms, preflate (row 5 of the fit matrix: 11.8-232.9x history checkout, and 0.7.6 depends on LGPL cabac). lepton_jpeg not probed.
+- Items 35, 36, 39 and 40 are not touched by this work and stay open.
+- Known limits: the chunk lock is local only (two machines writing one bucket are not covered); a push to an empty remote can use temp disk up to the unique chunk bytes of all converted versions.
