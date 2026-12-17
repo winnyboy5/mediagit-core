@@ -1131,15 +1131,32 @@ impl std::fmt::Display for CollectError {
     }
 }
 
+/// What the want-side walk found: every object to send, in walk order, plus
+/// which of them are large blobs. The walk learns that from the probes it
+/// makes anyway, so the pack handler does not probe each object again.
+pub(crate) struct Collected {
+    pub(crate) objects: Vec<Oid>,
+    /// Blobs stored in chunks (a manifest): they travel separately, by the
+    /// `X-Chunked-Objects` header.
+    pub(crate) chunked: std::collections::HashSet<Oid>,
+    /// Blobs stored as a `deltas/` difference whose meta records `:size:`
+    /// (#154), found only when the walk skips large blobs (and never a want
+    /// root, which is read whole); empty otherwise.
+    pub(crate) sized_delta: std::collections::HashSet<Oid>,
+}
+
 async fn collect_objects_bfs(
     odb: &ObjectDatabase,
     roots: impl IntoIterator<Item = Oid>,
     stop_at: &std::collections::HashSet<Oid>,
-) -> Result<Vec<Oid>, CollectError> {
+    skip_large_except: Option<&std::collections::HashSet<Oid>>,
+) -> Result<Collected, CollectError> {
     use futures::stream::StreamExt;
 
     let mut visited = std::collections::HashSet::new();
     let mut collected: Vec<Oid> = Vec::new();
+    let mut chunked_set = std::collections::HashSet::new();
+    let mut sized_delta_set = std::collections::HashSet::new();
     let mut frontier: Vec<Oid> = Vec::new();
 
     for oid in roots {
@@ -1164,15 +1181,37 @@ async fn collect_objects_bfs(
     while !frontier.is_empty() {
         let batch: Vec<Oid> = frontier.split_off(0);
 
-        // Probe + read each oid concurrently. is_chunked + read for chunked
-        // blobs is short-circuited because chunked manifests don't recurse.
+        // Probe + read each oid concurrently. A chunked blob is caught by
+        // the manifest probe and never read (it doesn't recurse).
+        //
+        // With `skip_large_except` (#154, the `large` filter) a large blob is
+        // not read at all: `read_unless_large` answers `None` for a chunked
+        // blob or a sized difference, and only then does `is_chunked` tell
+        // the two apart, so an ordinary object costs no extra probe. The set
+        // holds the client's want roots, which go in the pack whole anyway:
+        // those are read whole here, as everything is without the filter, so
+        // a damaged one is refused up front with its id rather than part-way
+        // through the pack stream.
         let mut probe_stream = futures::stream::iter(batch.into_iter().map(|oid| async move {
-            let chunked = odb.is_chunked(&oid).await.unwrap_or(false);
-            if chunked {
-                (oid, true, None)
+            let skip_large = skip_large_except.is_some_and(|whole| !whole.contains(&oid));
+            if skip_large {
+                match odb.read_unless_large(&oid).await {
+                    Ok(Some(data)) => (oid, Probed::Read(data)),
+                    Ok(None) if odb.is_chunked(&oid).await.unwrap_or(false) => {
+                        (oid, Probed::Chunked)
+                    }
+                    // A failed `is_chunked` lands here too. Harmless: only a
+                    // non-root takes this path, and both labels leave it out.
+                    Ok(None) => (oid, Probed::SizedDelta),
+                    Err(_) => (oid, Probed::Unreadable),
+                }
+            } else if odb.is_chunked(&oid).await.unwrap_or(false) {
+                (oid, Probed::Chunked)
             } else {
-                let read = odb.read(&oid).await.ok();
-                (oid, false, read)
+                match odb.read(&oid).await {
+                    Ok(data) => (oid, Probed::Read(data)),
+                    Err(_) => (oid, Probed::Unreadable),
+                }
             }
         }))
         .buffer_unordered(parallelism);
@@ -1180,19 +1219,25 @@ async fn collect_objects_bfs(
         // Re-collect results so output order is deterministic-ish (stable
         // wrt the order they entered the frontier — for a clone we sort
         // before pack generation anyway, so out-of-order completion is fine).
-        let mut batch_results: Vec<(Oid, bool, Option<Vec<u8>>)> = Vec::new();
+        let mut batch_results: Vec<(Oid, Probed)> = Vec::new();
         while let Some(item) = probe_stream.next().await {
             batch_results.push(item);
         }
 
-        for (oid, chunked, read) in batch_results {
-            if chunked {
-                collected.push(oid);
-                continue;
-            }
-            let obj_data = match read {
-                Some(d) => d,
-                None => {
+        for (oid, probed) in batch_results {
+            let obj_data = match probed {
+                Probed::Chunked => {
+                    collected.push(oid);
+                    chunked_set.insert(oid);
+                    continue;
+                }
+                Probed::SizedDelta => {
+                    collected.push(oid);
+                    sized_delta_set.insert(oid);
+                    continue;
+                }
+                Probed::Read(d) => d,
+                Probed::Unreadable => {
                     // The client asked for this closure. Dropping an
                     // unreadable object here removed it from the pack *and*
                     // abandoned its entire subtree, then answered 200 — the
@@ -1246,7 +1291,19 @@ async fn collect_objects_bfs(
         }
     }
 
-    Ok(collected)
+    Ok(Collected {
+        objects: collected,
+        chunked: chunked_set,
+        sized_delta: sized_delta_set,
+    })
+}
+
+/// One walk probe's answer (see `collect_objects_bfs`).
+enum Probed {
+    Chunked,
+    SizedDelta,
+    Read(Vec<u8>),
+    Unreadable,
 }
 
 /// Helper function to detect object type from raw object data

@@ -23,6 +23,22 @@ pub struct RefsResponse {
     pub capabilities: Vec<String>,
 }
 
+/// Capability a server advertises in `GET /info/refs` when it accepts
+/// [`WantRequest::filter`] (#154, partial clone). A client sends a filter
+/// only to a server that lists this; an older server would ignore the field
+/// and send everything.
+pub const CAPABILITY_PARTIAL: &str = "partial-v1";
+
+/// The one filter `partial-v1` defines: leave out every large blob (stored
+/// in chunks, or as a difference whose size is recorded) that the client did
+/// not name as a want. Commits, trees, tags and small blobs are always sent.
+///
+/// Only an object id in `want` itself counts as named: a large blob reached
+/// through a tag, a commit or a tree is left out like any other, and the
+/// client asks for it by its own id when it needs it. The server does not
+/// read a left-out blob at all.
+pub const FILTER_LARGE: &str = "large";
+
 /// Request for POST /objects/want
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct WantRequest {
@@ -30,6 +46,13 @@ pub struct WantRequest {
     pub want: Vec<String>,
     /// Object IDs the client already has (for delta compression)
     pub have: Vec<String>,
+    /// Optional object filter (#154). `None` asks for everything, which is
+    /// the only behaviour a server without [`CAPABILITY_PARTIAL`] has; the
+    /// field is omitted from the JSON then, so the frozen `api-v1` shape is
+    /// unchanged. [`FILTER_LARGE`] is the only value defined; a server that
+    /// knows the capability refuses any other with 400.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
 }
 
 /// Response from POST /objects/want
@@ -164,6 +187,7 @@ mod tests {
         let request = WantRequest {
             want: vec!["abc123".to_string()],
             have: vec!["def456".to_string()],
+            filter: None,
         };
 
         let json = serde_json::to_string(&request).unwrap();

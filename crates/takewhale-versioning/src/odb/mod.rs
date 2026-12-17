@@ -30,6 +30,15 @@ pub const MAX_OBJECT_SIZE: u64 = 16 * 1024 * 1024 * 1024;
 /// so caching them wastes memory without improving hit rate.
 const MAX_CACHEABLE_OBJECT_SIZE: usize = 10 * 1024 * 1024;
 
+/// #154: a cached object at least this big is checked for being a large blob
+/// before `read_unless_large` serves it from the cache. Chunked blobs, and the
+/// sized differences made from them, are at least 1 MiB when written by this
+/// crate, so this leaves the cache hit free for commits, trees and small
+/// blobs. The server does not enforce that floor on a manifest a client
+/// uploads; a cached copy of a smaller one is served whole, which costs bytes
+/// in a filtered pack but never gives a wrong object.
+const LARGE_BLOB_PROBE_ON_CACHE_HIT: usize = 64 * 1024;
+
 /// Default maximum total cache size in bytes (512 MB).
 /// Uses Moka's weigher to bound by total byte size instead of entry count.
 const DEFAULT_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;

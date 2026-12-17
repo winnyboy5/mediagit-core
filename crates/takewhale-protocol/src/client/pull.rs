@@ -422,7 +422,11 @@ impl ProtocolClient {
         let want_url = format!("{}/objects/want", self.base_url);
         tracing::debug!("POST {}", want_url);
 
-        let want_req = WantRequest { want, have };
+        let want_req = WantRequest {
+            want,
+            have,
+            filter: None,
+        };
 
         // idempotent: a repeat mints a fresh request_id and orphans a want entry; until a later
         // insert sweeps it, admin delete_repo answers 409 repo_busy (server state.rs mentions_repo has no expiry check).
@@ -513,6 +517,26 @@ impl ProtocolClient {
         want: Vec<String>,
         have: Vec<String>,
     ) -> Result<Vec<Oid>> {
+        self.download_pack_streaming_filtered(odb, want, have, None)
+            .await
+    }
+
+    /// [`Self::download_pack_streaming`] with an object filter (#154).
+    ///
+    /// `filter` is sent as [`WantRequest::filter`]; pass `Some` only to a
+    /// server that advertises [`crate::CAPABILITY_PARTIAL`], since an older
+    /// server ignores the field and sends everything. With
+    /// [`crate::FILTER_LARGE`] the pack holds no large blob the caller did
+    /// not name in `want`: the returned list holds only the chunked blobs
+    /// named in `want`, and a named blob stored as a sized difference comes
+    /// inside the pack.
+    pub async fn download_pack_streaming_filtered(
+        &self,
+        odb: &ObjectDatabase,
+        want: Vec<String>,
+        have: Vec<String>,
+        filter: Option<&str>,
+    ) -> Result<Vec<Oid>> {
         // OP-2: bound the whole exchange, not just the initial requests. The
         // hang that mattered was mid-stream — a backend that answers the GET
         // and then stops sending leaves `next_object()` awaiting forever.
@@ -520,7 +544,7 @@ impl ProtocolClient {
         // loop, for the cost of one indirection.
         super::with_pull_deadline(
             "download",
-            self.download_pack_streaming_inner(odb, want, have),
+            self.download_pack_streaming_inner(odb, want, have, filter.map(str::to_owned)),
         )
         .await
     }
@@ -530,6 +554,7 @@ impl ProtocolClient {
         odb: &ObjectDatabase,
         want: Vec<String>,
         have: Vec<String>,
+        filter: Option<String>,
     ) -> Result<Vec<Oid>> {
         // Send want request
         let want_url = format!("{}/objects/want", self.base_url);
@@ -539,7 +564,7 @@ impl ProtocolClient {
         // request.
         let requested: Vec<String> = want.clone();
         let declared_have: std::collections::HashSet<String> = have.iter().cloned().collect();
-        let want_req = WantRequest { want, have };
+        let want_req = WantRequest { want, have, filter };
 
         // idempotent: a repeat mints a fresh request_id and orphans a want entry; until a later
         // insert sweeps it, admin delete_repo answers 409 repo_busy (server state.rs mentions_repo has no expiry check).

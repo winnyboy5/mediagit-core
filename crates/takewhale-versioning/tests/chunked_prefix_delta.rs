@@ -531,3 +531,32 @@ async fn second_converter_leaves_a_finished_pair_alone() {
     assert_all_read_back(&inner, &oids).await;
     assert_fsck_clean(&inner, "after interleave").await;
 }
+
+/// #154 review: `read_unless_large` must answer `None` for a sized
+/// difference even when a whole copy sits in the memory cache, so a filtered
+/// pack does not depend on what the server happened to read earlier. A small
+/// cached object is still served from the cache.
+#[tokio::test]
+async fn read_unless_large_ignores_a_cached_copy_of_a_large_blob() {
+    let storage = Arc::new(MockBackend::new());
+    let odb = new_odb(storage.clone());
+    let oids = write_versions(&odb, 2).await;
+    odb.store_chunked_as_prefix_delta(&oids[0], &oids[1], 1, u64::MAX)
+        .await
+        .unwrap()
+        .expect("converted");
+
+    // A whole read puts the 2 MiB version in the cache (limit 10 MiB).
+    assert_eq!(odb.read(&oids[0]).await.unwrap(), version(0));
+    assert!(
+        odb.read_unless_large(&oids[0]).await.unwrap().is_none(),
+        "a cached sized difference is still large"
+    );
+
+    let small = odb.write(ObjectType::Blob, b"small").await.unwrap();
+    assert_eq!(odb.read(&small).await.unwrap(), b"small");
+    assert_eq!(
+        odb.read_unless_large(&small).await.unwrap().as_deref(),
+        Some(&b"small"[..])
+    );
+}

@@ -157,6 +157,7 @@ fn test_want_request() {
     let request = WantRequest {
         want: vec!["abc123".to_string(), "def456".to_string()],
         have: vec!["ghi789".to_string()],
+        filter: None,
     };
 
     let json = serde_json::to_string(&request).expect("Failed to serialize");

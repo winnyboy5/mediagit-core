@@ -81,9 +81,25 @@ fn want_negotiation_shape_is_frozen() {
         &WantRequest {
             want: vec!["aa".repeat(32)],
             have: vec![],
+            filter: None,
         },
         r#"{"want":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"have":[]}"#,
     );
+
+    // #154: the optional filter is additive. It appears only when set, and a
+    // request without it still parses (an older client) with `filter: None`.
+    assert_frozen(
+        "WantRequest (filtered)",
+        &WantRequest {
+            want: vec!["aa".repeat(32)],
+            have: vec![],
+            filter: Some("large".to_string()),
+        },
+        r#"{"want":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"have":[],"filter":"large"}"#,
+    );
+    let old_client: WantRequest =
+        serde_json::from_str(r#"{"want":[],"have":[]}"#).expect("old request parses");
+    assert!(old_client.filter.is_none());
 
     assert_frozen(
         "WantResponse",

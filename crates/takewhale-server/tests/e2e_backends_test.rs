@@ -353,6 +353,7 @@ async fn test_local_backend_complete_flow() {
     let want_request = WantRequest {
         want: vec![oid.to_hex()],
         have: vec![],
+        filter: None,
     };
 
     let resp = client

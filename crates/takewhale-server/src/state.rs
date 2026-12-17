@@ -37,6 +37,10 @@ pub struct WantEntry {
     /// Objects the client claims to already have — used to prune the server's
     /// pack walk so fetches only ship the delta.
     pub have_list: Vec<String>,
+    /// Object filter the client asked for (#154): `None`, or
+    /// `takewhale_protocol::FILTER_LARGE`, already validated by
+    /// `request_objects`.
+    pub filter: Option<String>,
     pub created_at: Instant,
 }
 
@@ -76,6 +80,18 @@ impl WantCache {
         want_list: Vec<String>,
         have_list: Vec<String>,
     ) {
+        self.insert_filtered(request_id, repo, want_list, have_list, None);
+    }
+
+    /// [`Self::insert`] with the client's object filter (#154).
+    pub fn insert_filtered(
+        &mut self,
+        request_id: String,
+        repo: String,
+        want_list: Vec<String>,
+        have_list: Vec<String>,
+        filter: Option<String>,
+    ) {
         // Sweep expired entries first (TTL-based cleanup)
         let now = Instant::now();
         self.entries
@@ -99,6 +115,7 @@ impl WantCache {
                 repo,
                 want_list,
                 have_list,
+                filter,
                 created_at: Instant::now(),
             },
         );

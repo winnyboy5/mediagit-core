@@ -49,6 +49,21 @@ route simply does not call it.
 | GET | `/:repo/objects/pack` | `repo:read` | Download negotiated pack (requires `X-Request-ID` header) |
 | POST | `/:repo/objects/pack` | `repo:write` | Upload a streaming pack file |
 
+**Partial downloads (`partial-v1`).** A server that lists `partial-v1` in the
+`capabilities` of `GET /:repo/info/refs` accepts an optional `filter` in the
+`POST /:repo/objects/want` body:
+
+```json
+{"want": ["<oid>"], "have": [], "filter": "large"}
+```
+
+With `"large"`, the pack and the `X-Chunked-Objects` header leave out every
+large blob (stored in chunks, or as a difference whose size is recorded) whose
+id is not itself in `want`. Commits, trees, tags and small blobs are always
+sent, and the server does not read a left-out blob. To get one later, send its
+id in `want`. Any other `filter` value is refused with `400 Bad Request`;
+leaving the field out gives the full pack.
+
 ### Repository — Chunk Transfer
 
 | Method | Path | Auth | Description |

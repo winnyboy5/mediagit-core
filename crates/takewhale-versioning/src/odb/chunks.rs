@@ -2904,6 +2904,17 @@ impl ObjectDatabase {
 
         // Check cache first
         if let Some(cached) = self.cache.get(oid).await {
+            // #154: a whole copy of a large blob in the cache is still a
+            // large blob, or `read_unless_large` would answer by what was read
+            // earlier. Only a big cached copy is probed: chunked blobs, and the
+            // sized differences made from them, are at least 1 MiB, so commits,
+            // trees and small blobs keep their free cache hit.
+            if refuse_large
+                && cached.len() >= LARGE_BLOB_PROBE_ON_CACHE_HIT
+                && self.is_large_blob(oid).await?
+            {
+                return Ok(None);
+            }
             debug!(oid = %oid, "Cache hit");
             let mut metrics = self.metrics.write().await;
             metrics.record_cache_hit();

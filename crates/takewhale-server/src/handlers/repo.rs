@@ -94,7 +94,14 @@ pub async fn get_refs(
     // understand" from "this server is newer than me". Additive changes keep
     // this token; anything that removes, renames or retypes a field must
     // introduce `api-v2` rather than redefine v1 under clients' feet.
-    let mut capabilities = vec!["pack-v1".to_string(), "api-v1".to_string()];
+    //
+    // `partial-v1` (#154): `POST /objects/want` takes an optional `filter`,
+    // and `large` leaves large blobs the client did not name out of the pack.
+    let mut capabilities = vec![
+        "pack-v1".to_string(),
+        "api-v1".to_string(),
+        takewhale_protocol::CAPABILITY_PARTIAL.to_string(),
+    ];
 
     // Advertise the repo's CDC seed (if any) so clones inherit matching chunk
     // boundaries. Omitted entirely when the seed is 0 (legacy repos / repos
@@ -366,6 +373,9 @@ async fn download_pack_inner(
     };
     let want_list = want_entry.want_list;
     let have_list = want_entry.have_list;
+    // #154: with the `large` filter, large blobs (chunked, or a sized
+    // difference) are left out unless the client named them as a want.
+    let filter_large = want_entry.filter.as_deref() == Some(takewhale_protocol::FILTER_LARGE);
 
     let repo_path = state.repos_dir.join(&repo);
     if !repo_path.exists() {
@@ -453,8 +463,21 @@ async fn download_pack_inner(
         .iter()
         .map(|s| Oid::from_hex(s).map_err(|_| StatusCode::BAD_REQUEST))
         .collect::<Result<_, _>>()?;
-    let objects_to_pack = match collect_objects_bfs(&odb, want_oids, &stop_at).await {
-        Ok(objects) => objects,
+    // Only the filter needs the roots after the walk; it is O(wants).
+    let want_roots: std::collections::HashSet<Oid> = if filter_large {
+        want_oids.iter().copied().collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let collected = match collect_objects_bfs(
+        &odb,
+        want_oids,
+        &stop_at,
+        filter_large.then_some(&want_roots),
+    )
+    .await
+    {
+        Ok(collected) => collected,
         Err(e) => {
             // Answer with a body rather than a bare 500: an incomplete closure
             // is an operator-actionable condition, and a status code alone
@@ -471,6 +494,7 @@ async fn download_pack_inner(
         }
     };
 
+    let objects_to_pack = collected.objects;
     tracing::info!(
         "Collecting {} objects for pack (from {} requested, {} pruned via have)",
         objects_to_pack.len(),
@@ -478,47 +502,39 @@ async fn download_pack_inner(
         stop_at.len()
     );
 
-    // Filter out chunked objects — they'll be transferred separately.
-    // Also prune any chunked OIDs the client already has (in stop_at)
-    // to avoid unnecessary manifest download requests.
+    // Chunked blobs are transferred separately (`X-Chunked-Objects`); the
+    // rest go in the pack. The walk already probed every object (one backend
+    // HEAD each on cloud storage), so this only buckets its answers.
     //
-    // Probe `is_chunked` in parallel: each probe is one backend HEAD on cloud
-    // storage, and the sequential version made pack generation O(N × RTT).
-    use futures::stream::StreamExt;
-    let probes = futures::stream::iter(objects_to_pack.iter().copied())
-        .map(|oid| {
-            let odb_ref = &odb;
-            async move {
-                let chunked = odb_ref.is_chunked(&oid).await.unwrap_or(false);
-                (oid, chunked)
-            }
-        })
-        .buffer_unordered(8)
-        .collect::<Vec<(Oid, bool)>>()
-        .await;
-
+    // With the `large` filter (#154), a chunked blob or a sized difference
+    // that the client did not name as a want is left out of both. The walk
+    // never collects anything in `stop_at`, so no have-pruning is needed here.
     let mut chunked_objects: Vec<String> = Vec::new();
     let mut non_chunked_objects: Vec<Oid> = Vec::new();
-    // Re-bucket in original order for deterministic pack output.
-    let probe_lookup: std::collections::HashMap<Oid, bool> = probes.into_iter().collect();
+    let mut filtered_out = 0usize;
     for oid in &objects_to_pack {
-        let chunked = probe_lookup.get(oid).copied().unwrap_or(false);
+        let chunked = collected.chunked.contains(oid);
+        if filter_large
+            && (chunked || collected.sized_delta.contains(oid))
+            && !want_roots.contains(oid)
+        {
+            tracing::debug!(oid = %oid, "Large blob left out by the partial filter");
+            filtered_out += 1;
+            continue;
+        }
         if chunked {
-            if !stop_at.contains(oid) {
-                tracing::debug!(oid = %oid, "Chunked blob — separate transfer");
-                chunked_objects.push(oid.to_hex());
-            } else {
-                tracing::debug!(oid = %oid, "Chunked blob already on client — skipping");
-            }
+            tracing::debug!(oid = %oid, "Chunked blob — separate transfer");
+            chunked_objects.push(oid.to_hex());
         } else {
             non_chunked_objects.push(*oid);
         }
     }
 
     tracing::info!(
-        "Generating pack ({} objects, {} chunked)",
+        "Generating pack ({} objects, {} chunked, {} left out by filter)",
         non_chunked_objects.len(),
-        chunked_objects.len()
+        chunked_objects.len(),
+        filtered_out
     );
 
     // Use streaming pack generation for O(64KB) memory instead of O(pack_size)
@@ -619,6 +635,16 @@ pub async fn request_objects(
         &repo,
     )?;
 
+    // #154: `large` is the only filter `partial-v1` defines. Anything else is
+    // refused rather than ignored, so a client never takes a full pack for
+    // the filtered one it asked for (or the other way round).
+    if let Some(filter) = want_req.filter.as_deref()
+        && filter != takewhale_protocol::FILTER_LARGE
+    {
+        tracing::warn!("Unknown object filter in POST /{}/objects/want", repo);
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
     // Generate unique request ID to prevent race conditions between concurrent clients
     let request_id = crate::state::generate_request_id();
 
@@ -628,7 +654,13 @@ pub async fn request_objects(
     // clone-equivalent full pack.
     {
         let mut want_cache = state.want_cache.lock().await;
-        want_cache.insert(request_id.clone(), repo, want_req.want, want_req.have);
+        want_cache.insert_filtered(
+            request_id.clone(),
+            repo,
+            want_req.want,
+            want_req.have,
+            want_req.filter,
+        );
     }
 
     Ok(Json(WantResponse { request_id }))
