@@ -196,3 +196,49 @@ async fn credentials_do_not_replace_an_identity_but_force_unlock_needs_none() {
         .success();
     assert!(!locked_paths(p).contains("hero.psd"));
 }
+
+/// Re-review #129: a plain unlock (no `--force`) sends the owner for the
+/// server's owner check, so with no identity it refuses with `author_missing`
+/// instead of sending nothing or a guessed name. The lock stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unlock_without_force_refuses_without_an_identity() {
+    let repos = TempDir::new().unwrap();
+    let base = start_test_server(repos.path().to_path_buf()).await;
+    fs::create_dir_all(repos.path().join("locks-repo")).unwrap();
+    let work = TempDir::new().unwrap();
+    let p = work.path();
+    takewhale(p, "alice")
+        .args(["init", "-q"])
+        .assert()
+        .success();
+    takewhale(p, "alice")
+        .args(["remote", "add", "origin", &format!("{base}/locks-repo")])
+        .assert()
+        .success();
+    takewhale(p, "alice")
+        .args(["lock", "create", "hero.psd"])
+        .assert()
+        .success();
+
+    let home = TempDir::new().unwrap();
+    let mut c = takewhale(p, "x");
+    c.env_remove("TAKEWHALE_AUTHOR_NAME")
+        .env_remove("TAKEWHALE_AUTHOR_EMAIL")
+        .env_remove("TAKEWHALE_TOKEN")
+        .env_remove("TAKEWHALE_API_KEY")
+        .env("TAKEWHALE_NO_KEYRING", "1")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env("USER", "alice")
+        .env("USERNAME", "alice");
+    let out = c
+        .args(["lock", "unlock", "hero.psd"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let t = String::from_utf8_lossy(&out);
+    assert!(t.contains("author identity is not configured"), "{t}");
+    assert!(locked_paths(p).contains("hero.psd"));
+}

@@ -421,3 +421,211 @@ fn relative_or_empty_home_is_ignored() {
         .assert()
         .failure();
 }
+
+/// Re-review #129: env is resolved per field too. Name from the env, email from
+/// the user config (nothing in the repo config), combine into one identity.
+#[test]
+fn env_name_and_user_config_email_combine_per_field() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    cmd(h, d)
+        .args(["config", "set", "--global", "author.email", "global@x.io"])
+        .assert()
+        .success();
+    stage(h, d, "a.txt");
+    cmd(h, d)
+        .env("TAKEWHALE_AUTHOR_NAME", "Env N")
+        .args(["commit", "-m", "a"])
+        .assert()
+        .success();
+    let log = log_text(h, d);
+    assert!(
+        log.contains("Env N") && log.contains("global@x.io"),
+        "{log}"
+    );
+}
+
+/// Re-review #129: a blank env value is "unset", not an empty name; the next
+/// source (here the user config) supplies the field.
+#[test]
+fn blank_env_value_falls_through_to_the_next_source() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    set_global(h, d, "Global P", "global@x.io");
+    stage(h, d, "a.txt");
+    cmd(h, d)
+        .env("TAKEWHALE_AUTHOR_NAME", "   ")
+        .args(["commit", "-m", "a"])
+        .assert()
+        .success();
+    let log = log_text(h, d);
+    assert!(log.contains("Global P"), "{log}");
+}
+
+/// Re-review #129: `tag --tagger` wins for the name only; the email still comes
+/// from the shared resolver (user config here).
+#[test]
+fn tag_tagger_flag_combines_with_configured_email() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    set_global(h, d, "Global P", "global@x.io");
+    stage(h, d, "a.txt");
+    cmd(h, d).args(["commit", "-m", "a"]).assert().success();
+    cmd(h, d)
+        .args(["tag", "create", "v1", "-m", "rel", "--tagger", "Flag T"])
+        .assert()
+        .success();
+    let out = cmd(h, d)
+        .args(["tag", "show", "v1"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let t = String::from_utf8_lossy(&out);
+    assert!(
+        t.contains("Flag T") && t.contains("global@x.io") && !t.contains("Global P"),
+        "{t}"
+    );
+}
+
+fn no_identity_error(o: &[u8]) {
+    let t = String::from_utf8_lossy(o);
+    assert!(t.contains("author identity is not configured"), "{t}");
+    assert!(!t.contains("someone"), "{t}");
+}
+
+/// Re-review #129: the other two merge-commit paths (fast-forward `--squash`
+/// and `merge --continue` after a conflict) refuse without an identity too,
+/// leave the branch where it was, and use the user-wide identity once set.
+#[test]
+fn squash_and_continue_merges_refuse_without_identity() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    let id = |c: Command| with_env_id(c);
+    let head = |h: &Path, d: &Path| {
+        let o = cmd(h, d)
+            .args(["log", "-n", "1"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8_lossy(&o).into_owned()
+    };
+
+    fs::write(d.join("same.txt"), "base\n").unwrap();
+    cmd(h, d).args(["add", "same.txt"]).assert().success();
+    id(cmd(h, d))
+        .args(["commit", "-m", "base"])
+        .assert()
+        .success();
+    for b in ["ffb", "side"] {
+        id(cmd(h, d))
+            .args(["branch", "create", b])
+            .assert()
+            .success();
+    }
+
+    // ffb gets one commit ahead of main: a squash merge of it is FF-eligible.
+    id(cmd(h, d))
+        .args(["branch", "switch", "ffb"])
+        .assert()
+        .success();
+    stage(h, d, "ff.txt");
+    id(cmd(h, d))
+        .args(["commit", "-m", "ff"])
+        .assert()
+        .success();
+
+    // side changes same.txt one way ...
+    id(cmd(h, d))
+        .args(["branch", "switch", "side"])
+        .assert()
+        .success();
+    fs::write(d.join("same.txt"), "side\n").unwrap();
+    cmd(h, d).args(["add", "same.txt"]).assert().success();
+    id(cmd(h, d))
+        .args(["commit", "-m", "side"])
+        .assert()
+        .success();
+    id(cmd(h, d))
+        .args(["branch", "switch", "refs/heads/main"])
+        .assert()
+        .success();
+
+    // 1. squash (FF path) without identity
+    let before = head(h, d);
+    let o = cmd(h, d)
+        .args(["merge", "--squash", "ffb"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    no_identity_error(&o);
+    assert_eq!(head(h, d), before, "squash moved HEAD without an identity");
+
+    // ... main changes same.txt the other way, merge stops on the conflict
+    fs::write(d.join("same.txt"), "main\n").unwrap();
+    cmd(h, d).args(["add", "same.txt"]).assert().success();
+    id(cmd(h, d))
+        .args(["commit", "-m", "main"])
+        .assert()
+        .success();
+    let _ = id(cmd(h, d)).args(["merge", "side"]).assert();
+    assert!(
+        d.join(".takewhale/MERGE_HEAD").exists(),
+        "expected a merge stopped on a conflict"
+    );
+    fs::write(d.join("same.txt"), "resolved\n").unwrap();
+    cmd(h, d).args(["add", "same.txt"]).assert().success();
+
+    // 2. merge --continue without identity
+    let before = head(h, d);
+    let o = cmd(h, d)
+        .args(["merge", "--continue"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    no_identity_error(&o);
+    assert_eq!(
+        head(h, d),
+        before,
+        "--continue committed without an identity"
+    );
+
+    // the user-wide identity unblocks it and authors the merge commit
+    set_global(h, d, "Global P", "global@x.io");
+    cmd(h, d).args(["merge", "--continue"]).assert().success();
+    assert!(head(h, d).contains("Global P"), "{}", head(h, d));
+}
+
+/// Re-review #128: `--global` refuses keys that are real repo keys too (not only
+/// unknown ones), so no storage setting or remote secret lands in the user file.
+#[test]
+fn global_refuses_real_repo_keys() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    for (key, val) in [
+        ("storage.sync", "true"),
+        ("remotes.origin.url", "http://example.invalid/r"),
+    ] {
+        let out = cmd(h, d)
+            .args(["--machine", "config", "set", "--global", key, val])
+            .assert()
+            .failure()
+            .get_output()
+            .stdout
+            .clone();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(v["error"]["code"], "invalid_args", "{key}: {v}");
+        cmd(h, d)
+            .args(["config", "get", "--global", key])
+            .assert()
+            .failure();
+    }
+    assert!(!h.join(".takewhaleconfig").exists());
+}
