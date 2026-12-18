@@ -598,3 +598,49 @@ fn test_tag_verify_annotated_tag() {
         .assert()
         .success();
 }
+
+// ============================================================================
+// Signing key lookup (#157)
+// ============================================================================
+
+/// #157: with `TAKEWHALE_SIGN=1` and no `TAKEWHALE_SIGN_KEY`, the key is
+/// `~/.ssh/id_ed25519`. An empty or relative HOME is no home: the tag must
+/// fail instead of signing with a key planted under the working folder
+/// (`./.ssh/id_ed25519` or `./rel/.ssh/id_ed25519`), which could be a repository.
+#[test]
+fn signing_ignores_an_empty_or_relative_home() {
+    use ssh_key::{Algorithm, PrivateKey, rand_core::OsRng};
+    let temp_dir = TempDir::new().unwrap();
+    let dir = temp_dir.path();
+    init_repo(dir);
+    add_and_commit(dir, "file.txt", "Content", "Initial commit");
+
+    let pem = PrivateKey::random(&mut OsRng, Algorithm::Ed25519)
+        .unwrap()
+        .to_openssh(ssh_key::LineEnding::LF)
+        .unwrap();
+    for planted in [dir.join(".ssh"), dir.join("rel").join(".ssh")] {
+        fs::create_dir_all(&planted).unwrap();
+        fs::write(planted.join("id_ed25519"), pem.as_bytes()).unwrap();
+    }
+
+    for (i, home) in ["", "rel"].into_iter().enumerate() {
+        let name = format!("v{i}");
+        takewhale()
+            .args(["tag", "create", &name, "-a", "-m", "signed?"])
+            .env("TAKEWHALE_SIGN", "1")
+            .env_remove("TAKEWHALE_SIGN_KEY")
+            .env("HOME", home)
+            .env_remove("USERPROFILE")
+            .current_dir(dir)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("home directory"));
+        takewhale()
+            .args(["tag", "list"])
+            .current_dir(dir)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(&name).not());
+    }
+}
