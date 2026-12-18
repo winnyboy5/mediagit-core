@@ -3432,6 +3432,46 @@ mod complete_pack_content_verification_tests {
         }
     }
 
+    /// #118: the wait above gives up on its own after 10 s of wall clock: not
+    /// earlier (a 2 s or loop-count budget flaked under full-suite load) and not
+    /// never (a verifier that never clears the set must fail, not hang).
+    #[tokio::test]
+    async fn pack_verified_wait_gives_up_after_ten_wall_clock_seconds() {
+        let repo = "test-repo".to_string();
+        let (_tmp, state, _repo_path) = setup(&repo).await;
+        state
+            .unverified_packs
+            .write()
+            .await
+            .entry(repo.clone())
+            .or_default()
+            .insert("never-verified".to_string());
+
+        let start = std::time::Instant::now();
+        let waiter = tokio::spawn({
+            let state = Arc::clone(&state);
+            async move { wait_until_pack_verified(&state, &repo, "never-verified").await }
+        });
+        let joined = tokio::time::timeout(std::time::Duration::from_secs(30), waiter)
+            .await
+            .expect("the wait must give up on its own instead of hanging");
+        let elapsed = start.elapsed();
+
+        let panic = joined
+            .expect_err("a pack that never verifies must fail the wait")
+            .into_panic();
+        let msg = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        assert!(msg.contains("within 10s"), "unexpected panic: {msg:?}");
+        assert!(
+            elapsed >= std::time::Duration::from_secs(10),
+            "the wait gave up after {elapsed:?}, before its 10 s deadline"
+        );
+    }
+
     /// PAC design: `complete_pack` must return before verification has run —
     /// this is what earns back push throughput. Immediately after it returns,
     /// the pack must already be durably marked unverified: the `.pending`
