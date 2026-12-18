@@ -666,3 +666,33 @@ fn tag_blank_tagger_or_email_flag_is_not_recorded() {
         );
     }
 }
+
+/// Re-review #128: the user config has one size limit. A file between the
+/// identity lookup's 64 KiB and the config command's 1 MiB must not be shown
+/// by `config get --global` yet ignored by `commit` (whose error then tells
+/// the user to run `config set --global`, which cannot fix it).
+#[test]
+fn user_config_size_limit_agrees_between_config_and_commit() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    let mut text = String::from("[author]\nname = \"Big P\"\nemail = \"big@x.io\"\n");
+    text.push_str(&"# padding\n".repeat(10_000)); // ~100 KiB
+    fs::write(h.join(".takewhaleconfig"), text).unwrap();
+    let get_ok = cmd(h, d)
+        .args(["config", "get", "--global", "author.name"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    stage(h, d, "a.txt");
+    let commit_ok = cmd(h, d)
+        .args(["commit", "-m", "a"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert_eq!(
+        get_ok, commit_ok,
+        "config get --global succeeded={get_ok} but commit succeeded={commit_ok}"
+    );
+}

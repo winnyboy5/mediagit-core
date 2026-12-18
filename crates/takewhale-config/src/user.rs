@@ -30,26 +30,38 @@ pub fn load_user_author() -> AuthorConfig {
 /// The user config holds two short strings; anything bigger is not one.
 pub const MAX_USER_CONFIG_BYTES: u64 = 64 * 1024;
 
+/// Repo config files are a few KiB; anything over this is not one.
+pub const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+
 /// Read a small config file with a bound. Only a regular file is read (a
-/// FIFO would block every command that resolves an identity), and a file
-/// over `limit` bytes is an `InvalidData` error rather than loaded whole.
-/// A missing file is `NotFound`, as from `std::fs`.
+/// FIFO would block every command that reads it); a file over `limit` bytes
+/// is an `InvalidData` error rather than loaded whole. A config switched off
+/// by linking it to `/dev/null` reads as empty. A missing file is
+/// `NotFound`, as from `std::fs`.
 pub fn read_bounded(path: &Path, limit: u64) -> std::io::Result<String> {
     use std::io::{Error, ErrorKind, Read};
     if !std::fs::metadata(path)?.is_file() {
-        return Err(Error::new(ErrorKind::InvalidData, "not a regular file"));
+        if std::fs::canonicalize(path).is_ok_and(|p| p == Path::new("/dev/null")) {
+            return Ok(String::new());
+        }
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "not a regular file (a FIFO, device or folder); replace it with a regular file",
+        ));
     }
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     std::fs::File::open(path)?
         .take(limit + 1)
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > limit {
+        .read_to_end(&mut bytes)?;
+    // Check the size before decoding: a cut at `limit + 1` can split a
+    // multi-byte character.
+    if bytes.len() as u64 > limit {
         return Err(Error::new(
             ErrorKind::InvalidData,
             format!("larger than {limit} bytes"),
         ));
     }
-    Ok(text)
+    String::from_utf8(bytes).map_err(|e| Error::new(ErrorKind::InvalidData, e))
 }
 
 fn load_author_from(path: &Path) -> AuthorConfig {
@@ -130,5 +142,47 @@ mod tests {
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("reading a FIFO blocked");
         assert_eq!(got, AuthorConfig::default());
+    }
+
+    // Re-review #128: the regular-file check follows symlinks, so a config
+    // kept elsewhere (a dotfiles repo) and linked in is still read, while a
+    // link to a device such as /dev/zero is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_regular_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.toml");
+        std::fs::write(&real, "[author]\nname = \"A\"\nemail = \"a@x.io\"\n").unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(load_author_from(&link).name.as_deref(), Some("A"));
+        let dev = dir.path().join("dev.toml");
+        std::os::unix::fs::symlink("/dev/zero", &dev).unwrap();
+        assert!(read_bounded(&dev, MAX_USER_CONFIG_BYTES).is_err());
+    }
+
+    // A config switched off by linking it to /dev/null reads as empty, with
+    // no warning on every command.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_dev_null_reads_as_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("/dev/null", &link).unwrap();
+        assert_eq!(read_bounded(&link, MAX_USER_CONFIG_BYTES).unwrap(), "");
+    }
+
+    // Re-review #128: an oversized file is reported as oversized, even when
+    // the cut at `limit + 1` falls inside a multi-byte character (it was
+    // reported as "stream did not contain valid UTF-8").
+    #[test]
+    fn an_oversized_file_reports_its_size_not_a_utf8_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        let limit = 16;
+        // 2 + 2*n bytes: the cut at limit + 1 = 17 splits an `é`.
+        std::fs::write(&p, format!("##{}", "é".repeat(20))).unwrap();
+        let e = read_bounded(&p, limit).unwrap_err();
+        assert!(e.to_string().contains("larger than"), "{e}");
     }
 }

@@ -242,3 +242,41 @@ async fn unlock_without_force_refuses_without_an_identity() {
     assert!(t.contains("author identity is not configured"), "{t}");
     assert!(locked_paths(p).contains("hero.psd"));
 }
+
+/// Re-review #129: a blank or all-space `--owner` is unset, not an owner: the
+/// lock is recorded under the configured identity, never under "   ".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lock_create_blank_owner_falls_through_to_identity() {
+    let repos = TempDir::new().unwrap();
+    let base = start_test_server(repos.path().to_path_buf()).await;
+    fs::create_dir_all(repos.path().join("locks-repo")).unwrap();
+    let work = TempDir::new().unwrap();
+    let p = work.path();
+    takewhale(p, "alice")
+        .args(["init", "-q"])
+        .assert()
+        .success();
+    takewhale(p, "alice")
+        .args(["remote", "add", "origin", &format!("{base}/locks-repo")])
+        .assert()
+        .success();
+
+    for (file, owner) in [("a.psd", ""), ("b.psd", "   ")] {
+        takewhale(p, "alice")
+            .args(["lock", "create", file, "--owner", owner])
+            .assert()
+            .success();
+    }
+    let listed = locked_paths(p);
+    for file in ["a.psd", "b.psd"] {
+        let line = listed
+            .lines()
+            .find(|l| l.starts_with(file))
+            .unwrap_or_else(|| panic!("{file} not locked:\n{listed}"));
+        assert_eq!(
+            line.split('\t').nth(1),
+            Some("alice"),
+            "blank --owner was recorded as the owner: {line:?}"
+        );
+    }
+}

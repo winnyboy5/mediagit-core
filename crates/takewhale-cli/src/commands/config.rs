@@ -521,7 +521,7 @@ fn global_path() -> Result<std::path::PathBuf> {
 fn global_unset(key: &str) -> Result<()> {
     global_key(key)?;
     let path = global_path()?;
-    let mut doc = read_doc(&path)?;
+    let mut doc = read_global_doc(&path)?;
     let segs: Vec<String> = key.split('.').map(str::to_string).collect();
     remove_item(&mut doc, &segs);
     commit_doc(&path, &doc).with_context(|| format!("Failed to save {key}"))?;
@@ -541,7 +541,7 @@ fn global_unset(key: &str) -> Result<()> {
 
 /// `config list --global`: just the author keys.
 fn global_list() -> Result<()> {
-    let doc = read_doc(&global_path()?)?;
+    let doc = read_global_doc(&global_path()?)?;
     let entries: Vec<ConfigEntry> = GLOBAL_KEYS
         .iter()
         .map(|k| ConfigEntry {
@@ -567,7 +567,7 @@ fn global_command(action: &str, key: &str, set: Option<Option<&str>>) -> Result<
     global_key(key)?;
     let path = global_path()?;
     let (spec, segs) = lookup(key)?;
-    let mut doc = read_doc(&path)?;
+    let mut doc = read_global_doc(&path)?;
     let value = match set {
         None => read_value(&doc, &segs),
         Some(v) => {
@@ -742,11 +742,22 @@ fn shown_value(spec: &KeySpec, value: Option<String>) -> Option<String> {
     }
 }
 
-/// Config files are a few KiB; anything over this is not a config file.
-const MAX_CONFIG_DOC_BYTES: u64 = 1024 * 1024;
-
+/// Read a config document with the same bound as every other reader of it:
+/// the repo config's for `.takewhale/config.toml`, the user config's for
+/// `--global`, so `config get` never shows a file the rest ignores (#128).
 fn read_doc(path: &Path) -> Result<DocumentMut> {
-    let text = match takewhale_config::user::read_bounded(path, MAX_CONFIG_DOC_BYTES) {
+    read_doc_bounded(path, MAX_CONFIG_DOC_BYTES)
+}
+
+/// The repo config's bound, shared with `takewhale_config`'s loader.
+const MAX_CONFIG_DOC_BYTES: u64 = takewhale_config::user::MAX_CONFIG_FILE_BYTES;
+
+fn read_global_doc(path: &Path) -> Result<DocumentMut> {
+    read_doc_bounded(path, takewhale_config::user::MAX_USER_CONFIG_BYTES)
+}
+
+fn read_doc_bounded(path: &Path, limit: u64) -> Result<DocumentMut> {
+    let text = match takewhale_config::user::read_bounded(path, limit) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),

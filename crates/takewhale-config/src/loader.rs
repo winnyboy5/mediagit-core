@@ -36,7 +36,6 @@ use crate::error::{ConfigError, ConfigResult};
 use crate::schema::Config;
 use crate::validation::Validator;
 use std::path::Path;
-use tokio::fs;
 use tracing::debug;
 
 /// Configuration format
@@ -95,7 +94,14 @@ impl ConfigLoader {
             return Err(ConfigError::FileNotFound(path.to_path_buf()));
         }
 
-        let content = fs::read_to_string(path).await?;
+        // Bounded, regular files only: a FIFO here would hang every command
+        // and a huge file would be loaded whole (#128).
+        let owned = path.to_path_buf();
+        let content = tokio::task::spawn_blocking(move || {
+            crate::user::read_bounded(&owned, crate::user::MAX_CONFIG_FILE_BYTES)
+        })
+        .await
+        .map_err(std::io::Error::other)??;
         let format = ConfigFormat::from_path(path)?;
 
         debug!(
@@ -187,6 +193,39 @@ impl Default for ConfigLoader {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    // #128 follow-up: config.toml is read by nearly every command, so it is
+    // read with a bound. A FIFO in its place must not hang them, and an
+    // oversized file is refused rather than loaded whole.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn load_file_refuses_a_fifo_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&p)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(made, "mkfifo is needed for this test");
+        let r = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            ConfigLoader::new().load_file(&p),
+        )
+        .await
+        .expect("reading a FIFO config blocked");
+        assert!(r.is_err());
+    }
+
+    #[tokio::test]
+    async fn load_file_refuses_an_oversized_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("config.toml");
+        let pad = "# pad\n".repeat(crate::user::MAX_CONFIG_FILE_BYTES as usize / 6 + 1);
+        std::fs::write(&p, pad).unwrap();
+        let e = ConfigLoader::new().load_file(&p).await.unwrap_err();
+        assert!(e.to_string().contains("larger than"), "{e}");
+    }
 
     #[test]
     fn test_format_detection() {
