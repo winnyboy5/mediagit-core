@@ -742,8 +742,11 @@ fn shown_value(spec: &KeySpec, value: Option<String>) -> Option<String> {
     }
 }
 
+/// Config files are a few KiB; anything over this is not a config file.
+const MAX_CONFIG_DOC_BYTES: u64 = 1024 * 1024;
+
 fn read_doc(path: &Path) -> Result<DocumentMut> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match takewhale_config::user::read_bounded(path, MAX_CONFIG_DOC_BYTES) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
@@ -1089,6 +1092,44 @@ mod tests {
         set(&mut d, "author.name", "B").unwrap();
         commit_doc(&path, &d).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("\"B\""));
+    }
+
+    /// Config files are read with a bound: an oversized file or a FIFO in
+    /// its place is an error, not a whole-file load or a hang (#128).
+    #[test]
+    fn read_doc_refuses_oversized_files_and_fifos() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let big = tmp.path().join("big.toml");
+        std::fs::write(
+            &big,
+            "# pad\n".repeat(MAX_CONFIG_DOC_BYTES as usize / 6 + 1),
+        )
+        .unwrap();
+        assert!(read_doc(&big).is_err());
+        assert!(
+            read_doc(&tmp.path().join("missing.toml"))
+                .unwrap()
+                .is_empty()
+        );
+        #[cfg(unix)]
+        {
+            let fifo = tmp.path().join("fifo.toml");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if made {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(read_doc(&fifo).is_err());
+                });
+                assert!(
+                    rx.recv_timeout(std::time::Duration::from_secs(5))
+                        .expect("reading a FIFO blocked")
+                );
+            }
+        }
     }
 
     fn struct_fields(src: &str, name: &str) -> Vec<String> {
