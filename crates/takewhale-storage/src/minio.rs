@@ -758,7 +758,7 @@ impl MinIOBackend {
     }
 
     async fn put_wire(&self, wire_key: &str, data: &[u8], write_once: bool) -> Result<PutOutcome> {
-        if data.len() as u64 <= self.config.part_size {
+        if data.len() as u64 <= single_put_limit(self.config.part_size) {
             return self.put_simple(wire_key, data, write_once).await;
         }
         self.put_multipart(wire_key, data, write_once).await
@@ -814,17 +814,69 @@ impl MinIOBackend {
 
     /// Store a large object using multipart upload
     async fn put_multipart(&self, key: &str, data: &[u8], write_once: bool) -> Result<PutOutcome> {
+        self.put_multipart_from(key, data.len() as u64, PartSource::Slice(data), write_once)
+            .await
+    }
+
+    /// Store a file of `len` bytes with one PutObject whose body streams from
+    /// disk (#122): nothing the size of the file is held in memory, and each
+    /// retry re-opens the file.
+    async fn put_simple_file(&self, key: &str, src: &std::path::Path, len: u64) -> Result<()> {
+        let client = self.client.clone();
+        let bucket = self.config.bucket.clone();
+        let key = key.to_string();
+        let path = src.to_path_buf();
+        let stats = self.stats.clone();
+        self.with_retry(|| {
+            let (client, bucket, key, path, stats) = (
+                client.clone(),
+                bucket.clone(),
+                key.clone(),
+                path.clone(),
+                stats.clone(),
+            );
+            Box::pin(async move {
+                let body = aws_sdk_s3::primitives::ByteStream::from_path(&path)
+                    .await
+                    .map_err(|e| anyhow!("Failed to open {} for upload: {}", path.display(), e))?;
+                client
+                    .put_object()
+                    .bucket(&bucket)
+                    .key(&key)
+                    .content_length(len as i64)
+                    .body(body)
+                    .send()
+                    .await
+                    .map_err(|e| anyhow!("Failed to put object: {}", e))?;
+                stats.total_bytes_uploaded.fetch_add(len, Ordering::Relaxed);
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    /// Multipart upload of `total` bytes read part by part from `source`.
+    ///
+    /// Parts are read in order and only a few are in flight, so memory is
+    /// bounded by `part_size * max_concurrent_parts` whatever the object
+    /// size (#122); see `multipart_plan` for files over 10,000 parts. On any failure the upload is aborted
+    /// so its parts do not stay in the bucket.
+    async fn put_multipart_from(
+        &self,
+        key: &str,
+        total: u64,
+        mut source: PartSource<'_>,
+        write_once: bool,
+    ) -> Result<PutOutcome> {
         debug!(
             "Putting large object to MinIO (multipart): {} ({} bytes)",
-            key,
-            data.len()
+            key, total
         );
 
         let client = self.client.clone();
         let bucket = self.config.bucket.clone();
         let key_clone = key.to_string();
 
-        // Initiate multipart upload
         let multipart = client
             .create_multipart_upload()
             .bucket(&bucket)
@@ -832,159 +884,217 @@ impl MinIOBackend {
             .send()
             .await
             .map_err(|e| anyhow!("Failed to initiate multipart upload: {}", e))?;
-
         let upload_id = multipart
             .upload_id()
             .ok_or_else(|| anyhow!("No upload ID returned from MinIO"))?
             .to_string();
-
         debug!(
             "Initiated multipart upload for {}: {}",
             key_clone, upload_id
         );
 
-        // Upload parts concurrently
-        let mut part_handles = vec![];
-        let mut parts = vec![];
-        let part_size = self.config.part_size as usize;
-        let mut part_number = 1;
+        let (part_size, max_in_flight) = multipart_plan(
+            total,
+            self.config.part_size,
+            self.config.max_concurrent_parts,
+        );
+        // A JoinSet aborts its tasks when dropped, so a caller that gives up
+        // on this put (a timeout or a cancelled push) leaves no part uploads
+        // retrying in the background.
+        let mut in_flight: tokio::task::JoinSet<Result<(i32, String)>> =
+            tokio::task::JoinSet::new();
+        let mut parts: Vec<(i32, String)> = Vec::new();
 
-        // part_number feeds the S3 PartNumber (1-indexed); kept as an explicit
-        // counter for clarity in this multipart-upload hot path.
-        #[allow(clippy::explicit_counter_loop)]
-        for chunk in data.chunks(part_size) {
-            let client = client.clone();
-            let bucket = bucket.clone();
-            let key = key_clone.clone();
-            let upload_id = upload_id.clone();
-            let stats = self.stats.clone();
-            let chunk_data = chunk.to_vec();
-            let part_num = part_number;
-
-            let max_retries = self.config.max_retries;
-            let initial_delay = self.config.initial_retry_delay_ms;
-            let handle = tokio::spawn(async move {
-                debug!(
-                    "Uploading part {} ({} bytes) for key: {}",
-                    part_num,
-                    chunk_data.len(),
-                    key
+        let uploaded: Result<()> = async {
+            let (mut offset, mut part_num) = (0u64, 1i32);
+            while offset < total {
+                let len = part_size.min(total - offset);
+                let body = source.read(offset, len).await?;
+                let (client, bucket, key, upload_id, stats) = (
+                    client.clone(),
+                    bucket.clone(),
+                    key_clone.clone(),
+                    upload_id.clone(),
+                    self.stats.clone(),
                 );
-
-                let mut retry = 0u32;
-                let mut delay_ms = initial_delay;
-                let (part_num_out, etag) = loop {
-                    let response = client
-                        .upload_part()
-                        .bucket(&bucket)
-                        .key(&key)
-                        .upload_id(&upload_id)
-                        .part_number(part_num)
-                        .body(Bytes::from(chunk_data.clone()).into())
-                        .send()
-                        .await;
-                    match response {
-                        Ok(r) => {
-                            let etag = r
-                                .e_tag()
-                                .ok_or_else(|| anyhow!("No ETag returned for part {}", part_num))?
-                                .to_string();
-                            break (part_num, etag);
-                        }
-                        Err(e) => {
-                            retry += 1;
-                            if retry >= max_retries {
-                                return Err(anyhow!(
-                                    "Failed to upload part {} after {} retries: {}",
-                                    part_num,
-                                    max_retries,
-                                    e
-                                ));
+                let (max_retries, initial_delay) =
+                    (self.config.max_retries, self.config.initial_retry_delay_ms);
+                in_flight.spawn(async move {
+                    debug!(
+                        "Uploading part {} ({} bytes) for key: {}",
+                        part_num,
+                        body.len(),
+                        key
+                    );
+                    let mut retry = 0u32;
+                    let mut delay_ms = initial_delay;
+                    loop {
+                        let response = client
+                            .upload_part()
+                            .bucket(&bucket)
+                            .key(&key)
+                            .upload_id(&upload_id)
+                            .part_number(part_num)
+                            // A clone of `Bytes` shares the buffer; no copy per attempt.
+                            .body(body.clone().into())
+                            .send()
+                            .await;
+                        match response {
+                            Ok(r) => {
+                                let etag = r
+                                    .e_tag()
+                                    .ok_or_else(|| {
+                                        anyhow!("No ETag returned for part {}", part_num)
+                                    })?
+                                    .to_string();
+                                stats
+                                    .total_bytes_uploaded
+                                    .fetch_add(body.len() as u64, Ordering::Relaxed);
+                                return Ok((part_num, etag));
                             }
-                            warn!(
-                                "Part {} upload failed (attempt {}/{}), retrying in {}ms: {}",
-                                part_num, retry, max_retries, delay_ms, e
-                            );
-                            tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
-                            delay_ms = (delay_ms * 2).min(10_000);
+                            Err(e) => {
+                                retry += 1;
+                                if retry >= max_retries {
+                                    return Err(anyhow!(
+                                        "Failed to upload part {} after {} retries: {}",
+                                        part_num,
+                                        max_retries,
+                                        e
+                                    ));
+                                }
+                                warn!(
+                                    "Part {} upload failed (attempt {}/{}), retrying in {}ms: {}",
+                                    part_num, retry, max_retries, delay_ms, e
+                                );
+                                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                                delay_ms = (delay_ms * 2).min(10_000);
+                            }
                         }
                     }
-                };
-
-                stats
-                    .total_bytes_uploaded
-                    .fetch_add(chunk_data.len() as u64, Ordering::Relaxed);
-
-                Ok::<_, anyhow::Error>((part_num_out, etag))
-            });
-
-            part_handles.push(handle);
-
-            // Limit concurrent uploads
-            if part_handles.len() >= self.config.max_concurrent_parts
-                && let Some(handle) = part_handles.pop()
-            {
-                let (part_num, etag) = handle.await??;
-                parts.push((part_num, etag));
+                });
+                if in_flight.len() >= max_in_flight
+                    && let Some(done) = in_flight.join_next().await
+                {
+                    parts.push(done??);
+                }
+                offset += len;
+                part_num += 1;
             }
-
-            part_number += 1;
+            while let Some(done) = in_flight.join_next().await {
+                parts.push(done??);
+            }
+            Ok(())
         }
+        .await;
 
-        // Wait for all remaining parts to complete
-        for handle in part_handles {
-            let (part_num, etag) = handle.await??;
-            parts.push((part_num, etag));
-        }
-
-        // Sort parts by part number
-        parts.sort_by_key(|p| p.0);
-
-        // Complete multipart upload
-        let part_list: Vec<_> = parts
-            .into_iter()
-            .map(|(part_num, etag)| {
-                aws_sdk_s3::types::CompletedPart::builder()
-                    .part_number(part_num)
-                    .e_tag(etag)
-                    .build()
-            })
-            .collect();
-
-        let mut complete = client
-            .complete_multipart_upload()
-            .bucket(&bucket)
-            .key(&key_clone)
-            .upload_id(&upload_id)
-            .multipart_upload(
-                aws_sdk_s3::types::CompletedMultipartUpload::builder()
-                    .set_parts(Some(part_list))
-                    .build(),
-            );
-        if write_once {
-            complete = complete.if_none_match("*");
-        }
-        match complete.send().await {
-            Ok(_) => {}
-            Err(e) if write_once && crate::s3_error::is_precondition_failed(&e) => {
-                // The key already exists; drop the unused parts.
-                if let Err(abort) = client
-                    .abort_multipart_upload()
+        let completed: Result<PutOutcome> = match uploaded {
+            Err(e) => Err(e),
+            Ok(()) => {
+                parts.sort_by_key(|p| p.0);
+                let part_list: Vec<_> = parts
+                    .into_iter()
+                    .map(|(part_num, etag)| {
+                        aws_sdk_s3::types::CompletedPart::builder()
+                            .part_number(part_num)
+                            .e_tag(etag)
+                            .build()
+                    })
+                    .collect();
+                let mut complete = client
+                    .complete_multipart_upload()
                     .bucket(&bucket)
                     .key(&key_clone)
                     .upload_id(&upload_id)
-                    .send()
-                    .await
-                {
-                    warn!(key = %key_clone, error = %abort, "abort of unused multipart parts failed");
+                    .multipart_upload(
+                        aws_sdk_s3::types::CompletedMultipartUpload::builder()
+                            .set_parts(Some(part_list))
+                            .build(),
+                    );
+                if write_once {
+                    complete = complete.if_none_match("*");
                 }
-                return Ok(PutOutcome::AlreadyThere);
+                match complete.send().await {
+                    Ok(_) => Ok(PutOutcome::Stored),
+                    // The key already exists; the unused parts are dropped below.
+                    Err(e) if write_once && crate::s3_error::is_precondition_failed(&e) => {
+                        Ok(PutOutcome::AlreadyThere)
+                    }
+                    Err(e) => Err(anyhow!("Failed to complete multipart upload: {}", e)),
+                }
             }
-            Err(e) => return Err(anyhow!("Failed to complete multipart upload: {}", e)),
-        }
+        };
 
-        debug!("Successfully completed multipart upload for {}", key_clone);
-        Ok(PutOutcome::Stored)
+        if !matches!(completed, Ok(PutOutcome::Stored)) {
+            in_flight.abort_all();
+            // Let the aborted part requests stop before the abort, so none
+            // lands after it.
+            while in_flight.join_next().await.is_some() {}
+            if let Err(abort) = client
+                .abort_multipart_upload()
+                .bucket(&bucket)
+                .key(&key_clone)
+                .upload_id(&upload_id)
+                .send()
+                .await
+            {
+                warn!(key = %key_clone, error = %abort, "abort of unused multipart parts failed");
+            }
+        } else {
+            debug!("Successfully completed multipart upload for {}", key_clone);
+        }
+        completed
+    }
+}
+
+/// S3 and MinIO take at most this many parts in one multipart upload.
+const MAX_MULTIPART_PARTS: u64 = 10_000;
+/// The largest object a single PutObject may carry.
+const MAX_SINGLE_PUT: u64 = 5 * 1024 * 1024 * 1024;
+
+/// Part size and parts in flight for a multipart upload of `total` bytes.
+///
+/// The configured part size is used unless the file would need more than
+/// 10,000 parts; then parts grow just enough to fit. Parts in flight shrink
+/// so that `part_size * in_flight` stays within the configured budget
+/// (`part_size * max_concurrent_parts`), with at least one part in flight.
+fn multipart_plan(total: u64, part_size: u64, max_concurrent: usize) -> (u64, usize) {
+    let configured = part_size.max(1);
+    let max_concurrent = max_concurrent.max(1);
+    let part = configured.max(total.div_ceil(MAX_MULTIPART_PARTS));
+    let budget = configured.saturating_mul(max_concurrent as u64);
+    let in_flight = (budget / part).clamp(1, max_concurrent as u64) as usize;
+    (part, in_flight)
+}
+
+/// Objects up to this size go up as one PutObject.
+fn single_put_limit(part_size: u64) -> u64 {
+    part_size.min(MAX_SINGLE_PUT)
+}
+
+/// Where a multipart upload reads its parts from.
+enum PartSource<'a> {
+    /// An in-memory object (`put` / `put_new`).
+    Slice(&'a [u8]),
+    /// A file read front to back (`put_file`), one part at a time.
+    File(tokio::fs::File),
+}
+
+impl PartSource<'_> {
+    /// The next `len` bytes, which start at `offset`. Parts are read in order.
+    async fn read(&mut self, offset: u64, len: u64) -> Result<Bytes> {
+        match self {
+            PartSource::Slice(data) => Ok(Bytes::copy_from_slice(
+                &data[offset as usize..(offset + len) as usize],
+            )),
+            PartSource::File(f) => {
+                use tokio::io::AsyncReadExt;
+                let mut buf = vec![0u8; len as usize];
+                f.read_exact(&mut buf)
+                    .await
+                    .with_context(|| format!("read part at {offset} ({len} bytes)"))?;
+                Ok(Bytes::from(buf))
+            }
+        }
     }
 }
 
@@ -1205,6 +1315,27 @@ impl StorageBackend for MinIOBackend {
     async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<PutOutcome> {
         Self::validate_key(key)?;
         self.put_wire(&self.full_key(key), data, true).await
+    }
+
+    /// Store a file without reading it into memory (#122): one streamed
+    /// PutObject up to `part_size`, else a multipart upload that reads one
+    /// part at a time, at most `max_concurrent_parts` in memory.
+    async fn put_file(&self, key: &str, src: &std::path::Path) -> anyhow::Result<()> {
+        Self::validate_key(key)?;
+        let wire = self.full_key(key);
+        let len = tokio::fs::metadata(src)
+            .await
+            .with_context(|| format!("stat {}", src.display()))?
+            .len();
+        if len <= single_put_limit(self.config.part_size) {
+            return self.put_simple_file(&wire, src, len).await;
+        }
+        let file = tokio::fs::File::open(src)
+            .await
+            .with_context(|| format!("open {}", src.display()))?;
+        self.put_multipart_from(&wire, len, PartSource::File(file), false)
+            .await?;
+        Ok(())
     }
 
     /// Check if an object exists in MinIO
@@ -1737,6 +1868,51 @@ fn combine_part_crc64(parts: &[crate::MpuCompletedPart]) -> Option<String> {
 #[allow(unsafe_code)] // edition-2024: test-only env::set_var/remove_var requires unsafe
 mod tests {
     use super::*;
+
+    // #122: the multipart plan keeps the part count within S3's 10,000 and
+    // the bytes in flight within the configured budget for any file size.
+    #[test]
+    fn multipart_plan_respects_the_part_limit_and_the_memory_budget() {
+        const MIB: u64 = 1024 * 1024;
+        let cases = [
+            (0u64, 8 * MIB, 4usize),
+            (100 * MIB, 8 * MIB, 4),
+            (78 * 1024 * MIB, 8 * MIB, 4),
+            (1024 * 1024 * MIB, 8 * MIB, 4),
+            (5 * 1024 * 1024 * MIB, 8 * MIB, 4),
+            (10_001, 1, 16),
+            (20_000, 1, 16),
+            (u64::MAX / 2, 8 * MIB, 4),
+        ];
+        for (total, cfg_part, cfg_conc) in cases {
+            let (part, in_flight) = multipart_plan(total, cfg_part, cfg_conc);
+            assert!(part >= cfg_part, "{total}: part {part} below config");
+            assert!(total.div_ceil(part) <= 10_000, "{total}: too many parts");
+            assert!(in_flight >= 1, "{total}: nothing in flight");
+            assert!(
+                in_flight <= cfg_conc,
+                "{total}: more in flight than configured"
+            );
+            // Bytes held: never more than the configured budget, except
+            // that one part must always fit.
+            let budget = (cfg_part * cfg_conc as u64).max(part);
+            assert!(
+                part.saturating_mul(in_flight as u64) <= budget,
+                "{total}: {part} x {in_flight} is over the {budget}-byte budget"
+            );
+        }
+        // Below the part limit nothing changes.
+        assert_eq!(multipart_plan(100 * MIB, 8 * MIB, 4), (8 * MIB, 4));
+        assert_eq!(multipart_plan(20_000, 1, 16), (2, 8));
+    }
+
+    // A single PutObject can be at most 5 GiB, whatever part size is set.
+    #[test]
+    fn single_put_threshold_never_exceeds_five_gib() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(single_put_limit(8 * 1024 * 1024), 8 * 1024 * 1024);
+        assert_eq!(single_put_limit(6 * GIB), 5 * GIB);
+    }
 
     // ponytail: pooled HTTP connections die with their runtime (http_pool::shared); production runs one runtime
     static RT: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {

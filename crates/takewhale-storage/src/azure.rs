@@ -49,6 +49,15 @@ const CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4 MB
 /// Block size for Azure block blob operations
 const AZURE_BLOCK_SIZE: usize = 4 * 1024 * 1024; // 4 MB, Azure maximum is 4GB
 
+/// Blocks in flight for one staged upload (`TAKEWHALE_AZURE_PUT_BLOCK_CONCURRENCY`, default 8).
+fn put_block_concurrency() -> usize {
+    std::env::var("TAKEWHALE_AZURE_PUT_BLOCK_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n: &usize| *n > 0)
+        .unwrap_or(8)
+}
+
 /// Azure Blob Storage backend
 ///
 /// Thread-safe implementation of `StorageBackend`. Supports SAS token,
@@ -477,6 +486,56 @@ impl AzureBackend {
         }
     }
 
+    /// Staged block upload of a file, read and sent one block at a time
+    /// (#122), so about one block is in memory whatever the file size.
+    async fn put_file_chunked(&self, key: &str, src: &std::path::Path) -> anyhow::Result<()> {
+        use tokio::io::AsyncReadExt;
+        let full = self.full_key(key);
+        let mut file = tokio::fs::File::open(src)
+            .await
+            .map_err(|e| anyhow::anyhow!("open {} for upload: {e}", src.display()))?;
+        let mut writer = self
+            .op
+            .writer_with(&full)
+            .chunk(AZURE_BLOCK_SIZE)
+            // One block at a time, on purpose. With `concurrent > 1` OpenDAL
+            // 0.57's block writer keeps every finished block's bytes until
+            // `close` (its task queue lets up to 8192 finished tasks wait
+            // there), so memory would grow with the file again.
+            .concurrent(1)
+            .await
+            .map_err(|e| map_error(&e, &format!("open chunked writer for {key}")))?;
+        // On failure `abort` is called for tidiness; it removes nothing yet,
+        // since OpenDAL only records block ids at close. Staged blocks that are
+        // never committed are dropped by Azure after 7 days.
+        loop {
+            let mut block = Vec::with_capacity(AZURE_BLOCK_SIZE);
+            let read = (&mut file)
+                .take(AZURE_BLOCK_SIZE as u64)
+                .read_to_end(&mut block)
+                .await;
+            let n = match read {
+                Ok(n) => n,
+                Err(e) => {
+                    let _ = writer.abort().await;
+                    return Err(anyhow::anyhow!("read {}: {e}", src.display()));
+                }
+            };
+            if n == 0 {
+                break;
+            }
+            if let Err(e) = writer.write(block).await {
+                let _ = writer.abort().await;
+                return Err(map_error(&e, &format!("chunked write {key}")).into());
+            }
+        }
+        writer
+            .close()
+            .await
+            .map_err(|e| map_error(&e, &format!("chunked close {key}")))?;
+        Ok(())
+    }
+
     /// Staged block upload for large payloads.
     ///
     /// Maps to Azure Put Block / Put Block List. `concurrent` is honoured via
@@ -489,11 +548,7 @@ impl AzureBackend {
         write_once: bool,
     ) -> anyhow::Result<crate::PutOutcome> {
         let full = self.full_key(key);
-        let concurrency: usize = std::env::var("TAKEWHALE_AZURE_PUT_BLOCK_CONCURRENCY")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|n: &usize| *n > 0)
-            .unwrap_or(8);
+        let concurrency = put_block_concurrency();
 
         let mut writer = self
             .op
@@ -697,6 +752,13 @@ impl StorageBackend for AzureBackend {
         } else {
             self.put_direct(key, data, true).await
         }
+    }
+
+    /// Store a file without reading it into memory (#122): staged blocks
+    /// read from the file one at a time.
+    async fn put_file(&self, key: &str, src: &std::path::Path) -> anyhow::Result<()> {
+        Self::validate_key(key)?;
+        self.put_file_chunked(key, src).await
     }
 
     async fn exists(&self, key: &str) -> anyhow::Result<bool> {

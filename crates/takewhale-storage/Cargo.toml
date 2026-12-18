@@ -90,6 +90,10 @@ crc32c = "0.6"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 [[test]]
+name = "put_file_memory_azure"
+required-features = ["azure"]
+
+[[test]]
 name = "azure_azurite_tests"
 required-features = ["azure"]
 

@@ -779,27 +779,30 @@ impl GcsBackend {
             Err(e) if write_once && e.http_status_code() == Some(412) => {
                 return Ok(crate::PutOutcome::AlreadyThere);
             }
-            Err(e) => {
-                return Err(match e.http_status_code() {
-                    // 401: the token was refused (bad key). 403: the key is fine
-                    // but this bucket is not ours to write.
-                    Some(401) => anyhow::Error::new(crate::StorageError::PermissionDenied(
-                        "GCS refused the service-account credentials".into(),
-                    )),
-                    Some(403) => anyhow::Error::new(crate::error::bucket_inaccessible(
-                        &self.config.bucket_name,
-                    )),
-                    // A write to a bucket that does not exist is a 404.
-                    Some(404) => anyhow::Error::new(crate::StorageError::BucketNotFound(
-                        self.config.bucket_name.clone(),
-                    )),
-                    _ => anyhow::anyhow!("GCS write_object error for key '{}': {}", key, e),
-                });
-            }
+            Err(e) => return Err(self.write_error(key, e)),
         }
 
         debug!(key = %key, "Successfully uploaded object to GCS");
         Ok(crate::PutOutcome::Stored)
+    }
+
+    /// A failed `write_object`, in the store's own error words.
+    fn write_error(&self, key: &str, e: google_cloud_storage::Error) -> anyhow::Error {
+        match e.http_status_code() {
+            // 401: the token was refused (bad key). 403: the key is fine
+            // but this bucket is not ours to write.
+            Some(401) => anyhow::Error::new(crate::StorageError::PermissionDenied(
+                "GCS refused the service-account credentials".into(),
+            )),
+            Some(403) => {
+                anyhow::Error::new(crate::error::bucket_inaccessible(&self.config.bucket_name))
+            }
+            // A write to a bucket that does not exist is a 404.
+            Some(404) => anyhow::Error::new(crate::StorageError::BucketNotFound(
+                self.config.bucket_name.clone(),
+            )),
+            _ => anyhow::anyhow!("GCS write_object error for key '{}': {}", key, e),
+        }
     }
 
     /// The crc32c GCS itself computed for the stored object.
@@ -966,6 +969,31 @@ impl StorageBackend for GcsBackend {
     /// Write-once via `ifGenerationMatch=0`; a 412 means the object is already there.
     async fn put_new(&self, key: &str, data: &[u8]) -> anyhow::Result<crate::PutOutcome> {
         self.write(key, data, true).await
+    }
+
+    /// Store a file without reading it into memory (#122): the open file is
+    /// the payload of an unbuffered upload, which the SDK reads 256 KiB at a
+    /// time and seeks back in to resume a broken resumable upload.
+    async fn put_file(&self, key: &str, src: &std::path::Path) -> anyhow::Result<()> {
+        if key.is_empty() {
+            return Err(anyhow::anyhow!("key cannot be empty"));
+        }
+        let key = crate::prefixed_key(&self.config.prefix, key);
+        let file = tokio::fs::File::open(src)
+            .await
+            .map_err(|e| anyhow::anyhow!("open {} for upload: {e}", src.display()))?;
+        let _permit = self
+            .upload_semaphore
+            .acquire()
+            .await
+            .map_err(|e| anyhow::anyhow!("GCS upload semaphore closed: {}", e))?;
+        self.storage
+            .write_object(self.bucket_path(), key.as_str(), file)
+            .send_unbuffered()
+            .await
+            .map_err(|e| self.write_error(&key, e))?;
+        debug!(key = %key, "Uploaded file to GCS");
+        Ok(())
     }
 
     /// Check whether an object exists in GCS.
