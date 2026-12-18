@@ -813,12 +813,14 @@ impl ProtocolClient {
     ///
     /// Returns list of chunk IDs that are MISSING (need to be uploaded)
     /// Upload a manifest to the remote server
-    async fn upload_manifest(&self, oid: &Oid, data: &[u8]) -> Result<()> {
+    ///
+    /// `data` is `Bytes` so each retry shares the one buffer instead of copying it.
+    async fn upload_manifest(&self, oid: &Oid, data: bytes::Bytes) -> Result<()> {
         let url = format!("{}/manifests/{}", self.base_url, oid.to_hex());
 
         let response =
             crate::client::send_control("PUT /manifests", crate::client::Retry::Safe, || {
-                self.client.put(&url).body(data.to_vec()).send()
+                self.client.put(&url).body(data.clone()).send()
             })
             .await
             .context(format!("Failed to PUT /manifests/{}", oid))?;
@@ -1687,7 +1689,7 @@ impl ProtocolClient {
         let manifest_data = manifest
             .to_bytes()
             .context("Failed to serialize manifest")?;
-        self.upload_manifest(oid, &manifest_data).await?;
+        self.upload_manifest(oid, manifest_data.into()).await?;
 
         tracing::debug!(oid = %oid, "Manifest uploaded");
 
@@ -2536,7 +2538,7 @@ impl ProtocolClient {
             let manifest_data = manifest
                 .to_bytes()
                 .context("Failed to serialize manifest")?;
-            self.upload_manifest(oid, &manifest_data).await?;
+            self.upload_manifest(oid, manifest_data.into()).await?;
 
             tracing::debug!(oid = %oid, "Manifest uploaded");
         }
@@ -2629,33 +2631,68 @@ impl ProtocolClient {
         let invalid = self.strong_verify_chunks(&chunk_hexes, true).await?;
         let verified = object_hexes.len() + chunk_hexes.len();
 
-        for hex in invalid {
-            let oid = match Oid::from_hex(&hex) {
-                Ok(o) => o,
-                Err(_) => {
-                    unrepairable.push(hex);
-                    continue;
-                }
-            };
-            let data = match odb.get_compressed_chunk(&oid).await {
-                Ok(d) => d,
-                Err(_) => {
-                    unrepairable.push(hex);
-                    continue;
-                }
-            };
-            let url = format!("{}/chunks/{}", self.base_url, hex);
-            match self.client.put(&url).body(data).send().await {
-                Ok(r) if r.status().is_success() => repaired += 1,
-                _ => unrepairable.push(hex),
-            }
-        }
+        let (n, bad) = self
+            .reupload_chunks(invalid, |oid| async move {
+                odb.get_compressed_chunk(&oid).await
+            })
+            .await;
+        repaired += n;
+        unrepairable.extend(bad);
 
         Ok(RepairReport {
             verified,
             repaired,
             unrepairable,
         })
+    }
+
+    /// Re-upload each chunk in `invalid` for [`Self::repair_remote`], loading
+    /// one chunk at a time with `load` so only one is held in memory.
+    /// Returns how many were stored and the ids that were not. Once one PUT
+    /// gives up on a transport error or a 502/503/504, the rest are reported
+    /// unrepairable without being loaded or sent.
+    pub(crate) async fn reupload_chunks<F, Fut>(
+        &self,
+        invalid: Vec<String>,
+        load: F,
+    ) -> (usize, Vec<String>)
+    where
+        F: Fn(Oid) -> Fut,
+        Fut: std::future::Future<Output = anyhow::Result<Vec<u8>>>,
+    {
+        let (mut repaired, mut unrepairable) = (0usize, Vec::new());
+        // Set once a PUT gives up with the server unreachable or unavailable:
+        // each later PUT would wait out its own retry budget for the same answer.
+        let mut server_down = false;
+        for hex in invalid {
+            if server_down {
+                unrepairable.push(hex);
+                continue;
+            }
+            let Ok(oid) = Oid::from_hex(&hex) else {
+                unrepairable.push(hex);
+                continue;
+            };
+            let Ok(data) = load(oid).await else {
+                unrepairable.push(hex);
+                continue;
+            };
+            let url = format!("{}/chunks/{}", self.base_url, hex);
+            // Same retrying PUT as a push, so one dropped connection does not
+            // leave a repairable chunk marked unrepairable.
+            match crate::client::put_chunk(&self.client, &url, &bytes::Bytes::from(data)).await {
+                Ok(r) if r.status().is_success() => repaired += 1,
+                // 502/503/504 left after put_chunk's retries: the server or its
+                // storage is unavailable. Anything else (a 400 for a rejected
+                // body, a 500 for one failed write) is about this chunk only.
+                Ok(r) if !matches!(r.status().as_u16(), 502..=504) => unrepairable.push(hex),
+                _ => {
+                    server_down = true;
+                    unrepairable.push(hex);
+                }
+            }
+        }
+        (repaired, unrepairable)
     }
 }
 
@@ -2750,6 +2787,120 @@ mod put_retry_tests {
     use std::sync::atomic::Ordering;
     use takewhale_versioning::Oid;
 
+    /// #131 review: repair re-uploads go through the retrying PUT, so one
+    /// dropped connection does not mark a repairable chunk unrepairable.
+    #[tokio::test]
+    async fn repair_reupload_retries_a_dropped_connection() {
+        crate::ensure_crypto_provider();
+        let (base, seen) = drop_then("200 OK", b"").await;
+        let ids = vec![Oid::hash(b"a").to_hex(), Oid::hash(b"b").to_hex()];
+        let (repaired, bad) = ProtocolClient::new(base)
+            .reupload_chunks(ids, |_| async { Ok(b"chunk".to_vec()) })
+            .await;
+        assert_eq!((repaired, bad.len()), (2, 0));
+        assert_eq!(
+            seen.load(Ordering::SeqCst),
+            3,
+            "first PUT dropped, then retried"
+        );
+    }
+
+    /// #131 review: once a re-upload fails with the server unreachable after
+    /// its retries, the rest are not tried (each would wait out its own retry
+    /// budget) and are not even loaded from disk.
+    #[tokio::test]
+    async fn repair_reupload_stops_once_the_server_is_unreachable() {
+        crate::ensure_crypto_provider();
+        let ids: Vec<String> = [b"a", b"b", b"c"]
+            .iter()
+            .map(|b| Oid::hash(*b).to_hex())
+            .collect();
+        let loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&loads);
+        // An unbuildable base URL fails at once, standing in for a server that
+        // stays down for the whole retry budget.
+        let (repaired, bad) = ProtocolClient::new("http://127.0.0.1:99999".to_string())
+            .reupload_chunks(ids.clone(), move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { Ok(b"chunk".to_vec()) }
+            })
+            .await;
+        assert_eq!(repaired, 0);
+        assert_eq!(bad, ids, "every chunk is reported unrepairable");
+        assert_eq!(
+            loads.load(Ordering::SeqCst),
+            1,
+            "stop after the first unreachable PUT"
+        );
+    }
+
+    fn three_ids() -> Vec<String> {
+        [b"a", b"b", b"c"]
+            .iter()
+            .map(|b| Oid::hash(*b).to_hex())
+            .collect()
+    }
+
+    /// A rejected body (400) or one storage error (500) is about that chunk:
+    /// mark it and repair the rest.
+    #[tokio::test]
+    async fn repair_reupload_goes_on_after_a_400_or_a_500() {
+        use crate::client::send_control_tests::{Step, scripted};
+        for status in ["400 Bad Request", "500 Internal Server Error"] {
+            let ids = three_ids();
+            let (url, seen) =
+                scripted(vec![Step::Reply(status, ""), Step::Reply("200 OK", "")]).await;
+            let (repaired, bad) = ProtocolClient::new(url)
+                .reupload_chunks(ids.clone(), |_| async { Ok(b"chunk".to_vec()) })
+                .await;
+            assert_eq!((repaired, bad), (2, vec![ids[0].clone()]), "{status}");
+            assert_eq!(seen.lock().unwrap().len(), 3, "{status}");
+        }
+    }
+
+    /// A 503 that the retries could not get past means the server's storage is
+    /// unavailable: stop, and do not load the remaining chunks.
+    #[tokio::test]
+    async fn repair_reupload_stops_on_a_503() {
+        use crate::client::send_control_tests::{Step, scripted};
+        let ids = three_ids();
+        let (url, seen) = scripted(vec![Step::Reply("503 Service Unavailable", "")]).await;
+        let loads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&loads);
+        let (repaired, bad) = ProtocolClient::new(url)
+            .reupload_chunks(ids.clone(), move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { Ok(b"chunk".to_vec()) }
+            })
+            .await;
+        assert_eq!((repaired, bad), (0, ids));
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// A chunk that cannot be read locally, or an id that is not hex, is
+    /// marked and the rest are still repaired.
+    #[tokio::test]
+    async fn repair_reupload_skips_bad_ids_and_unreadable_chunks() {
+        crate::ensure_crypto_provider();
+        let (base, _seen) = drop_then("200 OK", b"").await;
+        let ids = vec![
+            "not-hex".to_string(),
+            Oid::hash(b"gone").to_hex(),
+            Oid::hash(b"ok").to_hex(),
+        ];
+        let gone = Oid::hash(b"gone");
+        let (repaired, bad) = ProtocolClient::new(base)
+            .reupload_chunks(ids.clone(), move |oid| async move {
+                if oid == gone {
+                    anyhow::bail!("missing locally")
+                }
+                Ok(b"chunk".to_vec())
+            })
+            .await;
+        assert_eq!((repaired, bad), (1, vec![ids[0].clone(), ids[1].clone()]));
+    }
+
     #[tokio::test]
     async fn chunk_put_retries_a_dropped_connection() {
         crate::ensure_crypto_provider();
@@ -2782,7 +2933,7 @@ mod put_retry_tests {
     async fn manifest_put_retries_a_dropped_connection() {
         let (base, seen) = drop_then("200 OK", b"").await;
         ProtocolClient::new(base)
-            .upload_manifest(&Oid::hash(b"m"), b"manifest")
+            .upload_manifest(&Oid::hash(b"m"), bytes::Bytes::from_static(b"manifest"))
             .await
             .expect("retried");
         assert_eq!(seen.load(Ordering::SeqCst), 2);

@@ -773,9 +773,12 @@ where
         .await
         {
             Ok(Ok(resp)) => return Ok(resp),
-            // A refused connect is a wrong URL or a down server; a fresh
-            // connection will not help. The last bounded attempt also ends here.
-            Ok(Err(e)) if e.is_connect() || attempt == bounded_attempts => return Err(e.into()),
+            // A refused connect is a wrong URL or a down server, and a request
+            // that could not be built never left; a fresh connection will not
+            // help. The last bounded attempt also ends here.
+            Ok(Err(e)) if e.is_connect() || e.is_builder() || attempt == bounded_attempts => {
+                return Err(e.into());
+            }
             Ok(Err(e)) => format!("transport error: {e}"),
             Err(_) => "no response headers within deadline".to_string(),
         };
@@ -831,8 +834,10 @@ where
 #[derive(Clone, Copy)]
 pub(crate) enum Retry {
     /// Repeating the request has the same effect as sending it once (a read, a
-    /// content-addressed write): also retry transport errors, and a 503 that
-    /// carries `Retry-After`, until the wall-clock budget runs out.
+    /// content-addressed write): also retry transport errors, a 502 or 504
+    /// from a gateway, and a 503 that carries `Retry-After`, until the
+    /// wall-clock budget runs out. A request that could not be built is never
+    /// retried.
     Safe,
     /// Not idempotent (CAS, locks, ...): retry only a 429, which means the
     /// server did not run the request.
@@ -914,9 +919,11 @@ pub(crate) async fn put_chunk(
 /// Send one control request, with the retry policy `retry` names.
 ///
 /// Both policies wait out HTTP 429 (honouring `Retry-After`). `Safe` also
-/// retries a transport error (reset or dropped connection) and a 503 that
-/// carries `Retry-After`, within [`pack_put_retry_budget_secs`]. A 503 without
-/// `Retry-After` is final: the server did not say it is transient.
+/// retries a transport error (reset or dropped connection), a 502 or 504 from
+/// a gateway, and a 503 that carries `Retry-After`, within
+/// [`pack_put_retry_budget_secs`]. A 503 without `Retry-After` is final: the
+/// server did not say it is transient. A request that could not be built is
+/// never retried.
 /// `make` is called afresh per attempt because a request body is consumed by
 /// sending.
 pub(crate) async fn send_control<F, Fut>(
@@ -939,6 +946,9 @@ where
             Err(e) => {
                 let wait = pack_put_backoff_ms(attempt);
                 if matches!(retry, Retry::Never)
+                    // A request reqwest could not build (bad URL, bad header) never
+                    // left this machine; sending it again cannot succeed.
+                    || e.is_builder()
                     // ponytail: a refused connect is a wrong URL or a down server, not a
                     // lost response; keep trying 10 s (one server restart), then fail fast.
                     || (e.is_connect() && started.elapsed() >= std::time::Duration::from_secs(10))
@@ -1000,6 +1010,29 @@ where
                 "503 with Retry-After; backing off before retry"
             );
             tokio::time::sleep(wait).await;
+            attempt += 1;
+            continue;
+        }
+        // A proxy or load balancer in front of the server answers 502/504 while
+        // the server restarts or is overloaded; for an idempotent call that is as
+        // transient as a dropped connection, so it gets the same backoff.
+        if matches!(
+            status,
+            reqwest::StatusCode::BAD_GATEWAY | reqwest::StatusCode::GATEWAY_TIMEOUT
+        ) && matches!(retry, Retry::Safe)
+        {
+            let wait = pack_put_backoff_ms(attempt);
+            if pack_put_should_give_up(attempt, started.elapsed(), wait, budget, MAX_ATTEMPTS) {
+                return Ok(resp);
+            }
+            tracing::warn!(
+                request = what,
+                attempt = attempt + 1,
+                status = status.as_u16(),
+                wait_ms = wait,
+                "gateway error; backing off before retry"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
             attempt += 1;
             continue;
         }
@@ -2728,7 +2761,7 @@ mod mpu_source_tests {
 /// Hand-rolled TCP stub, one scripted step per accepted connection (the last
 /// step repeats), so the request count and arrival times are observable.
 #[cfg(test)]
-mod send_control_tests {
+pub(crate) mod send_control_tests {
     use super::{Retry, pack_put_should_give_up, send_control};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -2736,14 +2769,14 @@ mod send_control_tests {
     use tokio::net::TcpListener;
 
     #[derive(Clone, Copy)]
-    enum Step {
+    pub(crate) enum Step {
         /// Read the request, then close without answering.
         Drop,
         /// Answer `status` with `extra` header lines (each ending `\r\n`).
         Reply(&'static str, &'static str),
     }
 
-    async fn scripted(steps: Vec<Step>) -> (String, Arc<Mutex<Vec<Instant>>>) {
+    pub(crate) async fn scripted(steps: Vec<Step>) -> (String, Arc<Mutex<Vec<Instant>>>) {
         crate::ensure_crypto_provider();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let url = format!("http://{}/x", listener.local_addr().expect("addr"));
@@ -2820,6 +2853,22 @@ mod send_control_tests {
         let client = reqwest::Client::new();
         super::send_short_control_request_with_deadline("GET /x", 30, || client.get(url).send())
             .await
+    }
+
+    /// #131 review: the wrapper's own retry loop also sends an unbuildable
+    /// request only once.
+    #[tokio::test]
+    async fn short_control_does_not_retry_a_request_that_cannot_be_built() {
+        crate::ensure_crypto_provider();
+        let client = reqwest::Client::new();
+        let sent = std::sync::atomic::AtomicUsize::new(0);
+        let out = super::send_short_control_request_with_deadline("GET /x", 30, || {
+            sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            client.get("http://127.0.0.1:99999/x").send()
+        })
+        .await;
+        assert!(out.is_err());
+        assert_eq!(sent.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -2905,6 +2954,50 @@ mod send_control_tests {
                 "{status} must not be retried"
             );
         }
+    }
+
+    /// Review (#131): a request reqwest cannot even build (here, an invalid
+    /// port in the remote URL) never reached the server; retrying it cannot
+    /// succeed, so `Safe` must fail at once instead of burning the budget.
+    #[tokio::test]
+    async fn safe_does_not_retry_a_request_that_cannot_be_built() {
+        crate::ensure_crypto_provider();
+        let started = Instant::now();
+        let out = tokio::time::timeout(
+            Duration::from_secs(20),
+            get("http://127.0.0.1:99999/x", Retry::Safe),
+        )
+        .await
+        .expect("a request that cannot be built must not be retried for the whole budget");
+        let e = out.expect_err("invalid URL");
+        assert!(e.is_builder(), "{e:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    /// #131 review: a reverse proxy or load balancer in front of the server
+    /// answers 502 or 504 when the server is overloaded or restarting. For an
+    /// idempotent call that is as transient as a dropped connection.
+    #[tokio::test]
+    async fn safe_retries_502_and_504_then_succeeds() {
+        for status in ["502 Bad Gateway", "504 Gateway Timeout"] {
+            let (url, seen) =
+                scripted(vec![Step::Reply(status, ""), Step::Reply("200 OK", "")]).await;
+            let resp = get(&url, Retry::Safe).await.expect("retried");
+            assert_eq!(resp.status(), 200, "{status}");
+            assert_eq!(seen.lock().unwrap().len(), 2, "{status} must be retried");
+        }
+    }
+
+    #[tokio::test]
+    async fn never_does_not_retry_502() {
+        let (url, seen) = scripted(vec![Step::Reply("502 Bad Gateway", "")]).await;
+        let resp = get(&url, Retry::Never).await.expect("a 502 is a response");
+        assert_eq!(resp.status(), 502);
+        assert_eq!(seen.lock().unwrap().len(), 1, "Never sends once");
     }
 
     #[test]

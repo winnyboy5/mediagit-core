@@ -709,7 +709,7 @@ impl PushCmd {
                 );
                 if !report.unrepairable.is_empty() {
                     println!(
-                        "  {} unrepairable (missing/unreadable locally): {:?}",
+                        "  {} unrepairable (missing locally, rejected, or the server was unavailable): {:?}",
                         style("⚠").yellow(),
                         &report.unrepairable[..report.unrepairable.len().min(5)]
                     );
