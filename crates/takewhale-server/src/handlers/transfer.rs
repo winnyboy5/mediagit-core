@@ -1775,6 +1775,39 @@ mod tests {
         assert!(resp.evicted.is_empty());
     }
 
+    /// #112: after a restart the pack index is empty and only loaded lazily.
+    /// `push --repair` may be the first request to touch the repo, so verify
+    /// must load the JSONL manifests itself before it reads any packed chunk;
+    /// otherwise every cloud-packed blob looks broken again.
+    #[tokio::test]
+    async fn verify_objects_loads_a_cold_pack_index_before_reading() {
+        let _guard = EVICT_ENV_LOCK.lock().await;
+        takewhale_test_utils::remove_var("TAKEWHALE_REPAIR_EVICT_PACK_ENTRIES");
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (blob, chunks) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            None,
+        )
+        .await;
+        // Simulate a restart: the manifests stay on disk, memory is empty.
+        state.pack_index.write().await.remove(&repo);
+
+        let resp = verify_objects(&state, &repo, vec![blob], true).await;
+        assert!(
+            resp.invalid.is_empty(),
+            "healthy packed blob reported invalid on a cold index: {:?}",
+            resp.invalid
+        );
+        assert!(resp.evicted.is_empty());
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).expect("verify must load the index");
+        assert!(chunks.iter().all(|c| repo_idx.contains_key(c)));
+    }
+
     /// #112 acceptance 2: a corrupt packed chunk is reported, and with eviction
     /// on, exactly that pack entry goes. Its healthy neighbour stays.
     #[tokio::test]
@@ -1923,6 +1956,51 @@ mod tests {
             None,
         )
         .await;
+        let moved = &chunks[0];
+        state
+            .pack_index
+            .write()
+            .await
+            .get_mut(&repo)
+            .unwrap()
+            .get_mut(moved)
+            .unwrap()
+            .pack_oid = "cd56ef7890".to_string();
+
+        crate::handlers::evict_pack_entries(&state, &repo_path, &repo, "ab12cd34ef", &chunks)
+            .await
+            .unwrap();
+
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get(&repo).unwrap();
+        assert_eq!(
+            repo_idx.get(moved).map(|l| l.pack_oid.as_str()),
+            Some("cd56ef7890"),
+            "the entry in the newer pack must survive"
+        );
+        assert!(
+            repo_idx.get(&chunks[1]).is_none(),
+            "the old pack's entry still goes"
+        );
+    }
+
+    /// #112 review, the branch with no manifest on disk: eviction still drops
+    /// only the entries that point into the evicted pack.
+    #[tokio::test]
+    async fn evict_pack_entries_without_a_manifest_keeps_an_entry_that_moved() {
+        let (_tmp, repo, repo_path, storage, state) = cloud_pack_repo().await;
+        let (_blob, chunks) = write_cloud_packed_blob(
+            &state,
+            storage.as_ref(),
+            &repo,
+            &repo_path,
+            "ab12cd34ef",
+            None,
+        )
+        .await;
+        tokio::fs::remove_file(repo_path.join(".takewhale/packs/ab/ab12cd34ef.jsonl"))
+            .await
+            .unwrap();
         let moved = &chunks[0];
         state
             .pack_index
