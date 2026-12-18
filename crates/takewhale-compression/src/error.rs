@@ -39,6 +39,12 @@ pub enum CompressionError {
     #[error("brotli error: {0}")]
     BrotliError(String),
 
+    /// Decompressed output would exceed the caller's limit (#114). Never
+    /// answered with the raw-bytes fallback: the bytes cannot be a valid
+    /// object of the allowed size.
+    #[error("decompressed output is over the {0}-byte limit")]
+    OutputTooLarge(usize),
+
     /// Generic error for opaque error types
     #[error(transparent)]
     Other(#[from] anyhow::Error),

@@ -322,6 +322,103 @@ impl SmartCompressor {
     }
 }
 
+impl SmartCompressor {
+    /// [`Compressor::decompress`] with an output cap (#114).
+    ///
+    /// Same rules as `decompress_typed`: unseal first, strip the Store prefix,
+    /// detect the codec, and fall back to the raw bytes when a codec misfires on
+    /// data that only looks compressed. Going over `max` is
+    /// [`CompressionError::OutputTooLarge`] and never falls back: no valid
+    /// object that large is allowed. Decodes in 64 KiB steps, so a bomb costs
+    /// at most `max` bytes of output before it is refused.
+    pub fn decompress_bounded(&self, data: &[u8], max: usize) -> CompressionResult<Vec<u8>> {
+        let unsealed = self.unseal(data)?;
+        let data: &[u8] = &unsealed;
+        let raw = |bytes: &[u8]| {
+            if bytes.len() > max {
+                Err(CompressionError::OutputTooLarge(max))
+            } else {
+                Ok(bytes.to_vec())
+            }
+        };
+        if data.first() == Some(&0x00) {
+            return raw(&data[1..]);
+        }
+        let decoded = match CompressionAlgorithm::detect(data) {
+            CompressionAlgorithm::None => return raw(data),
+            CompressionAlgorithm::Zlib => read_capped(flate2::read::ZlibDecoder::new(data), max),
+            CompressionAlgorithm::Zstd => match zstd::stream::read::Decoder::new(data) {
+                Ok(dec) => read_capped(dec, max),
+                Err(_) => Err(Capped::Decode),
+            },
+            // `detect` returns Brotli only with the 4-byte marker in place.
+            CompressionAlgorithm::Brotli => {
+                read_capped(brotli::Decompressor::new(&data[4..], 4096), max)
+            }
+        };
+        match decoded {
+            Ok(out) => Ok(out),
+            Err(Capped::Over) => Err(CompressionError::OutputTooLarge(max)),
+            Err(Capped::Decode) => raw(data),
+        }
+    }
+}
+
+enum Capped {
+    Over,
+    Decode,
+}
+
+/// Read `r` to the end into a Vec of at most `max` bytes. The Vec grows by
+/// doubling from 64 KiB, so with a power-of-two `max` its capacity never goes
+/// past `max`.
+fn read_capped(mut r: impl Read, max: usize) -> Result<Vec<u8>, Capped> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let n = r.read(&mut buf).map_err(|_| Capped::Decode)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        if out.len() + n > max {
+            return Err(Capped::Over);
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
+/// A `Write` that takes at most `limit` bytes in total and then fails (#114).
+///
+/// Wrap a streaming sink (a hasher) in it so `decompress_streaming` stops a
+/// decompression bomb instead of decoding it to the end.
+pub struct CapWriter<W> {
+    inner: W,
+    left: usize,
+}
+
+impl<W: Write> CapWriter<W> {
+    /// A writer that passes at most `limit` bytes to `inner`.
+    pub fn new(inner: W, limit: usize) -> Self {
+        Self { inner, left: limit }
+    }
+}
+
+impl<W: Write> Write for CapWriter<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if b.len() > self.left {
+            return Err(std::io::Error::other(
+                "decompressed output is over the limit",
+            ));
+        }
+        let n = self.inner.write(b)?;
+        self.left -= n;
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Copy every byte from `r` to `w`, in fixed-size chunks, until EOF.
 fn copy_streaming(r: &mut impl Read, w: &mut impl Write) -> CompressionResult<()> {
     let mut buf = [0u8; 65536];
@@ -1872,5 +1969,128 @@ mod tests {
             "the streaming path must fail closed exactly like the buffered one"
         );
         assert!(sink.is_empty(), "nothing must reach the sink on failure");
+    }
+}
+
+/// #114: decompression with an output cap.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod bounded_tests {
+    use super::*;
+    use crate::brotli_compressor::BrotliCompressor;
+    use crate::zlib_compressor::ZlibCompressor;
+    use crate::{CompressionLevel, Compressor};
+
+    const CAP: usize = 64 * 1024;
+
+    fn zeros(n: usize) -> Vec<u8> {
+        vec![0u8; n]
+    }
+
+    fn assert_too_large(r: CompressionResult<Vec<u8>>) {
+        match r {
+            Err(CompressionError::OutputTooLarge(limit)) => assert_eq!(limit, CAP),
+            other => panic!("expected OutputTooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_zstd_bomb_is_refused() {
+        let bomb = zstd::encode_all(&zeros(CAP * 16)[..], 3).unwrap();
+        assert!(bomb.len() < CAP);
+        assert_too_large(SmartCompressor::new().decompress_bounded(&bomb, CAP));
+    }
+
+    #[test]
+    fn a_zlib_bomb_is_refused() {
+        let bomb = ZlibCompressor::new(CompressionLevel::Default)
+            .compress(&zeros(CAP * 16))
+            .unwrap();
+        assert_too_large(SmartCompressor::new().decompress_bounded(&bomb, CAP));
+    }
+
+    #[test]
+    fn a_brotli_bomb_is_refused() {
+        let bomb = BrotliCompressor::new(CompressionLevel::Default)
+            .compress(&zeros(CAP * 16))
+            .unwrap();
+        assert!(bomb.starts_with(b"BRT\x01"));
+        assert_too_large(SmartCompressor::new().decompress_bounded(&bomb, CAP));
+    }
+
+    #[test]
+    fn a_stored_object_over_the_cap_is_refused() {
+        let mut stored = vec![0x00];
+        stored.extend(zeros(CAP + 1));
+        assert_too_large(SmartCompressor::new().decompress_bounded(&stored, CAP));
+    }
+
+    #[test]
+    fn output_at_the_cap_round_trips_for_every_codec() {
+        let data: Vec<u8> = (0..CAP).map(|i| (i % 13) as u8).collect();
+        let sc = SmartCompressor::new();
+        let mut stored = vec![0x00];
+        stored.extend(&data);
+        let encoded = [
+            zstd::encode_all(&data[..], 3).unwrap(),
+            ZlibCompressor::new(CompressionLevel::Default)
+                .compress(&data)
+                .unwrap(),
+            BrotliCompressor::new(CompressionLevel::Default)
+                .compress(&data)
+                .unwrap(),
+            stored,
+        ];
+        for e in encoded {
+            assert_eq!(sc.decompress_bounded(&e, CAP).unwrap(), data);
+            assert_eq!(
+                sc.decompress_bounded(&e, CAP).unwrap(),
+                sc.decompress(&e).unwrap()
+            );
+        }
+    }
+
+    /// Raw bytes that start with a codec magic but do not decode come back as
+    /// they are, exactly as `decompress` does.
+    #[test]
+    fn a_misdetected_raw_object_falls_back_like_decompress() {
+        let raw = b"\x28\xb5\x2f\xfdnot really zstd".to_vec();
+        let sc = SmartCompressor::new();
+        assert_eq!(
+            sc.decompress_bounded(&raw, CAP).unwrap(),
+            sc.decompress(&raw).unwrap()
+        );
+        assert_eq!(sc.decompress_bounded(&raw, CAP).unwrap(), raw);
+    }
+
+    #[test]
+    fn the_cap_writer_refuses_bytes_past_its_limit() {
+        let mut sink = Vec::new();
+        let mut w = CapWriter::new(&mut sink, 4);
+        w.write_all(b"abcd").unwrap();
+        assert!(w.write_all(b"e").is_err());
+        assert_eq!(sink, b"abcd");
+    }
+
+    #[test]
+    fn streaming_through_a_cap_writer_stops_a_bomb() {
+        let bomb = zstd::encode_all(&zeros(CAP * 16)[..], 3).unwrap();
+        let mut seen = 0usize;
+        let counter = CountSink(&mut seen);
+        let r =
+            SmartCompressor::new().decompress_streaming(&bomb[..], CapWriter::new(counter, CAP));
+        assert!(r.is_err());
+        assert!(seen <= CAP, "wrote {seen} bytes past a {CAP} cap");
+    }
+
+    struct CountSink<'a>(&'a mut usize);
+    impl Write for CountSink<'_> {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            *self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 }

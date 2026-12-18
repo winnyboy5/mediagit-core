@@ -103,7 +103,7 @@ pub use process_key::{
     ProcessKeyError, ensure_key_scope, open_at_rest, process_key, seal_at_rest, set_process_key,
 };
 pub use smart_compressor::{
-    ChunkCodecHint, CompressionStrategy, ObjectCategory, ObjectType, SmartCompressor,
+    CapWriter, ChunkCodecHint, CompressionStrategy, ObjectCategory, ObjectType, SmartCompressor,
     TypeAwareCompressor,
 };
 /// The at-rest key type `SmartCompressor::with_key` takes.
