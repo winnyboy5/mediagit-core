@@ -4767,11 +4767,21 @@ mod add_memory_tests {
         ));
     }
 
-    /// SEC-5: the in-memory writer stores a chunk over the remote cap whole.
-    /// Two near-identical 65 MiB single-chunk versions would otherwise be a
-    /// delta whose result a remote refuses.
+    /// SEC-5 + #114: a remote refuses a chunk delta whose result is over
+    /// `PREALLOC_LIMIT`. The chunker never emits a chunk over `MAX_CHUNK_BYTES`,
+    /// so as long as that cap is no larger, every delta it can make is one a
+    /// remote accepts.
+    #[test]
+    fn chunk_cap_never_exceeds_the_remote_delta_cap() {
+        const _: () = assert!(crate::chunking::MAX_CHUNK_BYTES <= crate::delta::PREALLOC_LIMIT);
+    }
+
+    /// SEC-5 + #114: two near-identical 65 MiB single-chunk versions used to be
+    /// one over-cap chunk each, which had to be stored whole. The chunker now
+    /// splits it at the cap, so any delta covers a piece within the remote
+    /// cap, and both versions still read back exactly.
     #[tokio::test]
-    async fn in_memory_chunk_over_the_delta_cap_is_stored_whole() {
+    async fn in_memory_over_cap_content_is_split_and_reads_back() {
         let storage = StdArc::new(MockBackend::new());
         let odb = ObjectDatabase::with_optimizations(
             storage.clone(),
@@ -4788,17 +4798,14 @@ mod add_memory_tests {
             .write_chunked(ObjectType::Blob, &content, "big.bin")
             .await
             .unwrap();
+        let first_content = content.clone();
         content[100] ^= 0xFF;
         let second = odb
             .write_chunked(ObjectType::Blob, &content, "big.bin")
             .await
             .unwrap();
         assert_ne!(first, second);
-        let deltas = storage.list_objects("chunk-deltas/").await.unwrap();
-        assert!(
-            deltas.is_empty(),
-            "over-cap chunk stored as delta: {deltas:?}"
-        );
+        assert_eq!(odb.read(&first).await.unwrap(), first_content);
         assert_eq!(odb.read(&second).await.unwrap(), content);
     }
 

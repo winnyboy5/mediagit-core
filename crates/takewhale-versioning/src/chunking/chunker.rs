@@ -35,7 +35,7 @@ impl ContentChunker {
 
     /// Chunk data according to the configured strategy
     pub async fn chunk(&self, data: &[u8], filename: &str) -> Result<Vec<ContentChunk>> {
-        match self.strategy {
+        let chunks = match self.strategy {
             ChunkStrategy::Fixed { size } => self.chunk_fixed(data, size).await,
             ChunkStrategy::Rolling {
                 avg_size,
@@ -43,7 +43,13 @@ impl ContentChunker {
                 max_size,
             } => self.chunk_fastcdc(data, avg_size, min_size, max_size).await,
             ChunkStrategy::MediaAware => self.chunk_media_aware(data, filename).await,
+        }?;
+        // #114: configured sizes and media-aware structures (one MP4 atom, a
+        // fallback "keep whole") are not bounded, so cap them here.
+        if chunks.iter().all(|c| c.data.len() <= MAX_CHUNK_BYTES) {
+            return Ok(chunks);
         }
+        Ok(chunks.into_iter().flat_map(split_oversized).collect())
     }
 
     /// Chunk a file with streaming callback pattern (constant memory)
@@ -281,9 +287,7 @@ impl ContentChunker {
             match super::mp4_stream::Mp4Plan::build(&mut file) {
                 Ok(plan) => {
                     return plan.run(&mut file, self.seed, &mut |chunk| {
-                        sender.blocking_send(chunk).map_err(|_| {
-                            anyhow::anyhow!("Chunk worker channel closed unexpectedly")
-                        })
+                        send_capped(&sender, chunk)
                     });
                 }
                 Err(e) => {
@@ -305,9 +309,7 @@ impl ContentChunker {
             let mut emitted = false;
             let r = super::safetensors_stream::chunk_file(&mut file, file_size, &mut |chunk| {
                 emitted = true;
-                sender
-                    .blocking_send(chunk)
-                    .map_err(|_| anyhow::anyhow!("Chunk worker channel closed unexpectedly"))
+                send_capped(&sender, chunk)
             });
             match r {
                 Ok(()) => return Ok(()),
@@ -493,9 +495,7 @@ impl ContentChunker {
             return Ok(false);
         };
         for (o, l) in ranges {
-            sender
-                .blocking_send(stream_cuts_chunk(&mmap[o..o + l], o))
-                .map_err(|_| anyhow::anyhow!("Chunk worker channel closed unexpectedly"))?;
+            send_capped(sender, stream_cuts_chunk(&mmap[o..o + l], o))?;
         }
         Ok(true)
     }
@@ -773,6 +773,21 @@ impl ContentChunker {
             }
         }
     }
+}
+
+/// Send `chunk` to the workers, split first if it is over [`MAX_CHUNK_BYTES`]
+/// (#114). The walkers that build chunks themselves (MP4 frames, safetensors,
+/// stream cuts) send through here, so none of them can emit a larger one.
+pub(super) fn send_capped(
+    sender: &tokio::sync::mpsc::Sender<ContentChunk>,
+    chunk: ContentChunk,
+) -> anyhow::Result<()> {
+    for piece in split_oversized(chunk) {
+        sender
+            .blocking_send(piece)
+            .map_err(|_| anyhow::anyhow!("Chunk worker channel closed unexpectedly"))?;
+    }
+    Ok(())
 }
 
 fn stream_cuts_chunk(bytes: &[u8], offset: usize) -> ContentChunk {

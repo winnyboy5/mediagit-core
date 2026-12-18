@@ -203,6 +203,48 @@ pub(super) const CRC32_ID: u32 = 0xBF; // CRC-32 (skip)
 pub(super) const TRACK_ENTRY_ID: u32 = 0xAE; // TrackEntry (child of Tracks)
 pub(super) const CODEC_ID_ID: u32 = 0x86; // CodecID string (child of TrackEntry)
 
+/// The largest chunk the chunker ever emits, in raw bytes (#114).
+///
+/// The server refuses a pack entry bigger than this (plus codec overhead), so a
+/// manifest can no longer make it read or decompress gigabytes for one entry.
+/// Every chunking path stays within it: the streaming FastCDC tiers top out at
+/// 32 MiB, and anything else larger is split by [`split_oversized`].
+pub const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+
+/// `chunk` as is when it fits [`MAX_CHUNK_BYTES`], otherwise its bytes in
+/// consecutive pieces of at most that size.
+pub(crate) fn split_oversized(chunk: ContentChunk) -> Vec<ContentChunk> {
+    split_oversized_at(chunk, MAX_CHUNK_BYTES)
+}
+
+/// Each piece keeps the chunk's type and codec hint and gets its own offset
+/// and id. The perceptual hash described the whole chunk, so pieces drop it.
+/// Peak memory is about twice the one oversized chunk while it is copied.
+pub(crate) fn split_oversized_at(chunk: ContentChunk, max: usize) -> Vec<ContentChunk> {
+    if chunk.data.len() <= max {
+        return vec![chunk];
+    }
+    let ContentChunk {
+        data,
+        offset,
+        chunk_type,
+        codec_hint,
+        ..
+    } = chunk;
+    data.chunks(max)
+        .enumerate()
+        .map(|(i, piece)| ContentChunk {
+            id: Oid::hash(piece),
+            data: piece.to_vec(),
+            offset: offset + (i * max) as u64,
+            size: piece.len(),
+            chunk_type,
+            perceptual_hash: None,
+            codec_hint,
+        })
+        .collect()
+}
+
 /// Get optimal chunk parameters based on file size
 ///
 /// Returns (avg_size, min_size, max_size) tuned for the file size.
@@ -765,6 +807,96 @@ mod tests {
         let mut bytes = manifest.to_bytes().unwrap();
         bytes[MANIFEST_MAGIC.len()] = MANIFEST_VERSION + 1;
         assert!(ChunkManifest::from_bytes(&bytes).is_err());
+    }
+
+    // #114: no chunk is ever larger than MAX_CHUNK_BYTES, so the server can
+    // refuse any pack entry above that size without refusing real pushes.
+    #[test]
+    fn an_oversized_chunk_is_split_into_capped_pieces() {
+        let data: Vec<u8> = (0u8..10).collect();
+        let chunk = ContentChunk {
+            id: Oid::hash(&data),
+            data: data.clone(),
+            offset: 100,
+            size: data.len(),
+            chunk_type: ChunkType::VideoStream,
+            perceptual_hash: Some(vec![1]),
+            codec_hint: CodecHint::Unknown,
+        };
+        let pieces = split_oversized_at(chunk, 4);
+        let sizes: Vec<usize> = pieces.iter().map(|c| c.size).collect();
+        assert_eq!(sizes, vec![4, 4, 2]);
+        let offsets: Vec<u64> = pieces.iter().map(|c| c.offset).collect();
+        assert_eq!(offsets, vec![100, 104, 108]);
+        for p in &pieces {
+            assert_eq!(p.data.len(), p.size);
+            assert_eq!(p.id, Oid::hash(&p.data));
+            assert_eq!(p.chunk_type, ChunkType::VideoStream);
+            assert!(p.perceptual_hash.is_none());
+        }
+        let joined: Vec<u8> = pieces.iter().flat_map(|c| c.data.iter().copied()).collect();
+        assert_eq!(joined, data);
+    }
+
+    #[test]
+    fn a_chunk_at_the_cap_is_kept_whole() {
+        let data = vec![7u8; 4];
+        let chunk = ContentChunk {
+            id: Oid::hash(&data),
+            data: data.clone(),
+            offset: 0,
+            size: 4,
+            chunk_type: ChunkType::Generic,
+            perceptual_hash: Some(vec![9]),
+            codec_hint: CodecHint::Unknown,
+        };
+        let pieces = split_oversized_at(chunk, 4);
+        assert_eq!(pieces.len(), 1);
+        assert_eq!(pieces[0].id, Oid::hash(&data));
+        assert_eq!(pieces[0].perceptual_hash, Some(vec![9]));
+    }
+
+    #[tokio::test]
+    async fn chunk_never_returns_a_chunk_over_the_cap() {
+        let chunker = ContentChunker::new(ChunkStrategy::Fixed {
+            size: MAX_CHUNK_BYTES + 1,
+        });
+        let data = vec![3u8; MAX_CHUNK_BYTES + 1];
+        let chunks = chunker.chunk(&data, "big.bin").await.unwrap();
+        assert!(chunks.iter().all(|c| c.size <= MAX_CHUNK_BYTES));
+        assert_eq!(chunks.iter().map(|c| c.size).sum::<usize>(), data.len());
+    }
+
+    /// The MP4, safetensors and stream-cut walkers build their own chunks and
+    /// send them through `send_capped`, which must split an oversized one.
+    #[test]
+    fn walker_sends_are_split_at_the_cap() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        let data = vec![5u8; MAX_CHUNK_BYTES + 1];
+        let chunk = ContentChunk {
+            id: Oid::hash(&data),
+            size: data.len(),
+            data,
+            offset: 0,
+            chunk_type: ChunkType::Generic,
+            perceptual_hash: None,
+            codec_hint: CodecHint::Unknown,
+        };
+        chunker::send_capped(&tx, chunk).unwrap();
+        drop(tx);
+        let mut sizes = Vec::new();
+        while let Ok(c) = rx.try_recv() {
+            sizes.push(c.size);
+        }
+        assert_eq!(sizes, vec![MAX_CHUNK_BYTES, 1]);
+    }
+
+    #[test]
+    fn streaming_chunk_params_stay_within_the_cap() {
+        for size in [0, 100_000_000, 10_000_000_000, 100_000_000_000, u64::MAX] {
+            assert!(get_chunk_params(size).2 <= MAX_CHUNK_BYTES);
+            assert!(get_creative_chunk_params(size).2 <= MAX_CHUNK_BYTES);
+        }
     }
 
     #[tokio::test]
