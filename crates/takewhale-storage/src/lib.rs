@@ -681,6 +681,12 @@ pub trait StorageBackend: Send + Sync + Debug {
 
     /// Generate a presigned PUT URL for `key` valid for `ttl`.
     ///
+    /// Only content-addressed keys (`chunks/`, `packs/`) are presigned, so the
+    /// URL is write-once wherever the backend can sign a condition (S3
+    /// `If-None-Match: *`, Azure `If-None-Match: *`, GCS
+    /// `x-goog-if-generation-match: 0`); an existing object answers 412 (Azure
+    /// may answer 409 `BlobAlreadyExists`), which the client counts as landed.
+    ///
     /// Returns `Ok(Some(PresignedPut))` when the backend can sign a URL so the
     /// client may upload chunk bytes directly to the bucket, bypassing the
     /// server entirely. Returns `Ok(None)` when presigning is not supported

@@ -63,6 +63,9 @@ use std::fmt;
 use std::sync::Arc;
 use tracing::{debug, warn};
 
+/// XML API precondition header; `0` means "only if no live object exists".
+const GCS_IF_GENERATION_MATCH: &str = "x-goog-if-generation-match";
+
 /// Object size at or above which `get_with_size_hint` switches to striped
 /// parallel range reads. Below this threshold, a single streamed read wins —
 /// HTTP/2 multiplex amortises the cost and the per-stripe TLS/handshake
@@ -1379,6 +1382,10 @@ impl StorageBackend for GcsBackend {
         let Some(signer) = self.signer.as_ref() else {
             anyhow::bail!("GCS complete_presigned_mpu called without a signer");
         };
+        // Not write-once (#138 allows it): the multipart complete carries no
+        // generation condition, so it relies on the existence check before the
+        // upload starts and on the content check at `chunks/complete`. Same
+        // bytes either way for a content-addressed key.
         let key = crate::prefixed_key(&self.config.prefix, key);
         let url = SignedUrlBuilder::for_object(self.bucket_path(), &key)
             .with_method(http::Method::POST)
@@ -1502,16 +1509,22 @@ impl StorageBackend for GcsBackend {
             return Ok(None);
         };
         let key = crate::prefixed_key(&self.config.prefix, key);
+        // #138: presigned PUTs are only issued for content-addressed keys
+        // (chunks/, packs/), so they are write-once like `put_new`. The
+        // condition is a signed header: a client that drops it gets a
+        // signature error, never a silent overwrite. An existing object
+        // answers 412, which the client counts as landed.
         let url = SignedUrlBuilder::for_object(self.bucket_path(), &key)
             .with_method(http::Method::PUT)
             .with_expiration(ttl)
+            .with_header(GCS_IF_GENERATION_MATCH, "0")
             .sign_with(signer)
             .await
             .map_err(|e| anyhow::anyhow!("GCS V4 presign_put failed: {e}"))?;
         Ok(Some(crate::PresignedPut {
             url,
             method: "PUT".to_string(),
-            required_headers: vec![],
+            required_headers: vec![(GCS_IF_GENERATION_MATCH.to_string(), "0".to_string())],
             expires_at: std::time::SystemTime::now() + ttl,
         }))
     }
@@ -1700,6 +1713,54 @@ mod tests {
     }
 
     use super::*;
+
+    /// #138: `ifGenerationMatch=0` on a single upload. A presigned PUT is a
+    /// single upload too, so the signed URL must carry the condition (signed as
+    /// `x-goog-if-generation-match: 0` and handed back in `required_headers`),
+    /// or a direct client PUT silently overwrites a stored object.
+    #[tokio::test]
+    async fn presign_put_is_write_once() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("sa.json");
+        std::fs::write(&key_path, TEST_SA_JSON).unwrap();
+        let backend = GcsBackend::new("test-project", "test-bucket", &key_path)
+            .await
+            .expect("offline construction with a test key");
+        let put = crate::StorageBackend::presign_put(
+            &backend,
+            "chunks/ab/cd",
+            3,
+            std::time::Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .expect("a service-account key can sign");
+        assert!(
+            put.required_headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("x-goog-if-generation-match") && v == "0"),
+            "GCS presigned PUT is not write-once: required_headers={:?} url={}",
+            put.required_headers,
+            put.url
+        );
+        // Signed, so a client that drops the header gets a signature error
+        // instead of a silent overwrite.
+        let signed = put
+            .url
+            .split(['?', '&'])
+            .find_map(|kv| kv.strip_prefix("X-Goog-SignedHeaders="))
+            .unwrap_or_default();
+        assert_eq!(
+            signed, "host%3Bx-goog-if-generation-match",
+            "the condition is not in X-Goog-SignedHeaders: {}",
+            put.url
+        );
+    }
+
+    /// Throwaway test key shared with `tests/gcs_emulator_tests.rs`; it signs
+    /// locally and is never sent anywhere.
+    const TEST_SA_JSON: &str = include_str!("../tests/fixtures/gcs_test_service_account.json");
 
     // ---- PreconditionPermanent --------------------------------------------
 

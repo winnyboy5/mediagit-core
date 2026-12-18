@@ -62,16 +62,7 @@ mod gcs_emulator_tests {
         let creds_path = temp_dir.join("gcs_emulator_creds.json");
 
         // Minimal valid service account JSON (emulator doesn't validate)
-        let creds_content = r#"{
-            "type": "service_account",
-            "project_id": "test-project",
-            "private_key_id": "test-key-id",
-            "private_key": "-----BEGIN PRIVATE KEY-----\nMIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC1d3brosB4qpGd\nIn1su8hJFVUll7S1BzZpkTToD1iw4pJxqJX95jMm5j1xBQ8YzWCZosa3BlFTdGia\nSwBvYDBE0ADNoX0hmKF6mJ5h0rwVbeUnM4M+4BwkIp+v0+Grj9dl7he2ZHJ4SfRV\n9KdUZMBRJye3qPbrHNL020NPbz2wysBfxRd/k49L+XJsebEjsXyGB78S4gO6GblZ\nlNQ/kzkarpk3Diq7AWKdO66FrluQ0IitQuSPC+YFK81niBgGtE77YWVwpqj6mSj8\nHuh0Fh7sRq1r1SH9sfo4DH3fNnJT/PCP4LP/5zqU5wxIQNQkreG875ifThJlpmK0\nGl/lWUP1AgMBAAECggEAJyBPfUX1ru7D/7foiDHC4PMfDUB0/5VDB6b92803R8hK\nYARD9t8UB16cP8qh8yyRF/8vTlYn4dEXHrFuMhVwwt2AVtXrZ3uD0a2ndJsd35b2\n0il6smta1fW7LYuHPFkCzeD0ruhggAweCQx7qaghiT3ig+iD+LSZzZ6bGDz5da0c\npJCg+nLlyjcANyTKtP1CcS8e6JbpVy05II67PN0TG+okmBmIboBxHo7JJbvvePbf\nkmwfO+OdXaFLh4GhmRmuKE2d20lKHmc6H1tLhiWQxU2jvAZiIowuIVyHvC5xbCQa\n/1/0oc3RoMgnfLN4nCq+uZXftTAe+/+hY1VluSzsUQKBgQDfkVQ0hw51y8agK70u\nQbhfCxUPVbSiNBdJfcQNQPVKrCWyu2Ovtgsa79O+TUM2Gv/MSyP7J+ANDx80bTRr\nrHNb+7dtpGotPUMk2By237nOZAsrX4uzAev+H673h8cV5tqFgOEUSdAnP05VE5kS\nYCjRQtwt/6T663vGPbpRArrAuQKBgQDPyp9YsU4MGfEajffkU/32cIL1UBlaozHQ\n581pSua5r06VAdrlsNIW44N/2a8gQzMgtX//Ph8LGFUZKHewCP6guvyyE6+57mPg\nBfH2kKLPBrwjClGsfc0g7QuJBy7ok5+H1BesgZH/4ANdVvgnX5pBA9NQVcPY30+J\nDQVIXl9nHQKBgQC0FIbELMlr/vEGEVU4Dj3paK7VBE8UnGrpioFBv8IVHObcue5J\nGZSGZQmk7u0lhsfmkdvwsSTawAR9oT0pQeZGAFK24UmZGRCde+pdL4amBZWtoS+Q\nyAqETpcL0XV+Yc5A3Rfv1KjzBB4fj0KsN4KJVJawAoyshMPVYeFS4aT2GQKBgFcB\nH2FytBxLDHIy+ZXoOVFj4OG4jTUvWd9//7lTvHIJXlzz7uT3+a/NybTRwAtBN/o9\nJQAJ0dPCd3dWQ285BOzl/oLNzWmL0NPviVXVT+Zhiosdef9AmZBs0MSqdlC55zVn\ncBYyFqDN+nqtvLA3zo3kfSmJD70SG+plwk1//nBdAoGBAMmJUQ32rXrsutFdPpYO\nhAqcDOwGMuaWBeXvTOWs6srAXiQUrdTvtjGxP+KHvt5f7vcFd4GC1zf7PGabdKqF\n/HjHfYxdwx3NpSIo9tDkYNzDGYlCs0IJPZf10GV2XOkBIg6MgJi/0zWqcBiiYufm\ngDBxD5SRvGggLm5s/FcV+LS5\n-----END PRIVATE KEY-----",
-            "client_email": "test@test-project.iam.gserviceaccount.com",
-            "client_id": "123456789",
-            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-            "token_uri": "https://oauth2.googleapis.com/token"
-        }"#;
+        let creds_content = include_str!("fixtures/gcs_test_service_account.json");
 
         let mut file =
             fs::File::create(&creds_path).expect("Failed to create temporary credentials file");
