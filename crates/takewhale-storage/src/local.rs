@@ -1257,6 +1257,36 @@ mod tests {
         assert_eq!(all.len(), 3);
     }
 
+    /// #138: on the local backend `put_new` is write-once. A second write of the
+    /// key reports `AlreadyThere`, keeps the first bytes, and leaves no temp file.
+    #[tokio::test]
+    async fn put_new_is_write_once_and_leaves_no_temp_file() {
+        use crate::PutOutcome;
+        let temp_dir = TempDir::new().unwrap();
+        let backend = LocalBackend::new(temp_dir.path()).await.unwrap();
+        let key = "chunks/abcdef0123";
+
+        assert_eq!(
+            backend.put_new(key, b"first").await.unwrap(),
+            PutOutcome::Stored
+        );
+        assert_eq!(
+            backend.put_new(key, b"second").await.unwrap(),
+            PutOutcome::AlreadyThere
+        );
+        assert_eq!(backend.get(key).await.unwrap(), b"first");
+
+        let dir = backend.object_path(key).parent().unwrap().to_path_buf();
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.contains(".tmp")),
+            "temp file left next to the object: {names:?}"
+        );
+    }
+
     #[tokio::test]
     async fn test_atomic_write() {
         let temp_dir = TempDir::new().unwrap();

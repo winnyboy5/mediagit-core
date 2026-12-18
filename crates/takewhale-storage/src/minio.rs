@@ -2058,6 +2058,118 @@ mod tests {
         assert_eq!(b.strip_prefix(&wire), logical);
     }
 
+    /// #138: a one-request S3 stub. Every request gets `(status, body)`; the
+    /// raw request heads are recorded so a test can see the headers sent.
+    async fn stub_s3(
+        status: &'static str,
+        body: &'static str,
+    ) -> (MinIOBackend, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let heads = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let heads2 = heads.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = sock.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                heads2
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf).to_lowercase());
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        let creds = aws_sdk_s3::config::Credentials::new("ak", "sk", None, None, "stub");
+        let s3_config = aws_sdk_s3::config::Builder::new()
+            .behavior_version(aws_sdk_s3::config::BehaviorVersion::latest())
+            .endpoint_url(&endpoint)
+            .credentials_provider(creds)
+            .force_path_style(true)
+            .region(aws_sdk_s3::config::Region::new("us-east-1"))
+            .retry_config(aws_sdk_s3::config::retry::RetryConfig::disabled())
+            .http_client(crate::http_pool::shared())
+            .build();
+        let cfg = MinIOConfig {
+            endpoint: endpoint.clone(),
+            bucket: "b".to_string(),
+            access_key: "ak".to_string(),
+            secret_key: "sk".to_string(),
+            max_retries: 1,
+            initial_retry_delay_ms: 1,
+            ..Default::default()
+        };
+        let backend = MinIOBackend {
+            client: Client::from_conf(s3_config),
+            config: Arc::new(cfg.clone()),
+            stats: Arc::new(MinIOStats::new()),
+            mpu_sem: Arc::new(Semaphore::new(16)),
+            op_sem: Arc::new(Semaphore::new(64)),
+            endpoint: cfg.endpoint,
+            bucket: cfg.bucket,
+            _access_key: cfg.access_key,
+            _secret_key: cfg.secret_key,
+        };
+        (backend, heads)
+    }
+
+    const S3_PRECONDITION_FAILED: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>PreconditionFailed</Code><Message>At least one of the pre-conditions you specified did not hold</Message></Error>";
+
+    /// #138: `put_new` sends `If-None-Match: *` and maps the 412 an existing
+    /// key answers with to `AlreadyThere`, not an error.
+    #[tokio::test]
+    async fn put_new_sends_if_none_match_and_412_is_already_there() {
+        use crate::StorageBackend;
+        let (b, heads) = stub_s3("412 Precondition Failed", S3_PRECONDITION_FAILED).await;
+        let got = b.put_new("chunks/ab/cd", b"abc").await;
+        assert_eq!(got.unwrap(), PutOutcome::AlreadyThere);
+        let heads = heads.lock().unwrap();
+        assert!(
+            heads
+                .iter()
+                .any(|h| h.starts_with("put ") && h.contains("\r\nif-none-match: *\r\n")),
+            "PutObject must carry if-none-match: *. Heads: {heads:?}"
+        );
+    }
+
+    /// #138: a plain `put` (refs, manifests, repair) must NOT be write-once, or
+    /// every update of a mutable key would fail with 412.
+    #[tokio::test]
+    async fn plain_put_sends_no_if_none_match() {
+        use crate::StorageBackend;
+        let (b, heads) = stub_s3("200 OK", "").await;
+        b.put("refs/heads/main", b"abc").await.unwrap();
+        let heads = heads.lock().unwrap();
+        assert!(heads.iter().any(|h| h.starts_with("put ")), "{heads:?}");
+        assert!(
+            heads.iter().all(|h| !h.contains("if-none-match")),
+            "a mutable put must not be conditional. Heads: {heads:?}"
+        );
+    }
+
+    /// #138: a 412 on a plain `put` is a real failure, never `Ok`.
+    #[tokio::test]
+    async fn plain_put_412_is_an_error() {
+        use crate::StorageBackend;
+        let (b, _) = stub_s3("412 Precondition Failed", S3_PRECONDITION_FAILED).await;
+        assert!(b.put("refs/heads/main", b"abc").await.is_err());
+    }
+
     /// Presigning is offline. The write-once header must be signed into the URL
     /// and handed back, or the client's PUT silently overwrites.
     #[tokio::test]

@@ -1136,6 +1136,114 @@ mod tests {
         }
     }
 
+    /// #138: like `stub_azure`, but records each whole request head (lower
+    /// case) so a test can check the write-once header was sent. PUTs answer
+    /// `put_status`; everything else answers an empty listing.
+    async fn stub_azure_heads(
+        put_status: &'static str,
+        put_body: String,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let heads2 = heads.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                let is_put = head.starts_with("put ");
+                heads2.lock().unwrap().push(head);
+                let (status, body) = if is_put {
+                    (put_status, put_body.clone())
+                } else {
+                    (
+                        "200 OK",
+                        "<?xml version=\"1.0\"?><EnumerationResults ContainerName=\"c\"><Prefix/><Marker/><MaxResults>1</MaxResults><Delimiter>/</Delimiter><Blobs/><NextMarker/></EnumerationResults>"
+                            .to_string(),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            }
+        });
+        (
+            format!("{STUB_CONN}BlobEndpoint=http://127.0.0.1:{port}/devstoreaccount1;"),
+            heads,
+        )
+    }
+
+    /// #138: `put_new` must send the write-once condition on Put Blob; the
+    /// stub answering 409 BlobAlreadyExists alone does not prove it was asked.
+    #[tokio::test]
+    async fn put_new_sends_if_none_match_on_put_blob() {
+        let (conn, heads) = stub_azure_heads("201 Created", String::new()).await;
+        let backend = AzureBackend::with_connection_string("c", conn)
+            .await
+            .unwrap();
+        let got = crate::StorageBackend::put_new(&backend, "chunks/ab/cd", b"x").await;
+        assert_eq!(got.unwrap(), crate::PutOutcome::Stored);
+        let heads = heads.lock().unwrap();
+        assert!(
+            heads
+                .iter()
+                .any(|h| h.starts_with("put ") && h.contains("\r\nif-none-match: *\r\n")),
+            "Put Blob must carry if-none-match: *. Heads: {heads:?}"
+        );
+    }
+
+    /// #138: a plain `put` (mutable keys) must not be conditional.
+    #[tokio::test]
+    async fn plain_put_sends_no_if_none_match() {
+        let (conn, heads) = stub_azure_heads("201 Created", String::new()).await;
+        let backend = AzureBackend::with_connection_string("c", conn)
+            .await
+            .unwrap();
+        crate::StorageBackend::put(&backend, "refs/heads/main", b"x")
+            .await
+            .unwrap();
+        let heads = heads.lock().unwrap();
+        assert!(heads.iter().any(|h| h.starts_with("put ")), "{heads:?}");
+        assert!(
+            heads.iter().all(|h| !h.contains("if-none-match")),
+            "a mutable put must not be conditional. Heads: {heads:?}"
+        );
+    }
+
+    /// #138: a SAS signs no request headers, so the presigned PUT is
+    /// write-once only if `required_headers` hands the client the condition.
+    #[tokio::test]
+    async fn presign_put_hands_back_if_none_match() {
+        let (conn, _) = stub_azure_heads("201 Created", String::new()).await;
+        let backend = AzureBackend::with_connection_string("c", conn)
+            .await
+            .unwrap();
+        let put = crate::StorageBackend::presign_put(
+            &backend,
+            "chunks/ab/cd",
+            1,
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap()
+        .expect("Azure presigns with an account key");
+        assert!(
+            put.required_headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "*"),
+            "{:?}",
+            put.required_headers
+        );
+    }
+
     #[test]
     fn test_validate_key_empty() {
         assert!(AzureBackend::validate_key("").is_err());

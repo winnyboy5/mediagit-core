@@ -5490,6 +5490,34 @@ mod write_once_tests {
         );
     }
 
+    /// `ObjectDatabase::write` without a smart compressor (`new`,
+    /// `without_compression`) has its own store call; the tests above only
+    /// reach `write_with_path`, so this one pins the plain path.
+    #[tokio::test]
+    async fn plain_odb_write_uses_put_new() {
+        for compressed in [true, false] {
+            let spy = StdArc::new(PutSpy::default());
+            let odb = if compressed {
+                ObjectDatabase::new(spy.clone(), 100)
+            } else {
+                ObjectDatabase::without_compression(spy.clone(), 100)
+            };
+            let oid = odb
+                .write(ObjectType::Blob, b"a loose object on the plain path")
+                .await
+                .unwrap();
+            assert!(
+                spy.inner.exists(&oid.to_hex()).await.unwrap(),
+                "compressed={compressed}: the object was not stored"
+            );
+            let puts = spy.puts.lock().unwrap().clone();
+            assert!(
+                puts.is_empty(),
+                "compressed={compressed}: content-addressed keys written with put: {puts:?}"
+            );
+        }
+    }
+
     /// The other write sites: parallel chunking, the file-streaming pipeline
     /// and the smart-compression `write_with_path`.
     #[tokio::test]
