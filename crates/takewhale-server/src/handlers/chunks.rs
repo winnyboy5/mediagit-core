@@ -2565,6 +2565,72 @@ mod download_chunk_streaming_tests {
         }
     }
 
+    /// Every read of the chunk fails with a transient (not not-found) error.
+    #[derive(Debug)]
+    struct ResetBackend(Arc<dyn StorageBackend>);
+
+    #[async_trait::async_trait]
+    impl StorageBackend for ResetBackend {
+        async fn get(&self, _key: &str) -> anyhow::Result<Vec<u8>> {
+            anyhow::bail!("connection reset by peer")
+        }
+        async fn get_streaming(
+            &self,
+            _key: &str,
+        ) -> anyhow::Result<
+            std::pin::Pin<
+                Box<dyn futures::Stream<Item = anyhow::Result<bytes::Bytes>> + Send + 'static>,
+            >,
+        > {
+            anyhow::bail!("connection reset by peer")
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.0.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.0.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.0.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.0.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            self.0.head(key).await
+        }
+    }
+
+    /// Review (#131): the chunk-download 503 for a storage read that keeps
+    /// failing carries `Retry-After`, so the client's `Retry::Safe` loop retries
+    /// it instead of treating it as final.
+    #[tokio::test]
+    async fn download_chunk_storage_failure_503_carries_retry_after() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = "test-repo".to_string();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let base = get_or_init_storage(&state, &repo_path)
+            .await
+            .expect("storage");
+        state
+            .storage_backends
+            .write()
+            .await
+            .insert(repo_path, Arc::new(ResetBackend(base)));
+
+        let resp = download_chunk(Path((repo, "a".repeat(64))), State(state), None)
+            .await
+            .expect("a transient failure is a response, not an Err status");
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            resp.headers().get("retry-after").map(|v| v.as_bytes()),
+            Some(&b"5"[..]),
+            "a transient chunk-read 503 must say when to come back"
+        );
+    }
+
     #[tokio::test]
     async fn download_chunk_uses_get_streaming_not_get() {
         let tmp = tempfile::tempdir().unwrap();

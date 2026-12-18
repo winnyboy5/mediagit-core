@@ -2891,6 +2891,22 @@ mod send_control_tests {
         assert_eq!(seen.lock().unwrap().len(), 1, "a bare 503 is final");
     }
 
+    /// Review (#131): a 4xx is the caller's request being wrong; `Safe` must
+    /// return it after one request, even when the server adds `Retry-After`.
+    #[tokio::test]
+    async fn safe_does_not_retry_a_4xx() {
+        for status in ["400 Bad Request", "404 Not Found", "409 Conflict"] {
+            let (url, seen) = scripted(vec![Step::Reply(status, "retry-after: 0\r\n")]).await;
+            let resp = get(&url, Retry::Safe).await.expect("a 4xx is a response");
+            assert!(resp.status().is_client_error(), "{status}");
+            assert_eq!(
+                seen.lock().unwrap().len(),
+                1,
+                "{status} must not be retried"
+            );
+        }
+    }
+
     #[test]
     fn safe_gives_up_at_the_wall_clock_budget() {
         let budget = Duration::from_secs(120);

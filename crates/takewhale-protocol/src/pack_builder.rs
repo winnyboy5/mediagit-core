@@ -731,6 +731,20 @@ mod pack_put_retry_tests {
         ));
     }
 
+    /// Review (#131): the transport backoff is equal-jitter, so concurrent
+    /// uploads that failed together do not retry in lockstep, and the wait
+    /// never drops below half the ceiling (attempt 4: ceiling 4000ms).
+    #[test]
+    fn transport_backoff_is_jittered_within_half_to_full_ceiling() {
+        let seen: std::collections::HashSet<u64> =
+            (0..64).map(|_| pack_put_backoff_ms(4)).collect();
+        assert!(seen.len() > 1, "backoff is not jittered: always {seen:?}");
+        assert!(
+            seen.iter().all(|w| (2_000..=4_000).contains(w)),
+            "equal jitter must stay in [ceiling/2, ceiling]: {seen:?}"
+        );
+    }
+
     #[test]
     fn backoff_grows_and_is_capped() {
         assert!(pack_put_backoff_ms(0) < pack_put_backoff_ms(6));
