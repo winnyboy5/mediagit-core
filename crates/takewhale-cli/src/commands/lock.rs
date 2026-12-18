@@ -195,7 +195,7 @@ impl LockCmd {
     /// uses the string or the credential's principal cannot be told from here,
     /// so an identity is required either way.)
     async fn resolve_owner(&self, explicit: Option<String>) -> Result<String> {
-        if let Some(owner) = explicit {
+        if let Some(owner) = super::super::author::non_blank(explicit) {
             return Ok(owner);
         }
         let repo_root = find_repo_root()?;

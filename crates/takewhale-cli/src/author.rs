@@ -13,7 +13,8 @@ use crate::output::CodedError;
 use anyhow::Result;
 use std::path::Path;
 
-fn non_blank(v: Option<String>) -> Option<String> {
+/// A value that is empty or only spaces counts as unset, from any source.
+pub(crate) fn non_blank(v: Option<String>) -> Option<String> {
     v.filter(|s| !s.trim().is_empty())
 }
 

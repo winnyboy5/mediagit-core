@@ -629,3 +629,40 @@ fn global_refuses_real_repo_keys() {
     }
     assert!(!h.join(".takewhaleconfig").exists());
 }
+
+/// Re-review #129: a blank `--tagger` / `--email` must not be recorded as the
+/// tagger (the resolver treats blank as unset everywhere else, and `commit
+/// --author` refuses a blank name). Either refusing or falling through to the
+/// configured value is fine; writing an empty name or email is not.
+#[test]
+fn tag_blank_tagger_or_email_flag_is_not_recorded() {
+    let (home, dir) = repo();
+    let (h, d) = (home.path(), dir.path());
+    set_global(h, d, "Global P", "global@x.io");
+    stage(h, d, "a.txt");
+    cmd(h, d).args(["commit", "-m", "a"]).assert().success();
+    for (tag, flag, val) in [("v1", "--tagger", ""), ("v2", "--email", "   ")] {
+        let ok = cmd(h, d)
+            .args(["tag", "create", tag, "-m", "rel", flag, val])
+            .output()
+            .unwrap()
+            .status
+            .success();
+        if !ok {
+            continue;
+        }
+        let out = cmd(h, d)
+            .args(["tag", "show", tag])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let t = String::from_utf8_lossy(&out);
+        let line = t.lines().find(|l| l.starts_with("Tagger:")).unwrap_or("");
+        assert!(
+            line.contains("Global P") && line.contains("<global@x.io>"),
+            "{flag} {val:?} recorded a blank tagger field: {line:?}"
+        );
+    }
+}

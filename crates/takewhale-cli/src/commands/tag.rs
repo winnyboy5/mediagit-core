@@ -382,7 +382,8 @@ impl TagCmd {
         opts: &CreateOpts,
     ) -> Result<(String, String)> {
         let (name, email) = super::super::author::configured_author(repo_path).await?;
-        match (opts.tagger.clone().or(name), opts.email.clone().or(email)) {
+        let flag = |v: &Option<String>| super::super::author::non_blank(v.clone());
+        match (flag(&opts.tagger).or(name), flag(&opts.email).or(email)) {
             (Some(n), Some(e)) => Ok((n, e)),
             _ => Err(super::super::author::author_missing("tag").into()),
         }
