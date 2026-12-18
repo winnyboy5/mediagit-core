@@ -507,3 +507,45 @@ fn config_rejects_an_unknown_key() {
         .failure()
         .stderr(predicate::str::contains("unknown config key"));
 }
+
+// ============================================================================
+// Editor command (#141)
+// ============================================================================
+
+/// #141: `commit -e` runs `$VISUAL` ahead of `$EDITOR`, as a command whose
+/// value carries arguments and a quoted path with a space; the message file
+/// comes last. Scripts run through `sh`, so nothing is exec'd while being written.
+#[cfg(unix)]
+#[test]
+fn commit_edit_runs_visual_with_its_arguments() {
+    let temp = TempDir::new().unwrap();
+    let dir = temp.path();
+    init_repo(dir);
+    add_file(dir, "a.txt", "a");
+
+    let bin = TempDir::new().unwrap();
+    // Writes the message only when called as `<script> --wait <file>`.
+    let visual = bin.path().join("my visual.sh");
+    fs::write(
+        &visual,
+        "[ \"$1\" = --wait ] && [ $# -eq 2 ] || exit 3\nprintf 'from visual\\n' > \"$2\"\n",
+    )
+    .unwrap();
+    let editor = bin.path().join("editor.sh");
+    fs::write(&editor, "printf 'from editor\\n' > \"$1\"\n").unwrap();
+
+    takewhale()
+        .args(["commit", "-e"])
+        .env("VISUAL", format!("sh '{}' --wait", visual.display()))
+        .env("EDITOR", format!("sh '{}'", editor.display()))
+        .current_dir(dir)
+        .assert()
+        .success();
+    takewhale()
+        .arg("log")
+        .current_dir(dir)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("from visual"))
+        .stdout(predicate::str::contains("from editor").not());
+}
