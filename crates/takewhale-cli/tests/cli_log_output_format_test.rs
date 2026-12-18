@@ -179,3 +179,27 @@ fn piped_human_logs_have_no_ansi_and_no_source_paths() {
         "source locations in output:\n{stderr}"
     );
 }
+
+/// Re-review #130: `compact` is a human format too (`--log-format compact` or
+/// `TAKEWHALE_LOG_FORMAT=compact`); piped, it must not carry ANSI escapes.
+#[test]
+fn piped_compact_logs_have_no_ansi() {
+    let dir = TempDir::new().unwrap();
+    init_repo(dir.path());
+
+    let out = takewhale()
+        .args(["--log-format", "compact", "status"])
+        .current_dir(dir.path())
+        .assert()
+        .success()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(out).unwrap();
+
+    assert!(!stderr.trim().is_empty(), "no log lines were captured");
+    assert!(
+        !stderr.contains('\x1b'),
+        "ANSI escapes in piped compact output:\n{stderr}"
+    );
+}

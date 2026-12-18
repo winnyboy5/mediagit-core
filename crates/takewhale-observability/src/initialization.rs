@@ -117,18 +117,15 @@ pub fn init_tracing_with_config(config: LogConfig) -> Result<(), LogError> {
                 .with_span_events(FmtSpan::CLOSE)
                 .compact();
 
-            if config.use_timestamps && config.use_color {
+            // As for Pretty: colour only when the stream is a terminal, so a
+            // pipe or a log file never gets escape codes.
+            let ansi = config.use_color && stream_is_terminal(&config.output);
+            if config.use_timestamps {
                 registry
-                    .with(layer.with_timer(fmt::time::SystemTime).with_ansi(true))
+                    .with(layer.with_timer(fmt::time::SystemTime).with_ansi(ansi))
                     .init();
-            } else if config.use_timestamps {
-                registry
-                    .with(layer.with_timer(fmt::time::SystemTime).with_ansi(false))
-                    .init();
-            } else if config.use_color {
-                registry.with(layer.without_time().with_ansi(true)).init();
             } else {
-                registry.with(layer.without_time().with_ansi(false)).init();
+                registry.with(layer.without_time().with_ansi(ansi)).init();
             }
         }
         LogFormat::Json => {
