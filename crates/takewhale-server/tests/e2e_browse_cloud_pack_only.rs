@@ -144,7 +144,7 @@ async fn browse_download_serves_chunks_known_only_through_the_pack_index() {
         .await
         .unwrap();
 
-    let (base_url, _handle) = start_test_server(server_repos).await;
+    let (base_url, _handle) = start_test_server(server_repos.clone()).await;
     takewhale_protocol::ensure_crypto_provider();
     let client = reqwest::Client::new();
     let done = client
@@ -176,5 +176,22 @@ async fn browse_download_serves_chunks_known_only_through_the_pack_index() {
         &body[..],
         &expected[..],
         "browse download must return the exact bytes"
+    );
+
+    // Cold start: a fresh server (as after a restart) has an empty pack_index
+    // and must load it from the manifests on disk before streaming.
+    let (cold_url, _cold) = start_test_server(server_repos).await;
+    let body = client
+        .get(format!("{cold_url}/p115/files/scene.bin?ref=main"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .expect("the cold-start download must stream to completion");
+    assert_eq!(
+        &body[..],
+        &expected[..],
+        "cold-start download must return the exact bytes"
     );
 }
