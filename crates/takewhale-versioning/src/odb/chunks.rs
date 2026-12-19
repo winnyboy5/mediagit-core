@@ -2403,20 +2403,25 @@ impl ObjectDatabase {
             .head(pack_key)
             .await?
             .ok_or_else(|| anyhow::anyhow!("pack {} not found", pack_key))?;
+        let not_a_pack =
+            |why: String| anyhow::Error::new(NotAPack(format!("pack {pack_key}: {why}")));
         if size < PACK_HEADER_SIZE as u64 + 4 + TRAILER {
-            anyhow::bail!("pack {} too short", pack_key);
+            return Err(not_a_pack("too short".into()));
         }
         let idx_end = size - TRAILER;
         let off_bytes = self.storage.get_range(pack_key, idx_end, 8).await?;
-        let idx_off = u64::from_le_bytes(off_bytes[..8].try_into()?);
+        let Some(off_bytes) = off_bytes.get(..8).and_then(|b| <[u8; 8]>::try_from(b).ok()) else {
+            return Err(not_a_pack("short trailer read".into()));
+        };
+        let idx_off = u64::from_le_bytes(off_bytes);
         if idx_off < PACK_HEADER_SIZE as u64 || idx_off + 4 > idx_end {
-            anyhow::bail!("pack {} has an invalid index offset", pack_key);
+            return Err(not_a_pack("invalid index offset".into()));
         }
         let raw = self
             .storage
             .get_range(pack_key, idx_off, idx_end - idx_off)
             .await?;
-        let index = PackIndex::from_bytes(&raw)?;
+        let index = PackIndex::from_bytes(&raw).map_err(|e| not_a_pack(e.to_string()))?;
         Ok(index
             .iter()
             .filter(|(_, (off, len))| off + *len as u64 <= idx_off)
@@ -2436,6 +2441,15 @@ impl ObjectDatabase {
                     for (oid, offset, len) in entries {
                         locator.insert(oid, pack, offset, len);
                     }
+                }
+                // #115: pack keys are write-once, so a key that is not a
+                // readable pack (a cloud pack of raw entries, read through the
+                // server's pack index instead) never becomes one. Record it with
+                // no entries so later misses skip it. A storage error is not
+                // recorded, so the key is tried again.
+                Err(e) if e.downcast_ref::<NotAPack>().is_some() => {
+                    debug!(pack = pack_key, error = %e, "Not a readable pack; skipped from now on");
+                    locator.add_pack(&pack_key);
                 }
                 Err(e) => warn!(pack = pack_key, error = %e, "Failed to index pack file"),
             }
@@ -5773,5 +5787,86 @@ mod chunk_source_tests {
             .expect("streams through the source");
         assert_eq!(n, whole.len() as u64);
         assert_eq!(out, whole);
+    }
+}
+
+/// A key under `packs/` whose bytes are not a pack this database can index
+/// (as opposed to a storage error reading it). See `index_new_packs`.
+#[derive(Debug)]
+struct NotAPack(String);
+
+impl std::fmt::Display for NotAPack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotAPack {}
+
+/// #115 review: a key under `packs/` that is not a readable pack (a cloud pack
+/// of raw entries, known to the server only through its pack index) is
+/// examined once, not on every miss. Pack keys are write-once, so a format
+/// failure is permanent; each miss used to re-read every such key under the
+/// pack-membership write lock.
+#[cfg(test)]
+mod unreadable_pack_tests {
+    use crate::{ObjectDatabase, Oid};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use takewhale_storage::StorageBackend;
+    use takewhale_storage::mock::MockBackend;
+
+    #[derive(Debug)]
+    struct HeadCounting {
+        inner: MockBackend,
+        pack_heads: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl StorageBackend for HeadCounting {
+        async fn get(&self, key: &str) -> anyhow::Result<Vec<u8>> {
+            self.inner.get(key).await
+        }
+        async fn put(&self, key: &str, data: &[u8]) -> anyhow::Result<()> {
+            self.inner.put(key, data).await
+        }
+        async fn exists(&self, key: &str) -> anyhow::Result<bool> {
+            self.inner.exists(key).await
+        }
+        async fn delete(&self, key: &str) -> anyhow::Result<()> {
+            self.inner.delete(key).await
+        }
+        async fn list_objects(&self, prefix: &str) -> anyhow::Result<Vec<String>> {
+            self.inner.list_objects(prefix).await
+        }
+        async fn head(&self, key: &str) -> anyhow::Result<Option<u64>> {
+            if key.starts_with("packs/") {
+                self.pack_heads.fetch_add(1, Ordering::SeqCst);
+            }
+            self.inner.head(key).await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_pack_key_is_examined_once() {
+        let pack_heads = Arc::new(AtomicUsize::new(0));
+        let inner = MockBackend::new();
+        for i in 0..4u8 {
+            let key = format!("packs/{}", format!("{i:02x}").repeat(32));
+            inner.put(&key, &[i; 200]).await.unwrap();
+        }
+        let storage: Arc<dyn StorageBackend> = Arc::new(HeadCounting {
+            inner,
+            pack_heads: Arc::clone(&pack_heads),
+        });
+        let odb = ObjectDatabase::new(storage, 100);
+        for i in 0..3u8 {
+            assert!(odb.get_chunk(&Oid::hash(&[i])).await.is_err());
+        }
+        assert_eq!(
+            pack_heads.load(Ordering::SeqCst),
+            4,
+            "each unreadable pack key must be examined once, not on every miss"
+        );
     }
 }
