@@ -1,11 +1,11 @@
 // Stitch the chapter clips into one mp4 with a title card before each chapter, intro/outro cards, silent card audio and an SRT.
 // Reads OUT/NN-slug.json (written by demo.ts stop()): { id, title, clip }.
-// Usage: node stitch.mjs [OUT]   (default D:\own\saas\qa-live\demo)
+// Usage: node stitch.mjs [OUT]   (default <repo>/../qa-live/demo)
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-const OUT = process.argv[2] ?? process.env.TW_DEMO_OUT ?? 'D:\\own\\saas\\qa-live\\demo'
+const OUT = process.argv[2] ?? process.env.TW_DEMO_OUT ?? resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'qa-live', 'demo')
 const NL = String.fromCharCode(10)
 const run =(cmd, args) => execFileSync(cmd, args, { cwd: OUT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 

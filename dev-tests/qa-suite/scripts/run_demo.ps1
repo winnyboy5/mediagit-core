@@ -1,7 +1,7 @@
 # Demo video runner: Playwright drives the real release desktop app (ui/tests/e2e/demo),
 # one clip per chapter, then cloud cleanup, Silo wipe and stitch. ASCII-only, PS 5.1.
 #   -Chapters "01,07"   only these chapters (default: all)
-# Output: D:\own\saas\qa-live\demo\NN-slug.mp4 and takewhale-demo.mp4.
+# Output: <repo>\..\qa-live\demo\NN-slug.mp4 (TW_DEMO_OUT overrides) and takewhale-demo.mp4.
 # Exit: 0 ok; 1 playwright failed; 3 cloud or Silo cleanup failed; 4 stitch failed; 73 bad -Chapters.
 # Teardown (demo-setup.ts) stops only the processes this run recorded. The cloud cleaner
 # refuses while ANY takewhale process runs, so a user session left open fails the run (exit 3).
@@ -19,7 +19,8 @@ if (-not $env:TW_DEMO_NO_ENV) { . (Join-Path $PSScriptRoot "campaign_env.ps1") }
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $ui   = Join-Path $repo "ui"
-$out  = "D:\own\saas\qa-live\demo"
+$out  = $env:TW_DEMO_OUT
+if (-not $out) { $out = Join-Path (Split-Path $repo -Parent) "qa-live\demo" }
 New-Item -ItemType Directory -Force $out | Out-Null
 $env:TW_DEMO_OUT = $out
 

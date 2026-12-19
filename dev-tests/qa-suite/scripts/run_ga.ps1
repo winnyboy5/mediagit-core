@@ -38,7 +38,8 @@
 param([string]$RunId = "20260820-ga1")
 
 $ErrorActionPreference = "Continue"
-Set-Location "D:\own\saas\takewhale-core\dev-tests\qa-suite\scripts"
+Set-Location $PSScriptRoot
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 
 Add-Type -Name Power -Namespace Win32 -MemberDefinition @"
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -66,7 +67,7 @@ foreach ($b in @("..\..\..\target\release\takewhale.exe", "..\..\..\target\relea
         Write-Host ("{0}  {1:N0} bytes  built {2}" -f $f.Name, $f.Length, $f.LastWriteTime)
     } else { Write-Host "FATAL: MISSING $b"; exit 95 }
 }
-Write-Host ("HEAD = " + (git -C "D:\own\saas\takewhale-core" rev-parse --short HEAD))
+Write-Host ("HEAD = " + (git -C $repoRoot rev-parse --short HEAD))
 
 $startedAt = Get-Date
 

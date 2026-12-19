@@ -4,7 +4,7 @@
 # `docker compose -f docker-compose.minio.yml down -v`. That file now pulls
 # Silo images (914412e), but the Docker daemon is not running on this box at
 # all: the S3 backend is a NATIVE silo.exe --
-#   C:\Users\Admin\silo\silo.exe server D:\silo-data --address 127.0.0.1:9000
+#   <silo folder>\silo.exe server <data folder> --address 127.0.0.1:9000
 #
 # Running the Docker script here is worse than useless. `down -v` fails on a
 # dead daemon, and then its health probe HTTP-GETs :9000 and PASSES, because
@@ -28,9 +28,11 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$repo = "D:\own\saas\takewhale-core"
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $qa   = Join-Path $repo "dev-tests\qa-suite"
-$mc   = "C:\Users\Admin\silo\mcli.exe"
+# Same variable as qa-live S-13: the Silo/MinIO client.
+$mc   = $env:TW_QA_MCLI
+if (-not $mc) { Say "FATAL: set TW_QA_MCLI to the Silo/MinIO mcli.exe"; exit 90 }
 Set-Location $repo
 
 function Say([string]$m) { Write-Host ("[clean] " + $m) }

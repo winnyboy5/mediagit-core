@@ -19,8 +19,8 @@ use tempfile::TempDir;
 
 // Fixture root. Resolved from the workspace root at runtime by
 // `TestPaths::test_files_dir()` — this used to be two cfg-gated absolute
-// paths baked to one developer's machine (`D:\own\...` /
-// `/mnt/d/own/...`), so on every other machine, CI included, the fixture
+// paths baked to one developer's machine (`D:\...` /
+// `/mnt/d/...`), so on every other machine, CI included, the fixture
 // lookups silently missed and every media assertion below skipped.
 fn test_files_dir() -> std::path::PathBuf {
     takewhale_test_utils::TestPaths::announce_fixture_root(

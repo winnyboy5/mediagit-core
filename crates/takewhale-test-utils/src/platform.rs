@@ -88,7 +88,7 @@ impl TestPaths {
     /// tell "this suite had nothing to run" from "this suite passed", and it
     /// also makes a MISRESOLVED root obvious — previously indistinguishable
     /// from an absent one, which is how eight test files sat pointing at
-    /// `/mnt/d/own/saas/takewhale-core/test-files` and silently skipped
+    /// `/mnt/d/<path>/takewhale-core/test-files` and silently skipped
     /// everywhere except one developer's WSL install.
     ///
     /// `TAKEWHALE_REQUIRE_TEST_FILES=1` turns the absence into a panic, so a

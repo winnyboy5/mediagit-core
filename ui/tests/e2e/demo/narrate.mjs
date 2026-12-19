@@ -5,9 +5,9 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-const OUT = process.argv[2] ?? process.env.TW_DEMO_OUT ?? 'D:\\own\\saas\\qa-live\\demo'
+const OUT = process.argv[2] ?? process.env.TW_DEMO_OUT ?? resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'qa-live', 'demo')
 const engine = process.env.TW_DEMO_TTS ?? 'kitten'
 if (engine === 'none') process.exit(0)
 if (!['sapi', 'kitten'].includes(engine)) { console.error(`narrate: unknown TW_DEMO_TTS=${engine}`); process.exit(2) }
