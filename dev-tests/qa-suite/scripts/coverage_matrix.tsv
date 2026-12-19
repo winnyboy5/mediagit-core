@@ -14,6 +14,8 @@ init	--initial-branch	yes	OK
 init	--template	yes	USAGE
 clone	-(bare invocation)	no	EXPECTED-ERR
 clone	-b,--branch	yes	EXPECTED-ERR
+clone	--partial	no	EXPECTED-ERR
+clone	--sparse	yes	EXPECTED-ERR
 add	-(bare invocation)	no	OK
 add	-A,--all	no	OK
 add	-p,--patch	no	USAGE

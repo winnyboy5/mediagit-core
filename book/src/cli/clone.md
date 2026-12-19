@@ -29,6 +29,17 @@ Local directory to clone into. Defaults to the repository name derived from the 
 #### `-b <BRANCH>`, `--branch <BRANCH>`
 Check out the specified branch after cloning instead of the default (`main`).
 
+#### `--partial`
+Leave large files out of the clone. History and small files download now; each
+large file downloads the first time something needs it, such as a checkout,
+`restore` or `diff`. Needs a server URL (not a local path) on a server that
+supports it. See [Partial clone](#partial-clone).
+
+#### `--sparse <DIR>`
+Check out only these directories (cone mode, as `sparse-checkout set`). Repeat
+the flag or separate directories with commas. With `--partial`, large files
+outside them never download.
+
 #### `-q`, `--quiet`
 Suppress progress output.
 
@@ -58,6 +69,24 @@ Cloning into 'game-assets'...
 ```bash
 $ takewhale clone --branch production http://media-server.example.com/my-project
 ```
+
+## Partial clone
+
+```console
+$ takewhale clone --partial http://media-server.example.com/my-project
+$ takewhale clone --partial --sparse shots/seq010 http://media-server.example.com/my-project
+```
+
+A partial clone stores one version of each large file instead of all of them,
+so a project with many versions of large media clones quickly and stays small.
+Older versions download from `origin` when a command reads them, so those
+commands need the server to be reachable.
+
+- `fetch` and `pull` from `origin` leave new large files on the server too.
+  Fetches from other remotes download everything.
+- `push` works only to `origin`, and never downloads old versions to do it.
+- `fsck` and `verify` count large files not downloaded yet; they are not errors.
+- A partial clone cannot be the source of a clone from a local path.
 
 ## Other branches
 

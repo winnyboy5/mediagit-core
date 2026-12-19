@@ -554,3 +554,88 @@ async fn fetch_from_another_remote_brings_its_large_files() {
         "the fetcher only downloads from origin, so other's v4 must come now: grew {grew}"
     );
 }
+
+/// Widening a sparse partial clone downloads the new folder's large files in
+/// one batch, not one request per file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn widening_downloads_the_new_files_in_one_batch() {
+    let repos_root = TempDir::new().unwrap();
+    let (base_url, _server) = start_test_server(repos_root.path().to_path_buf()).await;
+    fs::create_dir_all(repos_root.path().join("media")).unwrap();
+    let url = format!("{base_url}/media");
+    let source = TempDir::new().unwrap();
+    run(source.path(), &["init", "-q"]);
+    fs::create_dir_all(source.path().join("shots")).unwrap();
+    fs::create_dir_all(source.path().join("props")).unwrap();
+    fs::write(source.path().join("shots/a.bin"), noise(40, 6 * MIB)).unwrap();
+    for i in 0..3u64 {
+        fs::write(
+            source.path().join(format!("props/{i}.bin")),
+            noise(41 + i, 6 * MIB),
+        )
+        .unwrap();
+    }
+    run(source.path(), &["add", "shots", "props"]);
+    run(source.path(), &["commit", "-m", "folders"]);
+    run(source.path(), &["remote", "add", "origin", &url]);
+    run(source.path(), &["push", "origin", "--all"]);
+
+    let parent = TempDir::new().unwrap();
+    let part = parent.path().join("part");
+    run(
+        parent.path(),
+        &[
+            "clone",
+            "--partial",
+            "--sparse",
+            "shots",
+            &url,
+            part.to_str().unwrap(),
+        ],
+    );
+    let out = takewhale()
+        .args(["sparse-checkout", "set", "shots", "props"])
+        .env("TAKEWHALE_LOG", "debug")
+        .current_dir(&part)
+        .assert()
+        .success();
+    let o = out.get_output();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let fetches = log.matches("fetching promised objects").count();
+    assert_eq!(fetches, 1, "one batched download for three files:\n{log}");
+    for i in 0..3u64 {
+        assert_eq!(
+            fs::read(part.join(format!("props/{i}.bin"))).unwrap(),
+            noise(41 + i, 6 * MIB)
+        );
+    }
+}
+
+/// No check downloads anything, in any of fsck's modes or verify's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn checks_download_nothing() {
+    let (_server, parent, url, _versions) = three_versions().await;
+    let part = parent.path().join("part");
+    run(
+        parent.path(),
+        &["clone", "--partial", &url, part.to_str().unwrap()],
+    );
+    let before = dir_bytes(&part.join(".takewhale"));
+    for args in [
+        &["fsck", "--full"][..],
+        &["fsck", "--all"][..],
+        &["verify"][..],
+        &["verify", "--checksums"][..],
+    ] {
+        takewhale().args(args).current_dir(&part).assert().success();
+        assert_eq!(
+            dir_bytes(&part.join(".takewhale")),
+            before,
+            "{args:?} downloaded something"
+        );
+    }
+}

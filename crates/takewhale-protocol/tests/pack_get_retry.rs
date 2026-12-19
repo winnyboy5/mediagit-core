@@ -45,8 +45,17 @@ async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
     head
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_failed_pack_get_starts_over_with_a_new_want() {
+/// How the stub answers the first `GET /objects/pack`; later GETs get the pack.
+#[derive(Clone, Copy)]
+enum FirstGet {
+    Status(&'static str),
+    /// Close the connection without answering (a dropped connection).
+    Drop,
+}
+
+/// Run one download against the stub. Returns the result, the number of
+/// wants and GETs the stub saw, and whether the blob landed intact.
+async fn download_with(first: FirstGet) -> (anyhow::Result<()>, usize, usize, bool) {
     takewhale_protocol::ensure_crypto_provider();
     let data = b"one blob in the pack".to_vec();
     let oid = ObjectDatabase::new(Arc::new(MockBackend::new()), 10)
@@ -78,8 +87,16 @@ async fn a_failed_pack_get_starts_over_with_a_new_want() {
                 .into_bytes()
             } else if head.starts_with("GET /objects/pack") {
                 if g2.fetch_add(1, Ordering::SeqCst) == 0 {
-                    b"HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                        .to_vec()
+                    match first {
+                        FirstGet::Status(status) => format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        )
+                        .into_bytes(),
+                        FirstGet::Drop => {
+                            drop(sock);
+                            continue;
+                        }
+                    }
                 } else {
                     let mut r = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
@@ -100,10 +117,41 @@ async fn a_failed_pack_get_starts_over_with_a_new_want() {
     let odb = ObjectDatabase::new(Arc::new(MockBackend::new()), 10);
     let out = takewhale_protocol::ProtocolClient::new(base)
         .download_pack_streaming(&odb, vec![oid.to_hex()], vec![])
-        .await;
+        .await
+        .map(|_| ());
     server.abort();
+    let landed = odb.read(&oid).await.is_ok_and(|d| d == data);
+    (
+        out,
+        wants.load(Ordering::SeqCst),
+        gets.load(Ordering::SeqCst),
+        landed,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_pack_get_starts_over_with_a_new_want() {
+    let (out, wants, gets, landed) = download_with(FirstGet::Status("502 Bad Gateway")).await;
     out.expect("a 502 on the pack GET must be retried with a new want");
-    assert_eq!(odb.read(&oid).await.unwrap(), data);
-    assert_eq!(wants.load(Ordering::SeqCst), 2, "the want is sent again");
-    assert_eq!(gets.load(Ordering::SeqCst), 2);
+    assert!(landed);
+    assert_eq!(wants, 2, "the want is sent again");
+    assert_eq!(gets, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_pack_get_connection_starts_over() {
+    let (out, wants, gets, landed) = download_with(FirstGet::Drop).await;
+    out.expect("a dropped connection on the pack GET must be retried");
+    assert!(landed);
+    assert_eq!(wants, 2, "the want is sent again");
+    assert_eq!(gets, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_error_on_the_pack_get_is_not_retried() {
+    // 500 is the server's own failure, not a gateway's; asking again would
+    // only repeat it.
+    let (out, wants, gets, _) = download_with(FirstGet::Status("500 Internal Server Error")).await;
+    assert!(out.is_err(), "a 500 fails the download");
+    assert_eq!((wants, gets), (1, 1), "nothing is retried");
 }
