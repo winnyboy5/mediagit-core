@@ -7500,6 +7500,7 @@ name = "takewhale-config"
 version = "0.8.0-rc.1"
 dependencies = [
  "anyhow",
+ "libc",
  "serde",
  "serde_json",
  "serde_yaml",

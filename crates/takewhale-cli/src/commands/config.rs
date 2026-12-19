@@ -925,6 +925,17 @@ fn commit_doc(path: &Path, doc: &DocumentMut) -> Result<()> {
     ConfigLoader::new()
         .load_from_string(&text, ConfigFormat::Toml)
         .map_err(|e| anyhow::anyhow!("that change makes config.toml invalid: {e}"))?;
+    // #188: a config that is a symlink (a dotfile manager's) stays one: write
+    // the file it points to, not a new file over the link.
+    let resolved;
+    let path = if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        resolved = std::fs::canonicalize(path).with_context(|| {
+            format!("{} is a link to a file that does not exist", path.display())
+        })?;
+        resolved.as_path()
+    } else {
+        path
+    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -960,6 +971,28 @@ fn commit_doc(path: &Path, doc: &DocumentMut) -> Result<()> {
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_symlinked_config_keeps_the_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles").join("config.toml");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "").unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let mut d = doc("");
+        d["author"]["name"] = toml_edit::value("Sam");
+        commit_doc(&link, &d).unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the link must stay a link"
+        );
+        assert!(std::fs::read_to_string(&real).unwrap().contains("Sam"));
+    }
 
     fn doc(s: &str) -> DocumentMut {
         mask_big_ints(s).parse().unwrap()

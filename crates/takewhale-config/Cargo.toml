@@ -39,6 +39,10 @@ tracing.workspace = true
 [target.'cfg(windows)'.dependencies]
 takewhale-security = { path = "../takewhale-security", default-features = false }
 
+# O_NONBLOCK, so opening a config that turned into a FIFO cannot block (#188)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tokio.workspace = true
 tempfile.workspace = true

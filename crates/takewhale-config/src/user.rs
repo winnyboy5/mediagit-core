@@ -40,7 +40,28 @@ pub const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
 /// `NotFound`, as from `std::fs`.
 pub fn read_bounded(path: &Path, limit: u64) -> std::io::Result<String> {
     use std::io::{Error, ErrorKind, Read};
-    if !std::fs::metadata(path)?.is_file() {
+    // Open first and judge the opened handle (#188): a check on the path and
+    // a later open could see two different files. Non-blocking, so opening a
+    // FIFO returns at once instead of waiting for a writer.
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NONBLOCK);
+    let file = match opts.open(path) {
+        Ok(f) => f,
+        // Windows will not open a folder; report it as the not-a-file case.
+        Err(e)
+            if e.kind() != ErrorKind::NotFound
+                && std::fs::metadata(path).is_ok_and(|m| !m.is_file()) =>
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "not a regular file (a FIFO, device or folder); replace it with a regular file",
+            ));
+        }
+        Err(e) => return Err(e),
+    };
+    if !file.metadata()?.is_file() {
         if std::fs::canonicalize(path).is_ok_and(|p| p == Path::new("/dev/null")) {
             return Ok(String::new());
         }
@@ -50,9 +71,7 @@ pub fn read_bounded(path: &Path, limit: u64) -> std::io::Result<String> {
         ));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
     // Check the size before decoding: a cut at `limit + 1` can split a
     // multi-byte character.
     if bytes.len() as u64 > limit {
