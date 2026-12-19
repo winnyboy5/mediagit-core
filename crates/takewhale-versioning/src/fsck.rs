@@ -41,7 +41,7 @@ use crate::{
     Commit, FileMode, Index, ObjectType, Oid, Ref, RefDatabase, RefType, Reflog, Tag, Tree,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use takewhale_storage::StorageBackend;
@@ -161,6 +161,11 @@ pub struct FsckReport {
 
     /// Dangling objects (unreferenced)
     pub dangling_objects: u64,
+
+    /// Large files a partial clone has not downloaded yet (#154). Not an
+    /// error: the remote has them and they download when first needed.
+    #[serde(default)]
+    pub promised_objects: u64,
 }
 
 impl FsckReport {
@@ -174,6 +179,7 @@ impl FsckReport {
             broken_refs: 0,
             missing_objects: 0,
             dangling_objects: 0,
+            promised_objects: 0,
         }
     }
 
@@ -368,6 +374,11 @@ pub struct FsckChecker {
     repo_root: Option<PathBuf>,
     /// The lazy-refs list, read once per run (see [`Self::lazy_refs`]).
     lazy: std::sync::OnceLock<crate::lazy_refs::LazyRefs>,
+    /// The remote a partial clone came from (#154). An absent file that its
+    /// tracking refs reach is promised by that remote, not missing.
+    partial_remote: Option<String>,
+    /// Everything those tracking refs reach, built on the first absent file.
+    promised: tokio::sync::OnceCell<HashSet<Oid>>,
 }
 
 impl FsckChecker {
@@ -377,10 +388,14 @@ impl FsckChecker {
         let odb = ObjectDatabase::with_smart_compression(storage.clone(), 10_000_000); // 10MB cache
         Self {
             storage,
-            odb: Arc::new(odb),
+            // #154: checking never downloads; a partial clone's absent files
+            // are counted as promised instead.
+            odb: Arc::new(odb.without_fetcher()),
             refdb,
             repo_root: None,
             lazy: std::sync::OnceLock::new(),
+            partial_remote: None,
+            promised: tokio::sync::OnceCell::new(),
         }
     }
 
@@ -391,8 +406,72 @@ impl FsckChecker {
     /// Without this, `check_dangling` sees only the ref graph and would report
     /// every such object as unreferenced.
     pub fn with_repo_root(mut self, repo_root: impl Into<PathBuf>) -> Self {
-        self.repo_root = Some(repo_root.into());
+        let repo_root = repo_root.into();
+        self.partial_remote = crate::partial::load(&repo_root).map(|p| p.remote);
+        self.repo_root = Some(repo_root);
         self
+    }
+
+    /// #154: in a partial clone, an absent object is promised when the partial
+    /// remote's tracking refs reach it: the remote has it. Anything else absent,
+    /// such as a file of a commit never pushed, is really missing. The walk is
+    /// local metadata only and runs once, on the first absent file.
+    async fn is_promised(&self, oid: &Oid) -> anyhow::Result<bool> {
+        let Some(remote) = &self.partial_remote else {
+            return Ok(false);
+        };
+        let reach = self
+            .promised
+            .get_or_try_init(|| async {
+                let mut tips = Vec::new();
+                if let Some(refdb) = &self.refdb {
+                    for name in refdb.list(&format!("remotes/{remote}")).await? {
+                        if let Ok(tip) = refdb.resolve(&name).await {
+                            tips.push(tip);
+                        }
+                    }
+                }
+                Ok::<_, anyhow::Error>(self.reach_without_blobs(tips).await)
+            })
+            .await?;
+        Ok(reach.contains(oid))
+    }
+
+    /// Every object `tips` reach, reading only commits and trees: a file's id
+    /// comes from its tree entry, so no file is read (#154). Unreadable
+    /// objects are kept but not expanded.
+    async fn reach_without_blobs(&self, tips: Vec<Oid>) -> HashSet<Oid> {
+        let mut seen: HashSet<Oid> = HashSet::new();
+        let mut queue: VecDeque<(Oid, bool)> = VecDeque::new();
+        for tip in tips {
+            if seen.insert(tip) {
+                queue.push_back((tip, true));
+            }
+        }
+        while let Some((oid, is_commit)) = queue.pop_front() {
+            let Ok(data) = self.odb.read(&oid).await else {
+                continue;
+            };
+            if is_commit {
+                if let Ok(commit) = crate::format::deserialize_exact::<Commit>(&data) {
+                    if seen.insert(commit.tree) {
+                        queue.push_back((commit.tree, false));
+                    }
+                    for parent in commit.parents {
+                        if seen.insert(parent) {
+                            queue.push_back((parent, true));
+                        }
+                    }
+                }
+            } else if let Ok(tree) = crate::format::deserialize_exact::<Tree>(&data) {
+                for entry in tree.entries.values() {
+                    if seen.insert(entry.oid) && entry.mode == FileMode::Directory {
+                        queue.push_back((entry.oid, false));
+                    }
+                }
+            }
+        }
+        seen
     }
 
     /// Create a new FSCK checker (backward compat, no refdb)
@@ -1181,6 +1260,10 @@ impl FsckChecker {
                 // `object_exists`, not `odb.exists`: the latter does not know
                 // delta-stored (`deltas/<oid>`) blobs.
                 if !self.object_exists(&entry.oid).await? {
+                    if entry.mode != FileMode::Directory && self.is_promised(&entry.oid).await? {
+                        report.promised_objects += 1;
+                        continue;
+                    }
                     let issue = FsckIssue::new(
                         IssueSeverity::Error,
                         IssueCategory::MissingObject,

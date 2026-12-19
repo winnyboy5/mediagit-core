@@ -110,6 +110,9 @@ impl ProtocolClient {
                 have_oids.push(oid);
             }
         }
+        // #154: a partial clone's tracking refs name history the remote has,
+        // including large files this clone never downloaded.
+        have_oids.extend(self.extra_haves.iter().copied());
 
         // Collect only NEW objects (not reachable from remote's current state)
         if !commit_oids.is_empty() {
@@ -222,6 +225,9 @@ impl ProtocolClient {
                 have_oids.push(oid);
             }
         }
+        // #154: a partial clone's tracking refs name history the remote has,
+        // including large files this clone never downloaded.
+        have_oids.extend(self.extra_haves.iter().copied());
 
         // Phase 1: Collect objects with progress
         on_progress(PushProgress {

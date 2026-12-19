@@ -159,6 +159,8 @@ impl PullCmd {
         // Initialize protocol client. Honour [performance] upload_concurrency
         // from the repo config so users can tune parallel chunk fan-out
         // without setting TAKEWHALE_UPLOAD_CONCURRENCY in the env.
+        let fetches_partial =
+            takewhale_versioning::partial::load(&repo_root).is_some_and(|p| p.remote == remote);
         let (mut credentials, cred_source) =
             crate::repo::resolve_credentials_tiered(&repo_root, &config, remote);
         let build_client = |creds: takewhale_protocol::Credentials| {
@@ -170,7 +172,9 @@ impl PullCmd {
             if let Some(n) = config.performance.download_concurrency {
                 c = c.with_concurrent_downloads(n);
             }
-            c
+            // #154: fetches from the remote a partial clone came from leave
+            // large files there; other remotes send everything.
+            c.with_partial(fetches_partial)
         };
         let mut client = build_client(credentials.clone());
 

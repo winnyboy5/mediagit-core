@@ -576,7 +576,10 @@ impl ProtocolClient {
         want: Vec<String>,
         have: Vec<String>,
     ) -> Result<Vec<Oid>> {
-        self.download_pack_streaming_filtered(odb, want, have, None)
+        // #154: a fetch from the remote a partial clone came from leaves large
+        // files there; each downloads when something first reads it.
+        let filter = self.partial.then_some(crate::FILTER_LARGE);
+        self.download_pack_streaming_filtered(odb, want, have, filter)
             .await
     }
 

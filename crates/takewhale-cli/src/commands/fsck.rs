@@ -126,6 +126,9 @@ pub struct FsckCliReport {
     pub missing_objects: u64,
     #[cfg_attr(test, ts(type = "number"))]
     pub dangling_objects: u64,
+    /// Large files a partial clone has not downloaded yet (#154).
+    #[cfg_attr(test, ts(type = "number"))]
+    pub promised_objects: u64,
     /// `--repair`: issues actually repaired (`--dry-run`: that would be).
     #[cfg_attr(test, ts(type = "number | null"))]
     pub repaired: Option<u64>,
@@ -194,6 +197,7 @@ pub(super) fn emit_integrity(
         broken_refs: report.broken_refs,
         missing_objects: report.missing_objects,
         dangling_objects: report.dangling_objects,
+        promised_objects: report.promised_objects,
         repaired: repair.map(RepairOutcome::repaired),
         restored: repair.map(|o| o.restored.len() as u64),
         quarantined: repair.map(|o| o.quarantined.len() as u64),
@@ -843,6 +847,12 @@ impl FsckCmd {
             println!("{} Statistics:", style("📊").cyan().bold());
             println!("  • Objects checked: {}", report.objects_checked);
             println!("  • References checked: {}", report.refs_checked);
+            if report.promised_objects > 0 {
+                println!(
+                    "  • Large files not downloaded yet (partial clone): {}",
+                    report.promised_objects
+                );
+            }
             println!();
         }
 

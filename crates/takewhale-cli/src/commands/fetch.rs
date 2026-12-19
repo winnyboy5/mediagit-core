@@ -156,6 +156,8 @@ impl FetchCmd {
         // Initialize protocol client and ODB. Honour [performance]
         // upload_concurrency from the repo config so users can tune parallel
         // chunk fan-out without setting TAKEWHALE_UPLOAD_CONCURRENCY in the env.
+        let fetches_partial =
+            takewhale_versioning::partial::load(&repo_root).is_some_and(|p| p.remote == remote);
         let (mut credentials, cred_source) =
             crate::repo::resolve_credentials_tiered(&repo_root, &config, remote);
         let build_client = |creds: takewhale_protocol::Credentials| {
@@ -167,7 +169,9 @@ impl FetchCmd {
             if let Some(n) = config.performance.download_concurrency {
                 c = c.with_concurrent_downloads(n);
             }
-            c
+            // #154: fetches from the remote a partial clone came from leave
+            // large files there; other remotes send everything.
+            c.with_partial(fetches_partial)
         };
         // Arc-wrap for the parallel --all path (pull_streaming/download_chunked_objects take &self).
         let mut client = Arc::new(build_client(credentials.clone()));
@@ -733,8 +737,8 @@ pub(crate) async fn fetch_tags(
             if let Ok(tag_oid) = takewhale_versioning::Oid::from_hex(&ref_info.oid) {
                 if !odb.exists(&tag_oid).await.unwrap_or(false) {
                     // #154: a partial clone keeps large files out of tags too.
-                    let filter = odb
-                        .fetches_promised()
+                    let filter = client
+                        .is_partial()
                         .then_some(takewhale_protocol::FILTER_LARGE);
                     match client
                         .download_pack_streaming_filtered(

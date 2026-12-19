@@ -490,6 +490,7 @@ url = "{}"
                 Err(e) => return Err(e),
             };
             crate::repo::remember_credentials(&clone_config, "origin", &credentials);
+            let client = client.with_partial(self.partial);
             // #154: refuse before any data is written, so nothing is kept.
             if self.partial
                 && !remote_refs

@@ -377,7 +377,10 @@ impl VerifyCmd {
 
         // Tree contents: the loop above stops at `commit.tree`. Same
         // existence walk fsck uses, restricted to the selected commits.
-        let checker = FsckChecker::new_with_refdb(storage, Some(RefDatabase::new(takewhale_dir)));
+        // Repo root so a partial clone's not-yet-downloaded files (#154) are
+        // told apart from missing ones.
+        let checker = FsckChecker::new_with_refdb(storage, Some(RefDatabase::new(takewhale_dir)))
+            .with_repo_root(takewhale_dir.parent().unwrap_or(takewhale_dir));
         let contents = checker
             .check_commits(&commits_in_range)
             .await

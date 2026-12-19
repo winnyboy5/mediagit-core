@@ -268,6 +268,12 @@ pub struct ProtocolClient {
     concurrent_downloads: Option<usize>,
     /// Re-chunk large versions stored as differences on push. Set via `with_rechunk`.
     rechunk: Option<Rechunk>,
+    /// #154: this remote is the one a partial clone came from, so fetches
+    /// leave large files on it. Set via `with_partial`.
+    partial: bool,
+    /// #154: commits the remote is known to have beyond the pushed refs' old
+    /// values (a partial clone's tracking refs). Set via `with_extra_haves`.
+    extra_haves: Vec<Oid>,
 }
 
 /// OP-2: absolute wall-clock budget for a download (pull / fetch / clone).
@@ -1077,6 +1083,8 @@ impl ProtocolClient {
             concurrent_uploads: None,
             concurrent_downloads: None,
             rechunk: None,
+            partial: false,
+            extra_haves: Vec::new(),
         }
     }
 
@@ -1148,7 +1156,31 @@ impl ProtocolClient {
             concurrent_uploads: self.concurrent_uploads,
             concurrent_downloads: Some(n),
             rechunk: self.rechunk.clone(),
+            partial: self.partial,
+            extra_haves: self.extra_haves.clone(),
         }
+    }
+
+    /// #154: mark this remote as the one a partial clone came from. Fetches
+    /// then send the `large` filter, and each large file downloads when first
+    /// read. Only that remote may be marked: the fetcher downloads from it.
+    pub fn with_partial(mut self, partial: bool) -> Self {
+        self.partial = partial;
+        self
+    }
+
+    /// Whether fetches from this client leave large files on the remote (#154).
+    pub fn is_partial(&self) -> bool {
+        self.partial
+    }
+
+    /// #154: commits the remote already has (its tracking refs in a partial
+    /// clone). A push then leaves out everything reachable from them, so large
+    /// files this clone never downloaded are not read; anything else missing
+    /// locally still fails the push.
+    pub fn with_extra_haves(mut self, haves: Vec<Oid>) -> Self {
+        self.extra_haves = haves;
+        self
     }
 
     /// Get all refs from the remote repository

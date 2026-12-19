@@ -11,6 +11,10 @@ export type FsckCliReport = {
  */
 healthy: boolean, objects_checked: number, refs_checked: number, corrupted_objects: number, broken_refs: number, missing_objects: number, dangling_objects: number, 
 /**
+ * Large files a partial clone has not downloaded yet (#154).
+ */
+promised_objects: number, 
+/**
  * `--repair`: issues actually repaired (`--dry-run`: that would be).
  */
 repaired: number | null, 

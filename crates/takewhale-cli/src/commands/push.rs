@@ -178,6 +178,25 @@ impl PushCmd {
 
         // Validate repository
         let repo_root = find_repo_root()?;
+        // #154: a partial clone lacks large files that only its own remote has,
+        // so pushing elsewhere could leave the other remote without them.
+        let partial = takewhale_versioning::partial::load(&repo_root);
+        if let Some(p) = &partial
+            && p.remote != remote
+        {
+            anyhow::bail!(
+                "this is a partial clone of '{}', so it lacks large files that only \
+                 that remote has; push to '{}' instead",
+                p.remote,
+                p.remote
+            );
+        }
+        if partial.is_some() && self.repair {
+            anyhow::bail!(
+                "--repair re-checks every file the pushed history holds, and this \
+                 partial clone does not have them all; run it from a full clone"
+            );
+        }
 
         let storage_path = repo_root.join(".takewhale");
         let storage = create_storage_backend(&repo_root).await?;
@@ -231,6 +250,29 @@ impl PushCmd {
         // without setting TAKEWHALE_UPLOAD_CONCURRENCY in the env.
         let (mut credentials, cred_source) =
             crate::repo::resolve_credentials_tiered(&repo_root, &config, remote);
+        // #154: everything the remote's tracking refs reach is already there,
+        // large files this clone never downloaded included.
+        let partial_haves = if partial.is_some() {
+            // Only tips this clone holds: clone records every server branch
+            // but downloads only one, and reading an absent tip would fetch
+            // that branch's whole history.
+            let probe = takewhale_versioning::ObjectDatabase::with_smart_compression(
+                Arc::clone(&storage),
+                16,
+            )
+            .without_fetcher();
+            let mut haves = Vec::new();
+            for name in refdb.list(&format!("remotes/{remote}")).await? {
+                if let Ok(oid) = refdb.resolve(&name).await
+                    && probe.exists(&oid).await.unwrap_or(false)
+                {
+                    haves.push(oid);
+                }
+            }
+            haves
+        } else {
+            Vec::new()
+        };
         let build_client = |creds: takewhale_protocol::Credentials| {
             // Large versions that gc stored as differences are re-chunked the way
             // `add` chunks them (same strategy and seed) into a temp store.
@@ -249,7 +291,7 @@ impl PushCmd {
             if let Some(n) = config.performance.upload_concurrency {
                 c = c.with_concurrent_uploads(n);
             }
-            c
+            c.with_extra_haves(partial_haves.clone())
         };
         let mut client = build_client(credentials.clone());
 

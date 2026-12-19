@@ -185,6 +185,18 @@ impl SetOpts {
             .bail("sparse-checkout set"));
         }
 
+        // #154: in a partial clone, download the newly included large files in
+        // batches before anything changes, so a failed download leaves the
+        // checkout as it was.
+        if odb.fetches_promised() {
+            let wanted: Vec<_> = tracked
+                .iter()
+                .filter(|(path, _)| !old_filter.is_included(path) && new_filter.is_included(path))
+                .map(|(_, (oid, _))| *oid)
+                .collect();
+            odb.prefetch(&wanted).await?;
+        }
+
         SparseFilter::write(&repo_root, mode, &self.patterns)?;
 
         let mut removed = 0usize;
@@ -310,6 +322,21 @@ impl DisableOpts {
                 }
                 .bail("sparse-checkout disable"));
             }
+        }
+        // #154: download the hidden large files of a partial clone in batches
+        // before the filter goes, so a failed download changes nothing.
+        if odb.fetches_promised()
+            && let Ok(head_oid) = refdb.resolve("HEAD").await
+        {
+            let hidden: Vec<_> = CheckoutManager::new(&odb, &repo_root)
+                .tracked_files_at(&head_oid)
+                .await
+                .context("Failed to list tracked files at HEAD")?
+                .into_iter()
+                .filter(|(path, _)| !old_filter.is_included(path))
+                .map(|(_, (oid, _))| oid)
+                .collect();
+            odb.prefetch(&hidden).await?;
         }
         SparseFilter::remove(&repo_root)?;
 
