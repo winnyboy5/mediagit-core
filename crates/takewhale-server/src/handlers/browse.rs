@@ -90,6 +90,24 @@ pub async fn download_file_by_path(
         }
         // Chunked blob: stream via duplex channel — O(64KB) memory regardless of file size.
         let total_size = manifest.total_size;
+        // #115: a default push leaves a large file's chunks only in cloud
+        // packs, known through `pack_index`. The ODB asks this source only when
+        // a chunk (or its delta chain's base) is neither loose nor in a local
+        // pack, and checks its bytes like any other. Browse is read-only, so a
+        // corrupt entry fails the download and nothing is evicted.
+        {
+            let idx = state.pack_index.read().await;
+            if !idx.contains_key(&repo) {
+                drop(idx);
+                load_jsonl_index(&state, &repo, &repo_path).await?;
+            }
+        }
+        let source = crate::handlers::packed_read::CloudPackChunkSource::new(
+            Arc::clone(&state),
+            repo.clone(),
+            get_or_init_storage(&state, &repo_path).await?,
+            Arc::new(crate::handlers::repo_compressor(&state, &repo_path)?),
+        );
         let (writer, reader) = duplex(64 * 1024);
         let odb_clone = Arc::clone(&odb);
 
@@ -103,7 +121,10 @@ pub async fn download_file_by_path(
             let mut hasher = takewhale_versioning::hash::Hasher::new();
             let last = manifest.chunks.len().saturating_sub(1);
             for (idx, chunk_ref) in manifest.chunks.iter().enumerate() {
-                match odb_clone.get_chunk(&chunk_ref.id).await {
+                match odb_clone
+                    .get_chunk_with_source(&chunk_ref.id, Some(&source))
+                    .await
+                {
                     Ok(data) => {
                         hasher.update(&data);
                         if idx == last
