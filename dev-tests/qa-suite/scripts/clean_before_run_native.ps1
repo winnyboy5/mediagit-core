@@ -30,9 +30,10 @@ param(
 $ErrorActionPreference = "Continue"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $qa   = Join-Path $repo "dev-tests\qa-suite"
-# Same variable as qa-live S-13: the Silo/MinIO client.
+# The Silo/MinIO client: TW_QA_MCLI (as qa-live S-13 reads it), else silo\mcli.exe in
+# the user's profile folder, where it was installed. The step below checks it exists.
 $mc   = $env:TW_QA_MCLI
-if (-not $mc) { Say "FATAL: set TW_QA_MCLI to the Silo/MinIO mcli.exe"; exit 90 }
+if (-not $mc) { $mc = Join-Path $env:USERPROFILE "silo\mcli.exe" }
 Set-Location $repo
 
 function Say([string]$m) { Write-Host ("[clean] " + $m) }
