@@ -1183,14 +1183,13 @@ fn verify_span_entries<R: std::io::Read>(
             bytes_seen: 0,
         };
         let mut decompressed = HashWriter(blake3::Hasher::new());
-        // #114: stop a bomb at the chunk cap instead of decoding it to the end.
+        // #114: stop a bomb at the chunk cap instead of decoding it to the end,
+        // encrypted entries included (they are opened, then decoded bounded).
         let decoded_ok = compressor
-            .decompress_streaming(
+            .decompress_streaming_bounded(
                 &mut tee,
-                takewhale_compression::CapWriter::new(
-                    &mut decompressed,
-                    takewhale_versioning::chunking::MAX_CHUNK_BYTES,
-                ),
+                &mut decompressed,
+                takewhale_versioning::chunking::MAX_CHUNK_BYTES,
             )
             .is_ok();
         // Drain whatever the decoder did not consume, so the RAW digest covers

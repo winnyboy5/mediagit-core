@@ -241,8 +241,31 @@ impl SmartCompressor {
     /// discards, e.g. a `blake3::Hasher` wrapper.
     pub fn decompress_streaming(
         &self,
+        reader: impl Read,
+        sink: impl Write,
+    ) -> CompressionResult<()> {
+        self.stream_decode(reader, sink, None)
+    }
+
+    /// [`Self::decompress_streaming`] that writes at most `max` bytes to `sink`
+    /// and fails past them (#114). It also refuses what would cost memory
+    /// beyond the cap before any byte is written: a zstd window larger than
+    /// [`bounded_window_log`] allows, and an encrypted object, which is opened
+    /// and then decoded with [`Self::decompress_bounded`].
+    pub fn decompress_streaming_bounded(
+        &self,
+        reader: impl Read,
+        sink: impl Write,
+        max: usize,
+    ) -> CompressionResult<()> {
+        self.stream_decode(reader, CapWriter::new(sink, max), Some(max))
+    }
+
+    fn stream_decode(
+        &self,
         mut reader: impl Read,
         mut sink: impl Write,
+        limit: Option<usize>,
     ) -> CompressionResult<()> {
         // Same peek width as `CompressionAlgorithm::detect` inspects (Zstd/Brotli
         // magics are 4 bytes; Zlib and Store need fewer).
@@ -281,7 +304,10 @@ impl SmartCompressor {
             reader.read_to_end(&mut sealed).map_err(|e| {
                 CompressionError::decompression_failed(format!("stream read (sealed): {e}"))
             })?;
-            let plain = self.decompress_typed(&sealed)?;
+            let plain = match limit {
+                Some(max) => self.decompress_bounded(&sealed, max)?,
+                None => self.decompress_typed(&sealed)?,
+            };
             return sink.write_all(&plain).map_err(|e| {
                 CompressionError::decompression_failed(format!("stream write (sealed): {e}"))
             });
@@ -303,6 +329,10 @@ impl SmartCompressor {
                 let combined = Cursor::new(peeked.to_vec()).chain(reader);
                 let mut dec = zstd::stream::read::Decoder::new(combined)
                     .map_err(|e| CompressionError::zstd_error(format!("stream init: {e}")))?;
+                if let Some(max) = limit {
+                    dec.window_log_max(bounded_window_log(max))
+                        .map_err(|e| CompressionError::zstd_error(format!("window limit: {e}")))?;
+                }
                 copy_streaming(&mut dec, &mut sink)
             }
             CompressionAlgorithm::Brotli => {
@@ -348,7 +378,10 @@ impl SmartCompressor {
             CompressionAlgorithm::None => return raw(data),
             CompressionAlgorithm::Zlib => read_capped(flate2::read::ZlibDecoder::new(data), max),
             CompressionAlgorithm::Zstd => match zstd::stream::read::Decoder::new(data) {
-                Ok(dec) => read_capped(dec, max),
+                Ok(mut dec) => match dec.window_log_max(bounded_window_log(max)) {
+                    Ok(()) => read_capped(dec, max),
+                    Err(_) => Err(Capped::Decode),
+                },
                 Err(_) => Err(Capped::Decode),
             },
             // `detect` returns Brotli only with the 4-byte marker in place.
@@ -362,6 +395,15 @@ impl SmartCompressor {
             Err(Capped::Decode) => raw(data),
         }
     }
+}
+
+/// The largest zstd window (as a power of two) a bounded decode accepts: big
+/// enough for `max` and never under 2^26 (64 MiB, the largest chunk), so no
+/// real chunk is refused. zstd allocates the window up front (C memory, not
+/// seen by Rust allocators), so a frame asking for more is not decoded.
+fn bounded_window_log(max: usize) -> u32 {
+    let needed = usize::BITS - max.saturating_sub(1).leading_zeros();
+    needed.max(26)
 }
 
 enum Capped {
@@ -2061,6 +2103,32 @@ mod bounded_tests {
             sc.decompress(&raw).unwrap()
         );
         assert_eq!(sc.decompress_bounded(&raw, CAP).unwrap(), raw);
+    }
+
+    /// A zstd frame can ask for a window far beyond any chunk (here 128 MiB),
+    /// which the decoder would allocate before writing a byte. The bounded
+    /// paths refuse such a window, so these bytes are not decoded.
+    #[test]
+    fn a_zstd_frame_asking_for_a_huge_window_is_not_decoded() {
+        let data = b"small payload, huge advertised window".repeat(8);
+        let mut enc = zstd::stream::write::Encoder::new(Vec::new(), 3).unwrap();
+        enc.set_parameter(zstd::zstd_safe::CParameter::WindowLog(27))
+            .unwrap();
+        enc.include_contentsize(false).unwrap();
+        std::io::Write::write_all(&mut enc, &data).unwrap();
+        let frame = enc.finish().unwrap();
+        let sc = SmartCompressor::new();
+        assert_eq!(
+            sc.decompress(&frame).unwrap(),
+            data,
+            "unbounded path decodes it"
+        );
+        assert_ne!(sc.decompress_bounded(&frame, CAP).unwrap(), data);
+        let mut out = Vec::new();
+        assert!(
+            sc.decompress_streaming_bounded(&frame[..], &mut out, CAP)
+                .is_err()
+        );
     }
 
     #[test]
