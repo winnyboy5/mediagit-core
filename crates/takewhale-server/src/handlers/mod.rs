@@ -11,7 +11,10 @@ use bytes::Bytes;
 use futures::stream::StreamExt;
 use std::path::Path as StdPath;
 use std::sync::Arc;
-use takewhale_compression::{Compressor, SmartCompressor};
+use takewhale_compression::SmartCompressor;
+// Test modules below reach `compress` through this, via `use super::*`.
+#[cfg(test)]
+use takewhale_compression::Compressor;
 use takewhale_metrics::types::OperationType as MetricOp;
 use takewhale_protocol::{
     RefInfo, RefUpdateRequest, RefUpdateResponse, RefUpdateResult, RefsResponse, WantRequest,
@@ -1372,6 +1375,12 @@ fn is_hex_str(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The largest pack entry the server accepts or reads, in bytes (#114): the
+/// 5-byte entry header, the largest chunk the client ever makes
+/// (`MAX_CHUNK_BYTES`), and 64 KiB for codec and encryption overhead.
+pub(crate) const MAX_PACK_ENTRY_BYTES: u32 =
+    (5 + takewhale_versioning::chunking::MAX_CHUNK_BYTES + 64 * 1024) as u32;
+
 /// The one rule for "does this chunk match its claimed id": decompress
 /// `compressed` and compare BLAKE3(decompressed) to `chunk_id_hex`.
 ///
@@ -1385,7 +1394,12 @@ pub(crate) async fn verify_chunk_content(
     compressed: Bytes,
 ) -> ChunkVerification {
     let compressor = Arc::clone(compressor);
-    let joined = tokio::task::spawn_blocking(move || compressor.decompress(&compressed)).await;
+    // #114: no chunk is larger than MAX_CHUNK_BYTES, so bytes that decode past
+    // it cannot be the chunk they claim to be (and must not be decoded to the end).
+    let joined = tokio::task::spawn_blocking(move || {
+        compressor.decompress_bounded(&compressed, takewhale_versioning::chunking::MAX_CHUNK_BYTES)
+    })
+    .await;
     classify_chunk_verification(joined, chunk_id_hex)
 }
 

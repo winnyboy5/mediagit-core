@@ -17,7 +17,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use takewhale_compression::{Compressor, SmartCompressor};
+use takewhale_compression::SmartCompressor;
 use takewhale_storage::StorageBackend;
 use takewhale_versioning::{ChunkSource, Oid};
 
@@ -121,7 +121,12 @@ impl ChunkSource for CloudPackChunkSource {
         }
 
         let compressor = Arc::clone(&self.compressor);
-        let joined = tokio::task::spawn_blocking(move || compressor.decompress(&compressed)).await;
+        // #114: bytes that decode past the chunk cap cannot be this chunk.
+        let joined = tokio::task::spawn_blocking(move || {
+            compressor
+                .decompress_bounded(&compressed, takewhale_versioning::chunking::MAX_CHUNK_BYTES)
+        })
+        .await;
         // Same three-way rule as `super::classify_chunk_verification`, kept
         // here only because that function drops the decompressed bytes.
         match joined {
@@ -135,5 +140,54 @@ impl ChunkSource for CloudPackChunkSource {
             }
             Err(join_err) => anyhow::bail!("could not check chunk {id_hex}: {join_err}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use takewhale_compression::Compressor;
+
+    /// #114: a packed chunk that decodes past the chunk cap is refused and
+    /// recorded as corrupt, even though it hashes to its id.
+    #[tokio::test]
+    async fn an_entry_that_decodes_past_the_cap_is_refused() {
+        let repo = "test-repo".to_string();
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let storage = crate::handlers::get_or_init_storage(&state, &repo_path)
+            .await
+            .unwrap();
+        let content = vec![0u8; takewhale_versioning::chunking::MAX_CHUNK_BYTES + 1];
+        let id = Oid::hash(&content);
+        let compressor = Arc::new(SmartCompressor::new());
+        let mut entry = vec![0u8; 5];
+        entry.extend(compressor.compress(&content).unwrap());
+        drop(content);
+        let pack_oid = "c".repeat(64);
+        storage
+            .put(&format!("packs/{pack_oid}"), &entry)
+            .await
+            .unwrap();
+        state
+            .pack_index
+            .write()
+            .await
+            .entry(repo.clone())
+            .or_default()
+            .insert(
+                id.to_hex(),
+                PackLoc {
+                    pack_oid,
+                    offset: 0,
+                    length: entry.len() as u32,
+                    compressed_hash: None,
+                },
+            );
+        let source = CloudPackChunkSource::new(Arc::clone(&state), repo, storage, compressor);
+        assert!(source.fetch_full_chunk(&id).await.is_err());
+        assert_eq!(source.corrupt_entries().len(), 1);
     }
 }

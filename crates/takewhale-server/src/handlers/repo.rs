@@ -1183,8 +1183,15 @@ fn verify_span_entries<R: std::io::Read>(
             bytes_seen: 0,
         };
         let mut decompressed = HashWriter(blake3::Hasher::new());
+        // #114: stop a bomb at the chunk cap instead of decoding it to the end.
         let decoded_ok = compressor
-            .decompress_streaming(&mut tee, &mut decompressed)
+            .decompress_streaming(
+                &mut tee,
+                takewhale_compression::CapWriter::new(
+                    &mut decompressed,
+                    takewhale_versioning::chunking::MAX_CHUNK_BYTES,
+                ),
+            )
             .is_ok();
         // Drain whatever the decoder did not consume, so the RAW digest covers
         // the whole slice even when decoding aborted early (and so the stream is
@@ -2660,6 +2667,25 @@ pub async fn complete_pack(
         return Err(StatusCode::BAD_REQUEST);
     }
 
+    // #114: no chunk is larger than MAX_CHUNK_BYTES, so no entry may be longer
+    // than MAX_PACK_ENTRY_BYTES. Refused here, before anything is written, so
+    // no later ranged read can pull a multi-GiB entry into memory.
+    if let Some(bad) = req
+        .manifest
+        .iter()
+        .find(|e| e.length > crate::handlers::MAX_PACK_ENTRY_BYTES)
+    {
+        tracing::error!(
+            repo = %repo,
+            pack = %req.pack_oid,
+            chunk = %bad.chunk_oid,
+            length = bad.length,
+            limit = crate::handlers::MAX_PACK_ENTRY_BYTES,
+            "complete_pack: manifest entry is longer than any chunk can be"
+        );
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
     // Content verification (PAC, async): a pack whose bytes don't hash to the
     // chunk ids its manifest claims must never be TRUSTED — but verifying it
     // synchronously here is what made a 1 GB push take 42+ minutes (measured
@@ -3325,6 +3351,89 @@ mod complete_pack_content_verification_tests {
     /// all. If a push's `complete_pack` is the first thing to touch the repo, it
     /// must not create that key holding only the new pack: every older pack on
     /// disk would then stay invisible until the next restart.
+    /// #114: an entry longer than the cap is refused even when it fits inside
+    /// a real (here sparse) pack, so no later read pulls it into memory.
+    #[tokio::test]
+    async fn complete_pack_refuses_an_entry_over_the_size_cap() {
+        let repo = "test-repo".to_string();
+        let (tmp, state, repo_path) = setup(&repo).await;
+        let storage = get_or_init_storage(&state, &repo_path)
+            .await
+            .expect("storage");
+        let mut fixture = build_valid_pack();
+        let pack_oid = "aabbccddee";
+        storage
+            .put(&format!("packs/{pack_oid}"), &fixture.pack_bytes)
+            .await
+            .expect("put pack");
+        // Grow the stored pack past the cap without writing the bytes.
+        let big = crate::handlers::MAX_PACK_ENTRY_BYTES as u64 + 1;
+        let path = walkdir_find(tmp.path(), pack_oid).expect("stored pack file");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(big)
+            .unwrap();
+        fixture.manifest.push(ManifestEntry {
+            chunk_oid: "f".repeat(64),
+            offset: 0,
+            length: crate::handlers::MAX_PACK_ENTRY_BYTES + 1,
+            compressed_hash: None,
+        });
+        let kept = fixture.manifest[0].chunk_oid.clone();
+        let req = CompletePackRequest {
+            pack_oid: pack_oid.to_string(),
+            manifest: fixture.manifest,
+        };
+        let status = complete_pack(
+            Path(repo.clone()),
+            State(Arc::clone(&state)),
+            None,
+            Json(req),
+        )
+        .await;
+        assert_eq!(status, Err(StatusCode::BAD_REQUEST));
+        let idx = state.pack_index.read().await;
+        assert!(
+            !idx.get(&repo).is_some_and(|m| m.contains_key(&kept)),
+            "nothing from a refused pack may be indexed"
+        );
+    }
+
+    fn walkdir_find(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if let Some(f) = walkdir_find(&p, name) {
+                    return Some(f);
+                }
+            } else if p.file_name().is_some_and(|n| n == name) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    /// #114: background verification stops a decompression bomb. Its bytes
+    /// decode to exactly what its id names, but a chunk that large can never
+    /// exist, so it must not be Verified.
+    #[test]
+    fn background_verification_refuses_an_entry_that_decodes_past_the_cap() {
+        let content = vec![0u8; takewhale_versioning::chunking::MAX_CHUNK_BYTES + 1];
+        let id = blake3::hash(&content).to_hex().to_string();
+        let compressor = SmartCompressor::new();
+        let mut entry = vec![0u8; 5];
+        entry.extend(compressor.compress(&content).unwrap());
+        drop(content);
+        let entries: Vec<SpanEntry> = vec![(0, 0, entry.len() as u64, id)];
+        let out = verify_span_entries(&entry[..], &entries, &compressor, "packs/x");
+        assert!(
+            matches!(out[0].1, EntryVerification::Corrupt),
+            "an entry past the cap must not verify"
+        );
+    }
+
     #[tokio::test]
     async fn complete_pack_on_cold_index_keeps_older_packs_visible() {
         let repo = "test-repo".to_string();

@@ -1180,7 +1180,13 @@ pub async fn upload_chunk_delta(
                 StatusCode::INTERNAL_SERVER_ERROR
             })?;
         let compressor = Arc::new(crate::handlers::repo_compressor(&state, &repo_path)?);
-        let bytes = tokio::task::spawn_blocking(move || compressor.decompress(&compressed))
+        // #114: a base that decodes past the chunk cap cannot be a real chunk.
+        let bytes = tokio::task::spawn_blocking(move || {
+            compressor.decompress_bounded(
+                &compressed,
+                takewhale_versioning::chunking::MAX_CHUNK_BYTES,
+            )
+        })
             .await
             .map_err(|e| {
                 tracing::error!(repo = %repo, base = %base_hex, error = %e, "Packed delta base decompress task failed");
@@ -2436,6 +2442,26 @@ mod download_chunk_unverified_pack_tests {
             .insert(pack_oid.to_string());
     }
 
+    /// #114: inline verification of an unverified pack refuses an entry that
+    /// decodes past the chunk cap, even though it hashes to its id.
+    #[tokio::test]
+    async fn refuses_an_unverified_entry_that_decodes_past_the_cap() {
+        let repo = "test-repo".to_string();
+        let (_tmp, state, _repo_path, storage) = setup(&repo).await;
+        let pack_oid = "b".repeat(64);
+        let content = vec![0u8; takewhale_versioning::chunking::MAX_CHUNK_BYTES + 1];
+        let chunk_id = write_pack_entry(&state, &storage, &repo, &pack_oid, &content, false).await;
+        drop(content);
+        mark_unverified(&state, &repo, &pack_oid).await;
+        let resp = download_chunk(
+            Path((repo.clone(), chunk_id)),
+            State(Arc::clone(&state)),
+            None,
+        )
+        .await;
+        assert!(resp.is_err(), "a chunk past the cap must not be served");
+    }
+
     #[tokio::test]
     async fn serves_good_bytes_from_an_unverified_pack_after_inline_verification() {
         let repo = "test-repo".to_string();
@@ -2779,6 +2805,54 @@ mod upload_chunk_delta_packed_base_tests {
             target_id,
             status,
         }
+    }
+
+    /// #114: a packed base that decodes past the chunk cap is refused before
+    /// the delta is looked at (500, not the 422 a bad delta would get).
+    #[tokio::test]
+    async fn a_packed_base_that_decodes_past_the_cap_is_refused() {
+        let repo = "test-repo".to_string();
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_path = tmp.path().join(&repo);
+        tokio::fs::create_dir_all(&repo_path).await.unwrap();
+        let state = Arc::new(AppState::new(tmp.path().to_path_buf()));
+        let storage = get_or_init_storage(&state, &repo_path).await.unwrap();
+        let base = vec![0u8; takewhale_versioning::chunking::MAX_CHUNK_BYTES + 1];
+        let base_id = Oid::hash(&base);
+        let mut entry = vec![0u8; 5];
+        entry.extend_from_slice(&SmartCompressor::new().compress(&base).unwrap());
+        drop(base);
+        let pack_oid = "e".repeat(64);
+        storage
+            .put(&format!("packs/{pack_oid}"), &entry)
+            .await
+            .unwrap();
+        state
+            .pack_index
+            .write()
+            .await
+            .entry(repo.clone())
+            .or_default()
+            .insert(
+                base_id.to_hex(),
+                PackLoc {
+                    pack_oid,
+                    offset: 0,
+                    length: entry.len() as u32,
+                    compressed_hash: None,
+                },
+            );
+        let mut headers = HeaderMap::new();
+        headers.insert(DELTA_BASE_HEADER, base_id.to_hex().parse().unwrap());
+        let status = upload_chunk_delta(
+            Path((repo.clone(), Oid::hash(b"target").to_hex())),
+            State(Arc::clone(&state)),
+            None,
+            headers,
+            Bytes::from_static(b"not a delta"),
+        )
+        .await;
+        assert_eq!(status, Err(StatusCode::INTERNAL_SERVER_ERROR));
     }
 
     #[tokio::test]
