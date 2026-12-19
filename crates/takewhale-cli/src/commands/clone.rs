@@ -65,6 +65,17 @@ pub struct CloneCmd {
     #[arg(short, long, value_name = "BRANCH")]
     pub branch: Option<String>,
 
+    /// Leave large files out of the clone: history and small files come now,
+    /// and each large file downloads the first time something needs it (#154).
+    #[arg(long)]
+    pub partial: bool,
+
+    /// Check out only these directories (cone mode, as `sparse-checkout set`).
+    /// With --partial, large files outside them are never downloaded.
+    /// Repeat the flag or separate with commas: `--sparse shots,props`.
+    #[arg(long, value_name = "DIR", value_delimiter = ',', action = clap::ArgAction::Append)]
+    pub sparse: Vec<String>,
+
     /// Quiet mode
     #[arg(short, long)]
     pub quiet: bool,
@@ -108,8 +119,19 @@ impl CloneCmd {
     async fn execute_local(&self) -> Result<CloneReport> {
         let start_time = Instant::now();
 
+        if self.partial {
+            anyhow::bail!(
+                "--partial needs a server URL: a clone from a local path copies every object"
+            );
+        }
         let source_dir = dunce::canonicalize(&self.url)
             .with_context(|| format!("Local clone source not found: '{}'", self.url))?;
+        if takewhale_versioning::partial::is_partial(&source_dir) {
+            anyhow::bail!(
+                "'{}' is a partial clone, so it lacks large files; clone from its server instead",
+                source_dir.display()
+            );
+        }
         let source_takewhale = source_dir.join(".takewhale");
         if !source_takewhale.is_dir() {
             anyhow::bail!(
@@ -195,6 +217,13 @@ impl CloneCmd {
 
             let progress = ProgressTracker::new(self.quiet());
             let checkout_pb = progress.spinner("Checking out files...");
+            if !self.sparse.is_empty() {
+                takewhale_versioning::SparseFilter::write(
+                    &target_dir,
+                    takewhale_versioning::SparseMode::Cone,
+                    &self.sparse,
+                )?;
+            }
             let checkout_mgr = CheckoutManager::new(&odb, &target_dir);
             let checkout_start = std::time::Instant::now();
             let files_count = checkout_mgr.checkout_fresh(&oid).await?;
@@ -276,6 +305,10 @@ impl CloneCmd {
                         target_dir.display()
                     );
                 }
+                // #154: settings from the interrupted attempt are written
+                // again below only if this run asks for them.
+                takewhale_versioning::partial::remove(&target_dir)?;
+                takewhale_versioning::SparseFilter::remove(&target_dir)?;
                 (true, true)
             }
             None => (false, is_empty_existing_dir(&target_dir)?),
@@ -457,6 +490,18 @@ url = "{}"
                 Err(e) => return Err(e),
             };
             crate::repo::remember_credentials(&clone_config, "origin", &credentials);
+            // #154: refuse before any data is written, so nothing is kept.
+            if self.partial
+                && !remote_refs
+                    .capabilities
+                    .iter()
+                    .any(|c| c == takewhale_protocol::CAPABILITY_PARTIAL)
+            {
+                anyhow::bail!(
+                    "this server cannot leave large files out of a clone; \
+                     clone again without --partial"
+                );
+            }
             init_spinner.finish_with_message("Connected");
 
             // DC-7/D4: if the remote holds an encryption key for this repository,
@@ -565,9 +610,36 @@ url = "{}"
             // Shared `chunks.lock` from the first chunk-exists check to the last
             // manifest write; dropped before any auto-gc.
             let chunks_lock = crate::chunks_lock::shared(&target_dir).await?;
-            let chunked_oids = client
-                .pull_streaming(&odb, &remote_ref_name, vec![])
-                .await?;
+            let chunked_oids = if self.partial {
+                client
+                    .download_pack_streaming_filtered(
+                        &odb,
+                        vec![remote_ref.oid.clone()],
+                        vec![],
+                        Some(takewhale_protocol::FILTER_LARGE),
+                    )
+                    .await?
+            } else {
+                client
+                    .pull_streaming(&odb, &remote_ref_name, vec![])
+                    .await?
+            };
+            // #154: from here a partial clone downloads each large file the
+            // checkout writes, in batches, from the remote it came from.
+            let odb = if self.partial {
+                takewhale_versioning::partial::save(
+                    &target_dir,
+                    &takewhale_versioning::partial::Partial {
+                        remote: "origin".to_string(),
+                        filter: takewhale_protocol::FILTER_LARGE.to_string(),
+                    },
+                )?;
+                Arc::new((*odb).clone().with_fetcher(Arc::new(
+                    crate::partial_fetch::RemoteFetcher::new(&target_dir, "origin"),
+                )))
+            } else {
+                odb
+            };
             tracing::debug!(phase = "pull-complete", "clone: bulk transfer finished");
             download_pb.finish_with_message("Received objects");
 
@@ -592,6 +664,13 @@ url = "{}"
             // `TAKEWHALE_CLONE_OVERLAP=0` restores the old serial path. That is both
             // the revert switch and the parity oracle the clone-parity test diffs
             // against, so it must stay reachable.
+            if !self.sparse.is_empty() {
+                takewhale_versioning::SparseFilter::write(
+                    &target_dir,
+                    takewhale_versioning::SparseMode::Cone,
+                    &self.sparse,
+                )?;
+            }
             let checkout_mgr = CheckoutManager::new(&odb, &target_dir);
             let overlap_enabled = std::env::var("TAKEWHALE_CLONE_OVERLAP").as_deref() != Ok("0");
             let split = if overlap_enabled {

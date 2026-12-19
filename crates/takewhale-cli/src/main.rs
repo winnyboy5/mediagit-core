@@ -10,6 +10,7 @@ mod commands;
 mod encryption;
 mod ignore_rules;
 mod media_meta;
+mod partial_fetch;
 use takewhale_cli::output; // shared with lib: one machine-mode static
 mod phash_index;
 mod progress;
@@ -727,7 +728,15 @@ async fn async_main(cli: Cli) -> Result<()> {
     if !matches!(cli.command, Some(Commands::Key(_)))
         && let Ok(root) = repo::find_repo_root()
     {
-        encryption::arm_process_key(root);
+        encryption::arm_process_key(root.clone());
+        // #154: a partial clone fetches large files from its remote on demand.
+        // Not for clone or init, which make a repository rather than use one.
+        if !matches!(
+            cli.command,
+            Some(Commands::Clone(_)) | Some(Commands::Init(_))
+        ) {
+            partial_fetch::arm(&root)?;
+        }
     }
 
     // Execute command

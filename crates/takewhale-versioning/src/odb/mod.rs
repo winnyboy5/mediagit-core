@@ -1097,11 +1097,14 @@ pub trait ObjectFetcher: Send + Sync {
     /// Each fetched object must arrive whole: a chunked file with its manifest
     /// and every chunk, a delta with its whole base chain. The read paths fetch
     /// only the object asked for, never the pieces a present object refers to.
-    async fn fetch(&self, oids: &[Oid]) -> anyhow::Result<()>;
+    ///
+    /// `odb` is the store that asked, with fetching turned off, so writing into
+    /// it (and the download's own checks) can never ask the fetcher again.
+    async fn fetch(&self, odb: &ObjectDatabase, oids: &[Oid]) -> anyhow::Result<()>;
 }
 
 mod pack_locator;
-mod promised;
+pub mod promised;
 use pack_locator::{PackLocation, PackLocator};
 pub(crate) mod chunks;
 pub(crate) mod core;

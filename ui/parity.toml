@@ -54,6 +54,12 @@ gui = "WelcomeView"
 [arg."clone --branch"]
 gui = "WelcomeView/more"
 
+[arg."clone --partial"]
+gui = "TODO:WelcomeView"
+
+[arg."clone --sparse"]
+gui = "TODO:WelcomeView"
+
 [cmd."add"]
 gui = "ChangesView"
 

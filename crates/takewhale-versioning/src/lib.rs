@@ -120,6 +120,7 @@ pub use merge::{
 };
 pub use metrics::OdbMetrics;
 pub use object::ObjectType;
+pub use odb::promised::set_process_fetcher;
 pub use odb::{CHUNKED_ZP_MAX_DEPTH, ChunkSource, ObjectDatabase, ObjectFetcher, RepackStats};
 pub use oid::{Oid, StorageKey};
 pub use pack::{

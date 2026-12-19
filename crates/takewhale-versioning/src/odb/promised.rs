@@ -15,11 +15,35 @@ use std::sync::Arc;
 /// Ids sent to the fetcher per request by [`ObjectDatabase::prefetch`].
 pub const PREFETCH_BATCH: usize = 100;
 
+static PROCESS_FETCHER: std::sync::OnceLock<Arc<dyn ObjectFetcher>> = std::sync::OnceLock::new();
+
+/// Install `fetcher` for every store this process builds from now on (#154).
+///
+/// The CLI calls it once, only inside a partial clone, the way it installs the
+/// at-rest key; a store then gets it without each of its many call sites
+/// passing it. The server never calls it. A second call is refused.
+pub fn set_process_fetcher(fetcher: Arc<dyn ObjectFetcher>) -> anyhow::Result<()> {
+    PROCESS_FETCHER
+        .set(fetcher)
+        .map_err(|_| anyhow::anyhow!("a partial clone fetcher is already installed"))
+}
+
+pub(super) fn process_fetcher() -> Option<Arc<dyn ObjectFetcher>> {
+    PROCESS_FETCHER.get().cloned()
+}
+
 impl ObjectDatabase {
     /// This store with `fetcher` as the source of promised objects.
     pub fn with_fetcher(mut self, fetcher: Arc<dyn ObjectFetcher>) -> Self {
         self.fetcher = Some(fetcher);
         self
+    }
+
+    /// The same store (shared caches and storage) that never fetches.
+    pub fn without_fetcher(&self) -> Self {
+        let mut odb = self.clone();
+        odb.fetcher = None;
+        odb
     }
 
     /// Fetch every id in `oids` that this store lacks, [`PREFETCH_BATCH`] at
@@ -37,7 +61,7 @@ impl ObjectDatabase {
             }
         }
         for batch in absent.chunks(PREFETCH_BATCH) {
-            fetcher.fetch(batch).await?;
+            fetcher.fetch(&self.without_fetcher(), batch).await?;
         }
         if !absent.is_empty() {
             self.refresh_pack_locator().await?;
@@ -67,7 +91,9 @@ impl ObjectDatabase {
         if self.exists(oid).await? {
             return Ok(());
         }
-        fetcher.fetch(std::slice::from_ref(oid)).await?;
+        fetcher
+            .fetch(&self.without_fetcher(), std::slice::from_ref(oid))
+            .await?;
         // A fetch may bring the object inside a pack; the pack index loaded by
         // the failed probe above would not know it yet.
         self.refresh_pack_locator().await?;
@@ -111,7 +137,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ObjectFetcher for CopyAll {
-        async fn fetch(&self, oids: &[Oid]) -> anyhow::Result<()> {
+        async fn fetch(&self, _odb: &ObjectDatabase, oids: &[Oid]) -> anyhow::Result<()> {
             self.calls.lock().unwrap().push(oids.to_vec());
             for key in self.remote.list_objects("").await? {
                 let data = self.remote.get(&key).await?;

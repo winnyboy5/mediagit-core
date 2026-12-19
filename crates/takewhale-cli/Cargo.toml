@@ -24,6 +24,7 @@ dist = true
 
 
 [dependencies]
+async-trait.workspace = true
 # Workspace crates
 takewhale-config = { path = "../takewhale-config" }
 takewhale-storage = { path = "../takewhale-storage", features = ["all"] }

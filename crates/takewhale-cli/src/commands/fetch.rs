@@ -732,15 +732,20 @@ pub(crate) async fn fetch_tags(
         if ref_info.name.starts_with("refs/tags/") {
             if let Ok(tag_oid) = takewhale_versioning::Oid::from_hex(&ref_info.oid) {
                 if !odb.exists(&tag_oid).await.unwrap_or(false) {
+                    // #154: a partial clone keeps large files out of tags too.
+                    let filter = odb
+                        .fetches_promised()
+                        .then_some(takewhale_protocol::FILTER_LARGE);
                     match client
-                        .download_pack_streaming(
+                        .download_pack_streaming_filtered(
                             odb,
                             vec![ref_info.oid.clone()],
                             local_have.to_vec(),
+                            filter,
                         )
                         .await
                     {
-                        Ok(chunked) if !chunked.is_empty() => {
+                        Ok(chunked) if !chunked.is_empty() && filter.is_none() => {
                             if let Err(e) = client
                                 .download_chunked_objects(odb, &chunked, |_, _, _| {})
                                 .await

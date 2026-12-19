@@ -609,6 +609,13 @@ impl<'a> CheckoutManager<'a> {
         // through here, so this is the one place that has to know.
         detect_case_collisions(&self.repo_root, entries.iter().map(|(p, _, _)| p))?;
 
+        // #154: in a partial clone, download every absent file this write
+        // needs in a few batched requests up front, not one request per file.
+        if self.odb.fetches_promised() {
+            let oids: Vec<Oid> = entries.iter().map(|(_, oid, _)| *oid).collect();
+            self.odb.prefetch(&oids).await?;
+        }
+
         // Validate every path before the first write, so an unsafe entry
         // fails the checkout without leaving it half-applied.
         let entries = entries

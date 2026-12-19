@@ -50,6 +50,15 @@ pub fn is_partial(repo_root: &Path) -> bool {
     load(repo_root).is_some()
 }
 
+/// Forget the partial-clone setting: used when a clone is resumed without
+/// `--partial`, so a marker from the interrupted attempt does not linger.
+pub fn remove(repo_root: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(file(repo_root)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Record the repository as a partial clone (atomically, so a crash never
 /// leaves half a marker).
 pub fn save(repo_root: &Path, partial: &Partial) -> anyhow::Result<()> {

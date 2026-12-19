@@ -430,57 +430,8 @@ impl ProtocolClient {
 
         // idempotent: a repeat mints a fresh request_id and orphans a want entry; until a later
         // insert sweeps it, admin delete_repo answers 409 repo_busy (server state.rs mentions_repo has no expiry check).
-        let response =
-            crate::client::send_control("POST /objects/want", crate::client::Retry::Safe, || {
-                self.client.post(&want_url).json(&want_req).send()
-            })
-            .await
-            .context("Failed to send want request")?;
+        let response = self.request_pack(&want_url, &want_req).await?;
 
-        if !response.status().is_success() {
-            return Err(crate::http_error::fail("POST", "/objects/want", response).await);
-        }
-
-        // Parse the response to get the request_id (required for GET /objects/pack)
-        let want_response: WantResponse = response
-            .json()
-            .await
-            .context("Failed to parse want response")?;
-
-        // Then download the pack with the request_id header
-        let pack_url = format!("{}/objects/pack", self.base_url);
-        tracing::debug!(
-            "GET {} (request_id: {})",
-            pack_url,
-            want_response.request_id
-        );
-
-        // Wrapped despite being a streaming download. An earlier pass skipped
-        // both `/objects/pack` GETs as "streaming, higher risk" -- wrong call:
-        // this is the FIRST server-bound request a clone makes after the want
-        // exchange, so an unretried 429 here kills the clone outright before a
-        // single byte moves ("GET /objects/pack failed (429 Too Many Requests):
-        // Wait for 0s", observed against a 2 rps server, dead in 2.3s).
-        // `Retry::Never` re-sends only on 429, which the limiter returns before
-        // the handler runs, so no body has been consumed.
-        // not retried: consumes the want-cache entry, so a repeat gets 400.
-        let response =
-            crate::client::send_control("GET /objects/pack", crate::client::Retry::Never, || {
-                self.client
-                    .get(&pack_url)
-                    .header("X-Request-ID", &want_response.request_id)
-                    .send()
-            })
-            .await
-            .context("Failed to download pack file")?;
-
-        if !response.status().is_success() {
-            // The body carries the server's reason (an incomplete-closure
-            // refusal is operator-actionable); `fail` keeps it.
-            return Err(crate::http_error::fail("GET", "/objects/pack", response).await);
-        }
-
-        // Parse X-Chunked-Objects header for large files that need separate transfer
         let chunked_oids: Vec<Oid> = response
             .headers()
             .get("X-Chunked-Objects")
@@ -503,6 +454,114 @@ impl ProtocolClient {
         let pack_data = response.bytes().await.context("Failed to read pack data")?;
 
         Ok((pack_data.to_vec(), chunked_oids))
+    }
+
+    /// POST the want, then GET its pack: the response, ready to read.
+    ///
+    async fn request_pack(
+        &self,
+        want_url: &str,
+        want_req: &WantRequest,
+    ) -> Result<reqwest::Response> {
+        // A pack request id is good for one GET, so a GET that fails before
+        // the body starts (a transport error, or a gateway's 502/503/504) is
+        // retried by starting over with a new want (#131, #154). Anything else,
+        // and a failure once the body is streaming, is final as before.
+        const PACK_ATTEMPTS: u32 = 4;
+        let pack_url = format!("{}/objects/pack", self.base_url);
+        // Owned copies: the retry closures below must not borrow `self` or the
+        // caller's strings, or the future is not provably Send behind a trait
+        // object (the partial clone fetcher holds it that way).
+        let http = self.client.clone();
+        let want_url = want_url.to_string();
+        let want_req = want_req.clone();
+        let mut attempt = 0u32;
+        loop {
+            let response = crate::client::send_control(
+                "POST /objects/want",
+                crate::client::Retry::Safe,
+                || http.post(&want_url).json(&want_req).send(),
+            )
+            .await
+            .context("Failed to send want request")?;
+
+            if !response.status().is_success() {
+                return Err(crate::http_error::fail("POST", "/objects/want", response).await);
+            }
+
+            let want_response: WantResponse = response
+                .json()
+                .await
+                .context("Failed to parse want response")?;
+
+            tracing::debug!(
+                "GET {} (streaming, request_id: {})",
+                pack_url,
+                want_response.request_id
+            );
+
+            let sent = crate::client::send_control(
+                "GET /objects/pack",
+                crate::client::Retry::Never,
+                || {
+                    http.get(&pack_url)
+                        .header("X-Request-ID", &want_response.request_id)
+                        .send()
+                },
+            )
+            .await;
+            let retryable = match &sent {
+                Err(e) => !e.is_builder(),
+                Ok(r) => matches!(r.status().as_u16(), 502..=504),
+            };
+            if retryable && attempt + 1 < PACK_ATTEMPTS {
+                let wait = crate::client::pack_put_backoff_ms(attempt);
+                tracing::warn!(
+                    attempt = attempt + 1,
+                    wait_ms = wait,
+                    "GET /objects/pack failed before the pack started; asking again"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                attempt += 1;
+                continue;
+            }
+            let response = sent.context("Failed to download pack file")?;
+            if !response.status().is_success() {
+                return Err(crate::http_error::fail("GET", "/objects/pack", response).await);
+            }
+            return Ok(response);
+        }
+    }
+
+    /// Fetch objects a partial clone left out (#154), by id.
+    ///
+    /// Wants `oids` 100 at a time with no have list and the `large` filter, so
+    /// the server sends each one whole: a small object in the pack, a large
+    /// file listed for the existing chunked download, which writes its
+    /// manifest last. Pass a store with no fetcher installed, so the
+    /// download's own checks never ask for a fetch.
+    pub async fn fetch_missing_objects(&self, odb: &ObjectDatabase, oids: &[Oid]) -> Result<()> {
+        for batch in oids.chunks(100) {
+            let want = batch.iter().map(Oid::to_hex).collect();
+            let chunked = self
+                .download_pack_streaming_filtered(odb, want, Vec::new(), Some(crate::FILTER_LARGE))
+                .await?;
+            if !chunked.is_empty() {
+                self.download_chunked_objects(odb, &chunked, |_, _, _| {})
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the server can leave large files out of a clone (#154).
+    pub async fn supports_partial(&self) -> Result<bool> {
+        Ok(self
+            .get_refs()
+            .await?
+            .capabilities
+            .iter()
+            .any(|c| c == crate::CAPABILITY_PARTIAL))
     }
 
     /// Download pack using streaming (memory-efficient for large files)
@@ -568,56 +627,8 @@ impl ProtocolClient {
 
         // idempotent: a repeat mints a fresh request_id and orphans a want entry; until a later
         // insert sweeps it, admin delete_repo answers 409 repo_busy (server state.rs mentions_repo has no expiry check).
-        let response =
-            crate::client::send_control("POST /objects/want", crate::client::Retry::Safe, || {
-                self.client.post(&want_url).json(&want_req).send()
-            })
-            .await
-            .context("Failed to send want request")?;
+        let response = self.request_pack(&want_url, &want_req).await?;
 
-        if !response.status().is_success() {
-            return Err(crate::http_error::fail("POST", "/objects/want", response).await);
-        }
-
-        let want_response: WantResponse = response
-            .json()
-            .await
-            .context("Failed to parse want response")?;
-
-        // Download pack with streaming
-        let pack_url = format!("{}/objects/pack", self.base_url);
-        tracing::debug!(
-            "GET {} (streaming, request_id: {})",
-            pack_url,
-            want_response.request_id
-        );
-
-        // Wrapped despite being a streaming download. An earlier pass skipped
-        // both `/objects/pack` GETs as "streaming, higher risk" -- wrong call:
-        // this is the FIRST server-bound request a clone makes after the want
-        // exchange, so an unretried 429 here kills the clone outright before a
-        // single byte moves ("GET /objects/pack failed (429 Too Many Requests):
-        // Wait for 0s", observed against a 2 rps server, dead in 2.3s).
-        // `Retry::Never` re-sends only on 429, which the limiter returns before
-        // the handler runs, so no body has been consumed.
-        // not retried: consumes the want-cache entry, so a repeat gets 400.
-        let response =
-            crate::client::send_control("GET /objects/pack", crate::client::Retry::Never, || {
-                self.client
-                    .get(&pack_url)
-                    .header("X-Request-ID", &want_response.request_id)
-                    .send()
-            })
-            .await
-            .context("Failed to download pack file")?;
-
-        if !response.status().is_success() {
-            // The body carries the server's reason (an incomplete-closure
-            // refusal is operator-actionable); `fail` keeps it.
-            return Err(crate::http_error::fail("GET", "/objects/pack", response).await);
-        }
-
-        // Parse X-Chunked-Objects header
         let chunked_oids: Vec<Oid> = response
             .headers()
             .get("X-Chunked-Objects")
@@ -699,7 +710,10 @@ impl ProtocolClient {
             if chunked_oids.contains(&oid) {
                 continue;
             }
-            if odb.read(&oid).await.is_err() {
+            // `exists`, not `read`: a requested root can be a large file
+            // (#154 fetches them by OID), and reading it whole only to check
+            // it arrived would cost its full size in memory.
+            if !odb.exists(&oid).await.unwrap_or(false) {
                 missing.push(oid);
             }
         }
