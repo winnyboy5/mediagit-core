@@ -21,6 +21,9 @@ pub struct Partial {
     pub remote: String,
     /// The filter the clone and later fetches send.
     pub filter: String,
+    /// The server URL the clone came from (#180): push refuses any other, even
+    /// under the same remote name. `None` in a marker written without it.
+    pub url: Option<String>,
 }
 
 fn file(repo_root: &Path) -> PathBuf {
@@ -32,16 +35,19 @@ pub fn load(repo_root: &Path) -> Option<Partial> {
     let text = std::fs::read_to_string(file(repo_root)).ok()?;
     let mut remote = None;
     let mut filter = None;
+    let mut url = None;
     for line in text.lines() {
         match line.split_once(' ') {
             Some(("remote", v)) if !v.trim().is_empty() => remote = Some(v.trim().to_string()),
             Some(("filter", v)) if !v.trim().is_empty() => filter = Some(v.trim().to_string()),
+            Some(("url", v)) if !v.trim().is_empty() => url = Some(v.trim().to_string()),
             _ => {}
         }
     }
     Some(Partial {
         remote: remote?,
         filter: filter?,
+        url,
     })
 }
 
@@ -62,13 +68,19 @@ pub fn remove(repo_root: &Path) -> anyhow::Result<()> {
 /// Record the repository as a partial clone (atomically, so a crash never
 /// leaves half a marker).
 pub fn save(repo_root: &Path, partial: &Partial) -> anyhow::Result<()> {
-    for v in [&partial.remote, &partial.filter] {
+    for v in [&partial.remote, &partial.filter]
+        .into_iter()
+        .chain(partial.url.as_ref())
+    {
         anyhow::ensure!(
             !v.is_empty() && !v.contains(char::is_whitespace),
             "invalid partial clone setting {v:?}"
         );
     }
-    let text = format!("remote {}\nfilter {}\n", partial.remote, partial.filter);
+    let mut text = format!("remote {}\nfilter {}\n", partial.remote, partial.filter);
+    if let Some(url) = &partial.url {
+        text.push_str(&format!("url {url}\n"));
+    }
     Ok(crate::atomic_write::write_atomic(
         &file(repo_root),
         text.as_bytes(),
@@ -87,6 +99,7 @@ mod tests {
         let p = Partial {
             remote: "origin".into(),
             filter: FILTER_LARGE.into(),
+            url: Some("https://example.test/repo".into()),
         };
         save(dir.path(), &p).unwrap();
         assert_eq!(load(dir.path()), Some(p));

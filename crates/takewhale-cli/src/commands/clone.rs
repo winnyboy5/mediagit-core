@@ -633,6 +633,7 @@ url = "{}"
                     &takewhale_versioning::partial::Partial {
                         remote: "origin".to_string(),
                         filter: takewhale_protocol::FILTER_LARGE.to_string(),
+                        url: Some(self.url.clone()),
                     },
                 )?;
                 Arc::new((*odb).clone().with_fetcher(Arc::new(

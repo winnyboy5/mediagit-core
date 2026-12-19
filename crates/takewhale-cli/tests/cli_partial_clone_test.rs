@@ -639,3 +639,23 @@ async fn checks_download_nothing() {
         );
     }
 }
+
+/// #180: pointing the same remote name at another server does not get round
+/// the push guard.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pushing_after_the_remote_url_changed_is_refused() {
+    let (_server, parent, url, _versions) = three_versions().await;
+    let part = parent.path().join("part");
+    run(
+        parent.path(),
+        &["clone", "--partial", &url, part.to_str().unwrap()],
+    );
+    let other = url.replace("/media", "/media2");
+    run(&part, &["remote", "set-url", "origin", &other]);
+    takewhale()
+        .args(["push", "origin", "main"])
+        .current_dir(&part)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("this partial clone came from"));
+}

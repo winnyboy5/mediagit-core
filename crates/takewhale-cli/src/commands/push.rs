@@ -240,6 +240,18 @@ impl PushCmd {
         let remote_url = config
             .resolve_push_url(remote)
             .map_err(crate::output::remote_missing)?;
+        // #180: the remote name alone is not enough: `remote set-url` or a
+        // separate push URL can point it at a server that lacks the large
+        // files this partial clone never downloaded.
+        if let Some(cloned_from) = partial.as_ref().and_then(|p| p.url.as_deref())
+            && cloned_from.trim_end_matches('/') != remote_url.trim_end_matches('/')
+        {
+            anyhow::bail!(
+                "this partial clone came from {cloned_from}, but '{remote}' now pushes to \
+                 {remote_url}; that server may lack the large files this clone never \
+                 downloaded. Clone again from {remote_url} to push there"
+            );
+        }
 
         if self.verbose() {
             println!("  Remote URL: {}", remote_url);
