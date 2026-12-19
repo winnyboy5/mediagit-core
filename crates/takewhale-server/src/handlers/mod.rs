@@ -1792,6 +1792,9 @@ async fn load_jsonl_index(
                 if let Ok(entry) = serde_json::from_str::<PackIndexLine>(line)
                     && !entry.chunk_oid.is_empty()
                     && !entry.pack_oid.is_empty()
+                    // #114: complete_pack refuses longer entries now; a manifest
+                    // written before that check must not bring one back.
+                    && entry.length <= MAX_PACK_ENTRY_BYTES
                 {
                     repo_entries.insert(
                         entry.chunk_oid,
@@ -2275,6 +2278,35 @@ mod tests {
             "only the .jsonl entry should be indexed; the .pending sibling must be silently ignored"
         );
         assert!(repo_idx.contains_key("c1"));
+    }
+
+    /// #114 review: a manifest on disk from before the size check must not put
+    /// an entry over MAX_PACK_ENTRY_BYTES back in the index after a restart.
+    #[tokio::test]
+    async fn load_jsonl_index_skips_entries_over_the_size_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo_path = tmp.path().join("repo1");
+        let shard_dir = repo_path.join(".takewhale").join("packs").join("aa");
+        tokio::fs::create_dir_all(&shard_dir).await.unwrap();
+        let big = MAX_PACK_ENTRY_BYTES + 1;
+        tokio::fs::write(
+            shard_dir.join("aabbcc1122.jsonl"),
+            format!(
+                "{{\"chunk_oid\":\"ok\",\"pack_oid\":\"aabbcc1122\",\"offset\":0,\"length\":10}}\n\
+                 {{\"chunk_oid\":\"huge\",\"pack_oid\":\"aabbcc1122\",\"offset\":10,\"length\":{big}}}\n"
+            ),
+        )
+        .await
+        .unwrap();
+        let state = AppState::new(tmp.path().to_path_buf());
+        load_jsonl_index(&state, "repo1", &repo_path).await.unwrap();
+        let idx = state.pack_index.read().await;
+        let repo_idx = idx.get("repo1").expect("repo entry must exist");
+        assert!(repo_idx.contains_key("ok"));
+        assert!(
+            !repo_idx.contains_key("huge"),
+            "an oversized entry must not be indexed"
+        );
     }
 
     /// #113: a pack that `complete_pack` registers while `load_jsonl_index` is
