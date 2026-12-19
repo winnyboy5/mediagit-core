@@ -492,6 +492,10 @@ url = "{}"
             crate::repo::remember_credentials(&clone_config, "origin", &credentials);
             let client = client.with_partial(self.partial);
             // #154: refuse before any data is written, so nothing is kept.
+            // The partial marker stores the URL on one line (#180).
+            if self.partial && self.url.contains(char::is_whitespace) {
+                anyhow::bail!("--partial needs a URL without spaces; encode them as %20");
+            }
             if self.partial
                 && !remote_refs
                     .capabilities

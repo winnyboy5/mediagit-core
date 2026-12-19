@@ -929,9 +929,8 @@ fn commit_doc(path: &Path, doc: &DocumentMut) -> Result<()> {
     // the file it points to, not a new file over the link.
     let resolved;
     let path = if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-        resolved = std::fs::canonicalize(path).with_context(|| {
-            format!("{} is a link to a file that does not exist", path.display())
-        })?;
+        resolved = std::fs::canonicalize(path)
+            .with_context(|| format!("could not follow the config link {}", path.display()))?;
         resolved.as_path()
     } else {
         path

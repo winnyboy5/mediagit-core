@@ -244,12 +244,14 @@ impl PushCmd {
         // separate push URL can point it at a server that lacks the large
         // files this partial clone never downloaded.
         if let Some(cloned_from) = partial.as_ref().and_then(|p| p.url.as_deref())
-            && cloned_from.trim_end_matches('/') != remote_url.trim_end_matches('/')
+            && server_key(cloned_from) != server_key(&remote_url)
         {
             anyhow::bail!(
-                "this partial clone came from {cloned_from}, but '{remote}' now pushes to \
-                 {remote_url}; that server may lack the large files this clone never \
-                 downloaded. Clone again from {remote_url} to push there"
+                "this partial clone came from {}, but '{remote}' now pushes to {}; that \
+                 server may lack the large files this clone never downloaded. Clone again \
+                 from that server to push there",
+                server_key(cloned_from),
+                server_key(&remote_url)
             );
         }
 
@@ -1182,5 +1184,50 @@ impl PushCmd {
             });
         }
         Ok(())
+    }
+}
+
+/// A remote URL as a server identity (#180): no user name or password (a
+/// rotated token is the same server, and must never be printed), scheme and
+/// host lowercased, default port and trailing slash dropped. A string that is
+/// not a URL (a local path) is compared as written.
+fn server_key(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut u) => {
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.as_str().trim_end_matches('/').to_string()
+        }
+        Err(_) => url.trim_end_matches('/').to_string(),
+    }
+}
+
+#[cfg(test)]
+mod server_key_tests {
+    use super::server_key;
+
+    #[test]
+    fn the_same_server_matches_whatever_the_token() {
+        assert_eq!(
+            server_key("https://old:t1@Host.Example:443/team/repo/"),
+            server_key("https://new:t2@host.example/team/repo")
+        );
+        assert!(!server_key("https://u:secret@host/repo").contains("secret"));
+    }
+
+    #[test]
+    fn another_server_or_scheme_differs() {
+        assert_ne!(
+            server_key("https://host/repo"),
+            server_key("https://other/repo")
+        );
+        assert_ne!(
+            server_key("http://host/repo"),
+            server_key("https://host/repo")
+        );
+        assert_ne!(
+            server_key("https://host/repo"),
+            server_key("https://host/repo2")
+        );
     }
 }
