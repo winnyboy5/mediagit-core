@@ -378,10 +378,10 @@ impl ContentChunker {
                                 chunks = chunks.len(),
                                 "mmap format-aware chunking complete"
                             );
+                            // send_capped: the legacy MP4 walker above does not go
+                            // through `chunk()`, so it is split here (#114).
                             for chunk in chunks {
-                                sender.blocking_send(chunk).map_err(|_| {
-                                    anyhow::anyhow!("Chunk worker channel closed unexpectedly")
-                                })?;
+                                send_capped(&sender, chunk)?;
                             }
                             return Ok(());
                         }

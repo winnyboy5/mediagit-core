@@ -891,6 +891,45 @@ mod tests {
         assert_eq!(sizes, vec![MAX_CHUNK_BYTES, 1]);
     }
 
+    /// #114 review: an MP4 the frame walker declines (no `moov`) goes through
+    /// the legacy atom walker on the mmap path, which keeps a `free` atom
+    /// whole. That path must split at the cap too.
+    #[test]
+    fn a_declined_mp4_on_the_mmap_path_stays_within_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.mp4");
+        let free_len = (MAX_CHUNK_BYTES + 1024) as u32;
+        let mut head = vec![0, 0, 0, 16];
+        head.extend_from_slice(b"ftypisom");
+        head.extend_from_slice(&[0, 0, 2, 0]);
+        head.extend_from_slice(&free_len.to_be_bytes());
+        head.extend_from_slice(b"free");
+        std::fs::write(&path, &head).unwrap();
+        let total = 16 + free_len as u64;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(total)
+            .unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1024);
+        ContentChunker::new(ChunkStrategy::MediaAware)
+            .collect_file_chunks_with(&path, tx, false)
+            .unwrap();
+        let mut largest = 0usize;
+        let mut sum = 0u64;
+        while let Ok(c) = rx.try_recv() {
+            largest = largest.max(c.size);
+            sum += c.size as u64;
+        }
+        assert_eq!(sum, total, "every byte is chunked");
+        assert!(
+            largest <= MAX_CHUNK_BYTES,
+            "largest chunk {largest} > {MAX_CHUNK_BYTES}"
+        );
+    }
+
     #[test]
     fn streaming_chunk_params_stay_within_the_cap() {
         for size in [0, 100_000_000, 10_000_000_000, 100_000_000_000, u64::MAX] {
