@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const pill = (page: Page) => page.locator('[data-activity-pill]')
 // The rail's quiet Activity button is the way in when nothing is running.
 const toggle = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Activity/ })

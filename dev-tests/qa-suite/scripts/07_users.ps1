@@ -3,7 +3,7 @@
 # runs; -OpenRegistration sets allow_open_registration = true explicitly (AU-3
 # changed the struct default to false, so U1 must ask for open signup rather
 # than inherit it), and -AdminUser bootstraps an admin via
-# `mediagit-server admin create`.
+# `takewhale-server admin create`.
 #
 #   U1-self-service   register (open) -> login -> whoami shows role; passwd
 #                     self-change requires the current password; old password
@@ -27,8 +27,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_users"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "users_results.tsv"
 $script:AllPass = $true
@@ -78,15 +78,15 @@ function Try-Login([string]$Uri, [string]$Id, [string]$Password) {
 
 Write-QaLog $Phase "=== 07_users start ==="
 
-$prevToken = $env:MEDIAGIT_TOKEN
-$prevNoKeyring = $env:MEDIAGIT_NO_KEYRING
+$prevToken = $env:TAKEWHALE_TOKEN
+$prevNoKeyring = $env:TAKEWHALE_NO_KEYRING
 # U5: the server under test must not be forced to colour by the caller's environment.
 $prevClicolor = $env:CLICOLOR_FORCE; $prevForceColor = $env:FORCE_COLOR
 Remove-Item Env:CLICOLOR_FORCE -ErrorAction SilentlyContinue
 Remove-Item Env:FORCE_COLOR -ErrorAction SilentlyContinue
 $noColorState = if ($null -ne $env:NO_COLOR) { "set" } else { "unset" }
-$env:MEDIAGIT_NO_KEYRING = "1"
-Remove-Item Env:MEDIAGIT_TOKEN -ErrorAction SilentlyContinue
+$env:TAKEWHALE_NO_KEYRING = "1"
+Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
 
 $srv = $null
 try {
@@ -239,8 +239,8 @@ try {
   Rec "07_users" $tag $detail
 } finally {
   Stop-QaServer $srv
-  $env:MEDIAGIT_TOKEN = $prevToken
-  $env:MEDIAGIT_NO_KEYRING = $prevNoKeyring
+  $env:TAKEWHALE_TOKEN = $prevToken
+  $env:TAKEWHALE_NO_KEYRING = $prevNoKeyring
   if ($null -ne $prevClicolor) { $env:CLICOLOR_FORCE = $prevClicolor }
   if ($null -ne $prevForceColor) { $env:FORCE_COLOR = $prevForceColor }
 }

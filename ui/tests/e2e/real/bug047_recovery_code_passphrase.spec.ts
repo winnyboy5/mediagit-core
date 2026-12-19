@@ -30,13 +30,13 @@ test.describe('BUG-047: the recovery code shows with a passphrase', () => {
   })
 
   test('code dialog first, unlock prompt held until "I saved it"', async () => {
-    const repo = mkdtempSync(join(tmpdir(), 'mg-bug047-'))
+    const repo = mkdtempSync(join(tmpdir(), 'tw-bug047-'))
     execFileSync(st.cli, ['init'], { cwd: repo, env: { ...process.env, ...st.env }, encoding: 'utf8' })
     await setLastRepo(page, null)
     await page.evaluate(
       ([recent]) => {
-        localStorage.removeItem('mg.repo')
-        localStorage.setItem('mg.recent', recent!)
+        localStorage.removeItem('tw.repo')
+        localStorage.setItem('tw.recent', recent!)
       },
       [JSON.stringify([{ path: repo, name: 'bug047', openedAt: Date.now(), branch: 'main' }])],
     )

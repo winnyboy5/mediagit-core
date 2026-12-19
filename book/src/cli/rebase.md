@@ -1,14 +1,14 @@
-# mediagit rebase
+# takewhale rebase
 
 Replay the commits unique to a branch onto a new base.
 
 ## Synopsis
 
 ```bash
-mediagit rebase [OPTIONS] <UPSTREAM> [BRANCH]
-mediagit rebase --continue
-mediagit rebase --skip
-mediagit rebase --abort
+takewhale rebase [OPTIONS] <UPSTREAM> [BRANCH]
+takewhale rebase --continue
+takewhale rebase --skip
+takewhale rebase --abort
 ```
 
 ## Description
@@ -52,7 +52,7 @@ commit's changes on top, so what you see is what `--continue` will save.
 `--abort` puts every tracked file back to how it was before the rebase.
 
 `rebase` refuses with an error before writing anything if the working tree
-has uncommitted changes (and also if any change is staged: commit it or run `mediagit reset <path>` first), and refuses to start a second rebase while one is
+has uncommitted changes (and also if any change is staged: commit it or run `takewhale reset <path>` first), and refuses to start a second rebase while one is
 already in progress.
 
 ## Examples
@@ -60,13 +60,13 @@ already in progress.
 ### Rebase the current branch onto main
 
 ```bash
-mediagit rebase main
+takewhale rebase main
 ```
 
 ### Rebase a specific branch onto a tracking ref
 
 ```bash
-mediagit rebase origin/main feature/audio-fix
+takewhale rebase origin/main feature/audio-fix
 ```
 
 ### Resolve a conflict and continue
@@ -74,8 +74,8 @@ mediagit rebase origin/main feature/audio-fix
 ```bash
 # rebase stops, reporting the conflicting path(s)
 vim video.mp4          # or edit/replace as needed
-mediagit add video.mp4
-mediagit rebase --continue
+takewhale add video.mp4
+takewhale rebase --continue
 ```
 
 Binary conflicts never get inline markers (that would corrupt the file); one
@@ -86,18 +86,18 @@ you changed the content.
 ### Drop a commit instead of resolving it
 
 ```bash
-mediagit rebase --skip
+takewhale rebase --skip
 ```
 
 ### Abandon the rebase
 
 ```bash
-mediagit rebase --abort
+takewhale rebase --abort
 ```
 
 ## See Also
 
-- [mediagit merge](./merge.md) - Join branches together
-- [mediagit branch](./branch.md) - Manage branches
-- [mediagit commit](./commit.md) - Record changes
-- [mediagit reflog](./reflog.md) - Show reference logs
+- [takewhale merge](./merge.md) - Join branches together
+- [takewhale branch](./branch.md) - Manage branches
+- [takewhale commit](./commit.md) - Record changes
+- [takewhale reflog](./reflog.md) - Show reference logs

@@ -9,7 +9,7 @@ import { copyCorpus, hashCompare, intCheck, restoreCheck, walk } from './integri
 import { startServer } from './server'
 
 // Second pass, CLI only: cases skipped for time in the first pass (B-11, R-04, R-12, R-10).
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const BIG = 'video-implementation/DW0001C004_251020_113048_p1I7H.mxf' // 1.29 GB
 const RAW = /panicked|RUST_BACKTRACE|os error \d+|Os \{|stack backtrace|unwrap\(\)/i
 const fresh = (name: string) => { const d = join(WORK, name); rmSync(d, { recursive: true, force: true }); mkdirSync(d, { recursive: true }); return d }
@@ -112,7 +112,7 @@ test('R-04 kill the CLI mid-add and mid-restore', async () => {
 
   const k1 = await killAfter(repo, ['add', 'shot.mxf'], 1200)
   rec.check(k1.killed, `add of 1.29 GB was killed while running (after ${k1.ranMs} ms)`, k1.killed ? undefined : 'it finished before the kill; the case proves nothing')
-  rec.note(`leftovers in .mediagit after the kill: ${readdirSync(join(repo, '.mediagit')).filter((n) => /lock|tmp|partial/i.test(n)).join(', ') || '(none at top level)'}`)
+  rec.note(`leftovers in .takewhale after the kill: ${readdirSync(join(repo, '.takewhale')).filter((n) => /lock|tmp|partial/i.test(n)).join(', ') || '(none at top level)'}`)
   const st = await run('status')
   rec.check(st.code === 0 && !RAW.test(st.stdout + st.stderr), 'status works after the kill', tail(st))
   const fs1 = await run('fsck', '--full')
@@ -197,9 +197,9 @@ test('R-10 forced errors read in plain words', async () => {
   await run(repo, 'init'); await run(repo, 'add', '--all'); await run(repo, 'commit', '-m', 'v1')
 
   const outside = join(root, 'plain'); mkdirSync(outside)
-  plain(await run(outside, 'status'), 'status outside a repository', /not a (mediagit )?repository|no repository/i)
-  plain(await run(outside, 'log'), 'log outside a repository', /not a (mediagit )?repository|no repository/i)
-  rec.check(!existsSync(join(outside, '.mediagit')), 'no .mediagit is created in a plain folder by status or log')
+  plain(await run(outside, 'status'), 'status outside a repository', /not a (takewhale )?repository|no repository/i)
+  plain(await run(outside, 'log'), 'log outside a repository', /not a (takewhale )?repository|no repository/i)
+  rec.check(!existsSync(join(outside, '.takewhale')), 'no .takewhale is created in a plain folder by status or log')
   plain(await run(repo, 'commit', '-m', 'empty'), 'commit with nothing staged', /nothing|no changes/i)
   plain(await run(repo, 'checkout', 'no-such-branch'), 'checkout of an unknown branch', /no-such-branch|not found|unknown/i)
   plain(await run(repo, 'add', 'missing.psd'), 'add of a missing file', /missing\.psd|not found|no such/i)
@@ -220,7 +220,7 @@ test('R-10 forced errors read in plain words', async () => {
     rec.check(r.ms < 60_000, `${cmd} with the server down gives up within 60 s`, `${r.ms} ms`)
   }
   plain(await run(root, 'clone', s.url('r'), join(root, 'c1')), 'clone with the server down', /connect|reach|refused|unavailable|offline|server/i)
-  rec.check(!existsSync(join(root, 'c1', '.mediagit')), 'a failed clone leaves no half-made repository')
+  rec.check(!existsSync(join(root, 'c1', '.takewhale')), 'a failed clone leaves no half-made repository')
 
   // Read-only working file must still be restored by reset --hard, or fail loudly.
   writeFileSync(join(repo, 'a.txt'), 'a edited\n'); chmodSync(join(repo, 'a.txt'), 0o444)
@@ -232,7 +232,7 @@ test('R-10 forced errors read in plain words', async () => {
   chmodSync(join(repo, 'a.txt'), 0o666)
 
   // Corrupt config.
-  const cfg = join(repo, '.mediagit', 'config.toml')
+  const cfg = join(repo, '.takewhale', 'config.toml')
   if (existsSync(cfg)) {
     const keep = readFileSync(cfg, 'utf8'); writeFileSync(cfg, `${keep}\n[broken\nx = = 1\n`)
     plain(await run(repo, 'status'), 'status with a broken config.toml', /config/i)

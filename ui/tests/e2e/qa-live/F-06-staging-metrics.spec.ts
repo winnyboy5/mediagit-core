@@ -54,7 +54,7 @@ test('F-06 staging metrics on large files', async () => {
       }
       addMs = Date.now() - t0
     })
-  }, 'MediaGit')
+  }, 'Takewhale')
   writeFileSync(join(OUT, 'F-06-staging-metrics.samples.json'), JSON.stringify(samples))
   rec.note(`add took ${(addMs / 1000).toFixed(1)} s = ${(total / 1e6 / (addMs / 1000)).toFixed(0)} MB/s, ${samples.length} samples`)
 

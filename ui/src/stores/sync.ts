@@ -11,7 +11,7 @@ import { useOpsStore, type OpKind } from './ops'
 import { useRepoStore } from './repo'
 import { useServerStore } from './server'
 
-const KEY = 'mg.lastsync'
+const KEY = 'tw.lastsync'
 /** The Sync page shows a failed transfer in its own banner, with the same action button. */
 const onSyncPage = () => router.currentRoute.value.path === '/branches/sync'
 export type TransferKind = Extract<OpKind, 'fetch' | 'pull' | 'push'>

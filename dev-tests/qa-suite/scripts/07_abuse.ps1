@@ -8,7 +8,7 @@
 #   A4 corrupt chunk at rest -> fsck DETECT, recover via re-clone from intact remote
 #   A5 read-only file in worktree
 #   A6 path with spaces + unicode filename
-#   A7 backend outage mid-push (docker stop/start mediagit-minio) -> clean fail, retry ok
+#   A7 backend outage mid-push (docker stop/start takewhale-minio) -> clean fail, retry ok
 #   A8 disk-full (capability-gated: needs admin for a small VHD volume) -> clean fail, recover
 #   A9 server-enforced lock e2e (push rejected/force-unlock/retry) + no-auth force-required variant
 #   A10 batch-get-disabled fallback -> clone still succeeds via per-chunk path
@@ -22,8 +22,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_abuse"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "abuse_results.tsv"
 $script:AllPass = $true
@@ -46,11 +46,11 @@ function New-QaBinaryFixture([string]$Path, [int]$SizeMB, [int]$Seed) {
 }
 
 function Test-QaFsckClean([string]$Repo) {
-  $r = Invoke-MG $Repo @("fsck") $Phase
+  $r = Invoke-TW $Repo @("fsck") $Phase
   return -not (($r.Out -match "(?i)corrupt|missing|error|failed") -or ($r.Exit -ne 0))
 }
 
-# A32-byte MEDIAGIT_ENCRYPTION_KEYFILE master key. Raw bytes, not hex text - one of
+# A32-byte TAKEWHALE_ENCRYPTION_KEYFILE master key. Raw bytes, not hex text - one of
 # the two shapes encryption.rs's keyfile_master() accepts (the other is 64 hex chars).
 function New-QaEncryptionKeyfile([string]$Path) {
   $dir = Split-Path $Path -Parent
@@ -60,13 +60,13 @@ function New-QaEncryptionKeyfile([string]$Path) {
   [IO.File]::WriteAllBytes($Path, $bytes)
 }
 
-# Every regular file under .mediagit/objects, examined for the MGEN envelope magic
-# (mediagit-security/src/envelope.rs). Mirrors cli_encryption_test.rs's own
+# Every regular file under .takewhale/objects, examined for the MGEN envelope magic
+# (takewhale-security/src/envelope.rs). Mirrors cli_encryption_test.rs's own
 # object_files()/any_object_is_sealed() helpers - same question, asked from the
 # outside: does the ODB actually contain sealed bytes, not just an unlocked repo.
 function Get-QaEncryptionSealStats([string]$Repo) {
   $stats = @{ Examined = 0; Sealed = 0 }
-  $objRoot = Join-Path $Repo ".mediagit\objects"
+  $objRoot = Join-Path $Repo ".takewhale\objects"
   if (-not (Test-Path $objRoot)) { return $stats }
   Get-ChildItem $objRoot -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object {
     $head = New-Object byte[] 4
@@ -104,7 +104,7 @@ function Test-QaDockerAvailable([string]$Container) {
 # 07_abuse, and the phase still reported PASS.
 #
 # A backend this host is holding open is one it could cycle, so an unset
-# MG_QA_BACKEND_STOP_CMD/_START_CMD pair there is a MISCONFIGURATION, not a
+# TW_QA_BACKEND_STOP_CMD/_START_CMD pair there is a MISCONFIGURATION, not a
 # missing capability. A genuinely remote or absent backend is still a real SKIP.
 function Test-QaBackendIsLocal([string]$Endpoint) {
   try {
@@ -144,7 +144,7 @@ function Test-QaAdminRights {
 }
 
 # ---------------------------------------------------------------------------
-# A1: kill mediagit mid-add on a large file; repo must not be corrupted and a
+# A1: kill takewhale mid-add on a large file; repo must not be corrupted and a
 # retried add + commit must succeed with the file hash-exact.
 # ---------------------------------------------------------------------------
 function Drill-A1-KillMidAdd {
@@ -157,7 +157,7 @@ function Drill-A1-KillMidAdd {
   # kill. The arming assertion below is what stops that reading as success.
   New-QaBinaryFixture (Join-Path $repo "big.bin") 600 71001
   $origHash = Get-QaHash (Join-Path $repo "big.bin")
-  $p = Start-Process $QA.MG -ArgumentList @("-C", $repo, "add", "big.bin") -PassThru -NoNewWindow `
+  $p = Start-Process $QA.TW -ArgumentList @("-C", $repo, "add", "big.bin") -PassThru -NoNewWindow `
     -RedirectStandardOutput (Join-Path $QA.Logs "a1-add.out") -RedirectStandardError (Join-Path $QA.Logs "a1-add.err")
   # Kill EARLY, and stop racing a fixed sleep.
   #
@@ -177,8 +177,8 @@ function Drill-A1-KillMidAdd {
   }
   if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; $killed = $true }
   $fsck1 = Test-QaFsckClean $repo
-  $retry = Invoke-MG $repo @("add", "big.bin") $Phase -TimeoutSec 1200
-  $cmt = Invoke-MG $repo @("commit", "-m", "after kill") $Phase
+  $retry = Invoke-TW $repo @("add", "big.bin") $Phase -TimeoutSec 1200
+  $cmt = Invoke-TW $repo @("commit", "-m", "after kill") $Phase
   $fsck2 = Test-QaFsckClean $repo
   $hashOk = (Get-QaHash (Join-Path $repo "big.bin")) -eq $origHash
   # $killed is an ARMING condition, not decoration: without it this drill cannot
@@ -191,7 +191,7 @@ function Drill-A1-KillMidAdd {
 }
 
 # ---------------------------------------------------------------------------
-# A2: kill mediagit mid-push (MinIO); local repo must stay clean, a re-push must
+# A2: kill takewhale mid-push (MinIO); local repo must stay clean, a re-push must
 # succeed, and a fresh clone must be hash-exact.
 # ---------------------------------------------------------------------------
 function Drill-A2-KillMidPush {
@@ -210,21 +210,21 @@ function Drill-A2-KillMidPush {
     # landing the kill solidly mid-transfer.
     New-QaBinaryFixture (Join-Path $repo "big.bin") 600 72001
     $origHash = Get-QaHash (Join-Path $repo "big.bin")
-    Invoke-MG $repo @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
-    Invoke-MG $repo @("commit", "-m", "c1") $Phase | Out-Null
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $repo @("commit", "-m", "c1") $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
-    $p = Start-Process $QA.MG -ArgumentList @("-C", $repo, "push", "origin") -PassThru -NoNewWindow `
+    $p = Start-Process $QA.TW -ArgumentList @("-C", $repo, "push", "origin") -PassThru -NoNewWindow `
       -RedirectStandardOutput (Join-Path $QA.Logs "a2-push.out") -RedirectStandardError (Join-Path $QA.Logs "a2-push.err")
     Start-Sleep -Milliseconds 2500
     $killed = $false
     if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force; $killed = $true }
 
     $fsck = Test-QaFsckClean $repo
-    $re = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 3600
+    $re = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 3600
     $clone = Join-Path $QA.Work "a2-clone"
     if (Test-Path $clone) { Remove-Item -Recurse -Force $clone }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
+    $cl = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
     $cloneHashOk = (Test-Path (Join-Path $clone "big.bin")) -and
                    ((Get-QaHash (Join-Path $clone "big.bin")) -eq $origHash)
     $pass = $fsck -and ($re.Exit -eq 0) -and ($cl.Exit -eq 0) -and $cloneHashOk
@@ -246,24 +246,24 @@ function Drill-A3-ConcurrentDoublePush {
     $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A3"
     $seed = New-SandboxRepo "a3-seed" $Phase
     New-QaBinaryFixture (Join-Path $seed "base.bin") 4 73000
-    Invoke-MG $seed @("add", ".") $Phase | Out-Null
-    Invoke-MG $seed @("commit", "-m", "base") $Phase | Out-Null
-    Invoke-MG $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $seed @("add", ".") $Phase | Out-Null
+    Invoke-TW $seed @("commit", "-m", "base") $Phase | Out-Null
+    Invoke-TW $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200 | Out-Null
 
     $c1 = Join-Path $QA.Work "a3-clone1"; $c2 = Join-Path $QA.Work "a3-clone2"
     foreach ($c in @($c1, $c2)) { if (Test-Path $c) { Remove-Item -Recurse -Force $c } }
-    Invoke-MG $null @("clone", $srv.Url, $c1) $Phase | Out-Null
-    Invoke-MG $null @("clone", $srv.Url, $c2) $Phase | Out-Null
+    Invoke-TW $null @("clone", $srv.Url, $c1) $Phase | Out-Null
+    Invoke-TW $null @("clone", $srv.Url, $c2) $Phase | Out-Null
     New-QaBinaryFixture (Join-Path $c1 "x.bin") 8 73001
     New-QaBinaryFixture (Join-Path $c2 "y.bin") 8 73002
     foreach ($c in @($c1, $c2)) {
-      Invoke-MG $c @("add", ".") $Phase | Out-Null
-      Invoke-MG $c @("commit", "-m", "from $(Split-Path $c -Leaf)") $Phase | Out-Null
+      Invoke-TW $c @("add", ".") $Phase | Out-Null
+      Invoke-TW $c @("commit", "-m", "from $(Split-Path $c -Leaf)") $Phase | Out-Null
     }
 
-    $j1 = Start-Job { param($m, $r) & $m -C $r push origin --force 2>&1 | Out-String; $LASTEXITCODE } -ArgumentList $QA.MG, $c1
-    $j2 = Start-Job { param($m, $r) & $m -C $r push origin --force 2>&1 | Out-String; $LASTEXITCODE } -ArgumentList $QA.MG, $c2
+    $j1 = Start-Job { param($m, $r) & $m -C $r push origin --force 2>&1 | Out-String; $LASTEXITCODE } -ArgumentList $QA.TW, $c1
+    $j2 = Start-Job { param($m, $r) & $m -C $r push origin --force 2>&1 | Out-String; $LASTEXITCODE } -ArgumentList $QA.TW, $c2
     Wait-Job $j1, $j2 -Timeout 600 | Out-Null
     $o1 = Receive-Job $j1 | Out-String; $o2 = Receive-Job $j2 | Out-String
     Remove-Job $j1, $j2 -Force -ErrorAction SilentlyContinue
@@ -271,7 +271,7 @@ function Drill-A3-ConcurrentDoublePush {
 
     $post = Join-Path $QA.Work "a3-postclone"
     if (Test-Path $post) { Remove-Item -Recurse -Force $post }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $post) $Phase -TimeoutSec 1200
+    $cl = Invoke-TW $null @("clone", $srv.Url, $post) $Phase -TimeoutSec 1200
     $fsckOk = $false
     if ($cl.Exit -eq 0) { $fsckOk = Test-QaFsckClean $post }
     # surviving head must exactly match one pusher's tree (x.bin xor y.bin, hash-exact)
@@ -289,7 +289,7 @@ function Drill-A3-ConcurrentDoublePush {
 }
 
 # ---------------------------------------------------------------------------
-# A4: corrupt one chunk file at rest in local .mediagit. fsck must DETECT it;
+# A4: corrupt one chunk file at rest in local .takewhale. fsck must DETECT it;
 # recovery = re-clone from the intact remote must be hash-exact and fsck-clean.
 # Silent corruption (fsck clean + hash mismatch) = hard fail.
 # ---------------------------------------------------------------------------
@@ -301,9 +301,9 @@ function Drill-A4-CorruptChunkAtRest {
     $repo = New-SandboxRepo "a4-corrupt" $Phase
     New-QaBinaryFixture (Join-Path $repo "asset.bin") 8 74001
     $origHash = Get-QaHash (Join-Path $repo "asset.bin")
-    Invoke-MG $repo @("add", ".") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "c1") $Phase | Out-Null
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "c1") $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
     # This push used to be `| Out-Null` - its result was discarded entirely, so the
     # drill could only see corruption-detection and recovery. On 2026-08-03 that
@@ -317,12 +317,12 @@ function Drill-A4-CorruptChunkAtRest {
     # which no healthy path produces on a loopback backend - so this detects a
     # stall without encoding this machine's speed (cf. the S2 note in 10_scale.ps1
     # on why absolute-time gates are usually the wrong tool).
-    $a4push = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 1200
+    $a4push = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 1200
     Rec "A4-push-completes-without-stalling" (($a4push.Exit -eq 0) -and ($a4push.Sec -lt 120)) `
       ("exit={0} sec={1} sizeMB=8 stallBoundSec=120" -f $a4push.Exit, $a4push.Sec)
 
-    # flip a byte in the largest object under .mediagit (chunk or pack)
-    $obj = Get-ChildItem (Join-Path $repo ".mediagit") -Recurse -File -ErrorAction SilentlyContinue |
+    # flip a byte in the largest object under .takewhale (chunk or pack)
+    $obj = Get-ChildItem (Join-Path $repo ".takewhale") -Recurse -File -ErrorAction SilentlyContinue |
       Where-Object { $_.Name -notmatch "\.(toml|json|log|lock)$" } |
       Sort-Object Length -Descending | Select-Object -First 1
     if (-not $obj) { Rec $drill $false "no object file found to corrupt"; return }
@@ -331,13 +331,13 @@ function Drill-A4-CorruptChunkAtRest {
     $bytes[$mid] = $bytes[$mid] -bxor 0xFF
     [IO.File]::WriteAllBytes($obj.FullName, $bytes)
 
-    $f = Invoke-MG $repo @("fsck") $Phase
+    $f = Invoke-TW $repo @("fsck") $Phase
     $detected = ($f.Exit -ne 0) -or ($f.Out -match "(?i)corrupt|fail|mismatch|error")
 
     # recovery: re-clone from the intact remote
     $reclone = Join-Path $QA.Work "a4-reclone"
     if (Test-Path $reclone) { Remove-Item -Recurse -Force $reclone }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $reclone) $Phase -TimeoutSec 1200
+    $cl = Invoke-TW $null @("clone", $srv.Url, $reclone) $Phase -TimeoutSec 1200
     $recoveredHashOk = (Test-Path (Join-Path $reclone "asset.bin")) -and
                        ((Get-QaHash (Join-Path $reclone "asset.bin")) -eq $origHash)
     $recloneFsck = $false
@@ -362,8 +362,8 @@ function Drill-A5-ReadOnlyFile {
   $roHash = Get-QaHash (Join-Path $repo "ro.bin")
   Set-ItemProperty (Join-Path $repo "ro.bin") -Name IsReadOnly -Value $true
   try {
-    $a = Invoke-MG $repo @("add", "ro.bin") $Phase
-    $c = Invoke-MG $repo @("commit", "-m", "ro") $Phase
+    $a = Invoke-TW $repo @("add", "ro.bin") $Phase
+    $c = Invoke-TW $repo @("commit", "-m", "ro") $Phase
     $panic = ($a.Out -match "panicked") -or ($c.Out -match "panicked")
     $fsckOk = Test-QaFsckClean $repo
     $hashOk = (Get-QaHash (Join-Path $repo "ro.bin")) -eq $roHash
@@ -392,11 +392,11 @@ function Drill-A6-SpacesAndUnicodePaths {
   New-QaBinaryFixture $uniFile 2 76002
   $h1 = Get-QaHash $spaceFile
   $h2 = Get-QaHash $uniFile
-  $a = Invoke-MG $repo @("add", ".") $Phase
-  $c = Invoke-MG $repo @("commit", "-m", "paths") $Phase
+  $a = Invoke-TW $repo @("add", ".") $Phase
+  $c = Invoke-TW $repo @("commit", "-m", "paths") $Phase
   $fsckOk = Test-QaFsckClean $repo
   # round-trip through reset --hard to force a checkout of both paths
-  Invoke-MG $repo @("reset", "--hard", "HEAD") $Phase | Out-Null
+  Invoke-TW $repo @("reset", "--hard", "HEAD") $Phase | Out-Null
   $h1b = if (Test-Path $spaceFile) { Get-QaHash $spaceFile } else { $null }
   $h2b = if (Test-Path $uniFile) { Get-QaHash $uniFile } else { $null }
   $hashOk = ($h1b -eq $h1) -and ($h2b -eq $h2)
@@ -411,12 +411,12 @@ function Drill-A6-SpacesAndUnicodePaths {
 #
 # The backend here is whatever serves the QA S3 endpoint. On this host that is a
 # NATIVE Silo process, cycled through silo_native.ps1 via
-# MG_QA_BACKEND_STOP_CMD/_START_CMD; `docker stop mediagit-minio` is the
+# TW_QA_BACKEND_STOP_CMD/_START_CMD; `docker stop takewhale-minio` is the
 # fallback when a container is actually present. The drill does not care which -
 # it stops a real backend during a real upload either way.
 #
 # NOT skip-gated on the container any more. It used to SKIP when
-# "mediagit-minio" was unreachable, which is how it silently stopped testing
+# "takewhale-minio" was unreachable, which is how it silently stopped testing
 # anything the day the backend moved off Docker: a SKIP reads as green. It now
 # FAILS when something local is serving the endpoint but no stop/start command
 # was configured, because that is misconfiguration rather than a missing
@@ -424,22 +424,22 @@ function Drill-A6-SpacesAndUnicodePaths {
 # ---------------------------------------------------------------------------
 function Drill-A7-BackendOutage {
   $drill = "A7-backend-outage"
-  $container = "mediagit-minio"
+  $container = "takewhale-minio"
 
   # How this drill takes the backend down and brings it back.
   #
-  # It used to `docker stop mediagit-minio` unconditionally. When the S3 backend
+  # It used to `docker stop takewhale-minio` unconditionally. When the S3 backend
   # moved to a NATIVE Silo process on 2026-08-21 there was no container, so the
   # capability check below SKIPped - and a SKIP reads as green. The one drill
   # that proves the product survives a mid-push backend outage silently stopped
   # testing anything.
   #
-  # MG_QA_BACKEND_STOP_CMD / _START_CMD make the mechanism explicit, so the
+  # TW_QA_BACKEND_STOP_CMD / _START_CMD make the mechanism explicit, so the
   # drill works against any topology (native process, container, remote host)
   # instead of assuming Docker. Docker remains the default when a container is
   # actually there, so existing setups are unchanged.
-  $stopCmd  = $env:MG_QA_BACKEND_STOP_CMD
-  $startCmd = $env:MG_QA_BACKEND_START_CMD
+  $stopCmd  = $env:TW_QA_BACKEND_STOP_CMD
+  $startCmd = $env:TW_QA_BACKEND_START_CMD
   $useCmds  = $stopCmd -and $startCmd
 
   if (-not $useCmds -and -not (Test-QaDockerAvailable $container)) {
@@ -450,7 +450,7 @@ function Drill-A7-BackendOutage {
     $holder = Test-QaBackendIsLocal $QA.MinioEndpoint
     if ($holder) {
       Rec $drill $false ("backend outage NOT tested: $($QA.MinioEndpoint) is served locally by $holder, " +
-                         "so this host can cycle it, but MG_QA_BACKEND_STOP_CMD/_START_CMD are unset " +
+                         "so this host can cycle it, but TW_QA_BACKEND_STOP_CMD/_START_CMD are unset " +
                          "and docker container '$container' is not present. This is configuration, not " +
                          "capability - set both to a shell command that stops/starts your S3 backend " +
                          "(native Silo: silo_native.ps1 -Action stop / -Action start).")
@@ -458,7 +458,7 @@ function Drill-A7-BackendOutage {
     }
     Rec $drill "SKIP" ("no way to cycle the backend: nothing local is serving $($QA.MinioEndpoint), " +
                        "docker container '$container' not reachable, and " +
-                       "MG_QA_BACKEND_STOP_CMD/_START_CMD unset. " +
+                       "TW_QA_BACKEND_STOP_CMD/_START_CMD unset. " +
                        "Set both to a shell command that stops/starts your S3 backend " +
                        "(native Silo: silo_native.ps1 -Action stop / -Action start).")
     return
@@ -489,14 +489,14 @@ function Drill-A7-BackendOutage {
     # mid-transfer ~2s in, so the docker stop lands mid-push rather than after.
     New-QaBinaryFixture (Join-Path $repo "big.bin") 600 77001
     $origHash = Get-QaHash (Join-Path $repo "big.bin")
-    Invoke-MG $repo @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
-    Invoke-MG $repo @("commit", "-m", "c1") $Phase | Out-Null
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $repo @("commit", "-m", "c1") $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
     # Bound the client push so a mid-transfer backend outage fails fast with a
     # clear error instead of hanging on retries. 60s >> a normal localhost push
     # (~seconds) but well inside the 120s WaitForExit window below.
-    $env:MEDIAGIT_PUSH_DEADLINE_SECS = "60"
+    $env:TAKEWHALE_PUSH_DEADLINE_SECS = "60"
 
     # THROTTLE THE UPLOAD so the transfer window is WIDE and the stop below
     # lands inside it deterministically.
@@ -524,12 +524,12 @@ function Drill-A7-BackendOutage {
     # Saved and restored: this phase shares one process across seventeen drills,
     # and leaking a concurrency of 1 into A8+ would quietly slow every drill after
     # this one and be near-impossible to attribute.
-    $a7SavedUpload = $env:MEDIAGIT_UPLOAD_CONCURRENCY
-    $a7SavedPack   = $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY
-    $a7SavedObject = $env:MEDIAGIT_PUSH_OBJECT_CONCURRENCY
-    $env:MEDIAGIT_UPLOAD_CONCURRENCY      = "1"
-    $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY = "1"
-    $env:MEDIAGIT_PUSH_OBJECT_CONCURRENCY = "1"
+    $a7SavedUpload = $env:TAKEWHALE_UPLOAD_CONCURRENCY
+    $a7SavedPack   = $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY
+    $a7SavedObject = $env:TAKEWHALE_PUSH_OBJECT_CONCURRENCY
+    $env:TAKEWHALE_UPLOAD_CONCURRENCY      = "1"
+    $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY = "1"
+    $env:TAKEWHALE_PUSH_OBJECT_CONCURRENCY = "1"
 
     # ARM THE KILL BEFORE THE PUSH STARTS.
     #
@@ -552,7 +552,7 @@ function Drill-A7-BackendOutage {
     # was running. That path owns the filename; it is duplicated here only
     # because arming has to happen before the push rather than inside the stop.
     $a7KillPid   = $null
-    $a7SiloState = Join-Path $env:TEMP "mg-qa-silo-cmdline.txt"
+    $a7SiloState = Join-Path $env:TEMP "tw-qa-silo-cmdline.txt"
     try {
       $a7Port = ([Uri]$QA.MinioEndpoint).Port
       $a7Conn = Get-NetTCPConnection -LocalPort $a7Port -State Listen -EA SilentlyContinue |
@@ -574,7 +574,7 @@ function Drill-A7-BackendOutage {
     Write-QaLog $Phase ("A7: kill armed pid=" + $(if ($a7KillPid) { "$a7KillPid (instant)" } else { "none - falling back to the slow stop command" }))
 
     $a7PushStart = Get-Date
-    $p = Start-Process $QA.MG -ArgumentList @("-C", $repo, "push", "origin") -PassThru -NoNewWindow `
+    $p = Start-Process $QA.TW -ArgumentList @("-C", $repo, "push", "origin") -PassThru -NoNewWindow `
       -RedirectStandardOutput (Join-Path $QA.Logs "a7-push.out") -RedirectStandardError (Join-Path $QA.Logs "a7-push.err")
     # Cache the handle, exactly as A15 does and for the same reason: without it
     # Start-Process -PassThru hands back an object whose .ExitCode reads $null
@@ -634,9 +634,9 @@ function Drill-A7-BackendOutage {
     $a7PushEnd = Get-Date
     # Concurrency restored the moment the throttled push is done. The retry and
     # clone below assert recovery and must not inherit the throttle.
-    $env:MEDIAGIT_UPLOAD_CONCURRENCY      = $a7SavedUpload
-    $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY = $a7SavedPack
-    $env:MEDIAGIT_PUSH_OBJECT_CONCURRENCY = $a7SavedObject
+    $env:TAKEWHALE_UPLOAD_CONCURRENCY      = $a7SavedUpload
+    $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY = $a7SavedPack
+    $env:TAKEWHALE_PUSH_OBJECT_CONCURRENCY = $a7SavedObject
     # Read the code only once the process has really gone, and record whether it
     # could be read at all. "we could not read the exit code" must FAIL, not be
     # silently promoted into evidence of a clean refusal.
@@ -647,7 +647,7 @@ function Drill-A7-BackendOutage {
       try { $exitCode = $p.ExitCode; $exitRead = ($exitCode -is [int]) } catch { $exitRead = $false }
     }
     Write-QaLog $Phase "A7: client exited=$exited exit=$exitCode read=$exitRead"
-    Remove-Item Env:\MEDIAGIT_PUSH_DEADLINE_SECS -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_PUSH_DEADLINE_SECS -ErrorAction SilentlyContinue
     if (-not $exited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
     $outText = "" + (Get-Content (Join-Path $QA.Logs "a7-push.out") -Raw -ErrorAction SilentlyContinue) `
                    + (Get-Content (Join-Path $QA.Logs "a7-push.err") -Raw -ErrorAction SilentlyContinue)
@@ -674,11 +674,11 @@ function Drill-A7-BackendOutage {
     Write-QaLog $Phase "A7: backend up=$up; running local fsck"
     $fsckLocal = Test-QaFsckClean $repo
     Write-QaLog $Phase "A7: local fsck=$fsckLocal; retrying push"
-    $retry = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 3600
+    $retry = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 3600
     Write-QaLog $Phase "A7: retry push exit=$($retry.Exit); cloning"
     $clone = Join-Path $QA.Work "a7-clone"
     if (Test-Path $clone) { Remove-Item -Recurse -Force $clone }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
+    $cl = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
     Write-QaLog $Phase "A7: clone exit=$($cl.Exit); verifying"
     $cloneHashOk = (Test-Path (Join-Path $clone "big.bin")) -and
                    ((Get-QaHash (Join-Path $clone "big.bin")) -eq $origHash)
@@ -764,13 +764,13 @@ assign letter=$driveLetter
     #
     # Correctness of the assertion: `fsckAfterClear` below is what proves the
     # failed add left no partial state behind, and on a repo with zero commits
-    # it cannot prove that. `mediagit init` leaves HEAD pointing at
+    # it cannot prove that. `takewhale init` leaves HEAD pointing at
     # refs/heads/main before that ref exists, so fsck -- while exiting 0 and
     # reporting "integrity: OK" -- emits "Symbolic reference HEAD points to
     # missing ref refs/heads/main". Test-QaFsckClean substring-matches
     # "missing", so the check read FALSE on the drill's first-ever real run
     # against a repo that was in fact perfectly intact. Verified against a
-    # bare `mediagit init` + `fsck` outside the harness: same warning, same
+    # bare `takewhale init` + `fsck` outside the harness: same warning, same
     # exit 0, no disk-full involved.
     #
     # Strength: recovering an EMPTY repo from ENOSPC is the easy case. With a
@@ -781,22 +781,22 @@ assign letter=$driveLetter
     # arithmetic below absorbs: 55 + 1 still fits in ~89MB usable, and 2*55
     # still does not.
     New-QaBinaryFixture (Join-Path $repo "seed.bin") 1 78000
-    $seedAdd = Invoke-MG $repo @("add", "seed.bin") $Phase
-    $seedCommit = Invoke-MG $repo @("commit", "-m", "a8 seed") $Phase
+    $seedAdd = Invoke-TW $repo @("add", "seed.bin") $Phase
+    $seedCommit = Invoke-TW $repo @("commit", "-m", "a8 seed") $Phase
     if ($seedAdd.Exit -ne 0 -or $seedCommit.Exit -ne 0) {
       throw "a8 seed failed (add=$($seedAdd.Exit) commit=$($seedCommit.Exit)) - setup fault, not a product result"
     }
     # Size the fixture so it FITS on the tiny volume but its ODB copy does not.
     #
     # This was 150MB against a 100MB volume, which cannot work: Copy-Item below
-    # runs out of space before `mediagit add` is ever invoked, so the drill
+    # runs out of space before `takewhale add` is ever invoked, so the drill
     # failed in its own setup and never exercised the ENOSPC path inside add --
     # the entire thing it exists to test. Never caught because A8 has never run
     # (it needs elevation, and every campaign has skipped it).
     #
     # Arithmetic, for the next person who changes these numbers: a 100MB NTFS
     # volume has roughly 90MB usable after format overhead. The working-tree
-    # copy costs $fixtureMB, and `add` then writes chunks into .mediagit on the
+    # copy costs $fixtureMB, and `add` then writes chunks into .takewhale on the
     # SAME volume costing roughly another $fixtureMB, because the fixture is
     # $rnd.NextBytes and therefore incompressible -- SmartCompressor stores it
     # rather than shrinking it. So the invariant is:
@@ -809,7 +809,7 @@ assign letter=$driveLetter
     New-QaBinaryFixture $srcFixture $fixtureMB 78001
     Copy-Item $srcFixture (Join-Path $repo "big.bin")
 
-    $a = Invoke-MG $repo @("add", "big.bin") $Phase -TimeoutSec 300
+    $a = Invoke-TW $repo @("add", "big.bin") $Phase -TimeoutSec 300
     $panic = $a.Out -match "panicked"
     $cleanFail = ($a.Exit -ne 0) -and (-not $panic)
 
@@ -818,8 +818,8 @@ assign letter=$driveLetter
     Remove-Item -Force (Join-Path $repo "big.bin") -ErrorAction SilentlyContinue
     $fsckAfterClear = Test-QaFsckClean $repo
     New-QaBinaryFixture (Join-Path $repo "small.bin") 2 78002
-    $retryAdd = Invoke-MG $repo @("add", "small.bin") $Phase
-    $retryCommit = Invoke-MG $repo @("commit", "-m", "after disk-full recovery") $Phase
+    $retryAdd = Invoke-TW $repo @("add", "small.bin") $Phase
+    $retryCommit = Invoke-TW $repo @("commit", "-m", "after disk-full recovery") $Phase
     $fsckOk = Test-QaFsckClean $repo
 
     $pass = $cleanFail -and $fsckAfterClear -and ($retryAdd.Exit -eq 0) -and ($retryCommit.Exit -eq 0) -and $fsckOk
@@ -858,35 +858,35 @@ function Drill-A9-LockE2E {
     $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A9"
     $seed = New-SandboxRepo "a9-seed" $Phase
     New-QaBinaryFixture (Join-Path $seed "shared.bin") 4 79001
-    Invoke-MG $seed @("add", ".") $Phase | Out-Null
-    Invoke-MG $seed @("commit", "-m", "base") $Phase | Out-Null
-    Invoke-MG $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $seed @("add", ".") $Phase | Out-Null
+    Invoke-TW $seed @("commit", "-m", "base") $Phase | Out-Null
+    Invoke-TW $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200 | Out-Null
 
     $alice = Join-Path $QA.Work "a9-alice"; $bob = Join-Path $QA.Work "a9-bob"
     foreach ($c in @($alice, $bob)) { if (Test-Path $c) { Remove-Item -Recurse -Force $c } }
-    Invoke-MG $null @("clone", $srv.Url, $alice) $Phase | Out-Null
-    Invoke-MG $null @("clone", $srv.Url, $bob) $Phase | Out-Null
+    Invoke-TW $null @("clone", $srv.Url, $alice) $Phase | Out-Null
+    Invoke-TW $null @("clone", $srv.Url, $bob) $Phase | Out-Null
 
     # user1 (alice) locks the shared path
-    $lc = Invoke-MG $alice @("lock", "create", "shared.bin", "--owner", "alice") $Phase
+    $lc = Invoke-TW $alice @("lock", "create", "shared.bin", "--owner", "alice") $Phase
     $lockCreated = ($lc.Exit -eq 0) -and ($lc.Out -match "Locked")
 
     # duplicate lock attempt must surface the "already locked" error string
-    $dup = Invoke-MG $bob @("lock", "create", "shared.bin", "--owner", "bob") $Phase
+    $dup = Invoke-TW $bob @("lock", "create", "shared.bin", "--owner", "bob") $Phase
     $dupRejected = ($dup.Exit -ne 0) -and ($dup.Out -match "is already locked by")
 
     # user2 (bob) touches the locked path and pushes -> must be rejected
     New-QaBinaryFixture (Join-Path $bob "shared.bin") 4 79002
-    Invoke-MG $bob @("add", "shared.bin") $Phase | Out-Null
-    Invoke-MG $bob @("commit", "-m", "bob edits shared") $Phase | Out-Null
-    $pushBlocked = Invoke-MG $bob @("push", "origin") $Phase
+    Invoke-TW $bob @("add", "shared.bin") $Phase | Out-Null
+    Invoke-TW $bob @("commit", "-m", "bob edits shared") $Phase | Out-Null
+    $pushBlocked = Invoke-TW $bob @("push", "origin") $Phase
     $pushRejected = ($pushBlocked.Exit -ne 0) -and ($pushBlocked.Out -match "is locked by")
 
     # no-auth variant: this server proves no requester identity, so a plain
     # (non-force) unlock always 403s - even bob "naming himself" doesn't
     # matter, nobody can prove they're the owner without auth.
-    $plainUnlock = Invoke-MG $bob @("lock", "unlock", "shared.bin") $Phase
+    $plainUnlock = Invoke-TW $bob @("lock", "unlock", "shared.bin") $Phase
     $plainUnlockRejected = ($plainUnlock.Exit -ne 0)
 
     Rec $drillNoAuth ($dupRejected -and $plainUnlockRejected) ("dup-lock-rejected=$dupRejected " +
@@ -895,16 +895,16 @@ function Drill-A9-LockE2E {
 
     # force-unlock releases it - the only way anyone can unlock on a no-auth
     # deployment, per the doc comments on the server's delete_lock handler.
-    $forceUnlock = Invoke-MG $bob @("lock", "unlock", "shared.bin", "--force") $Phase
+    $forceUnlock = Invoke-TW $bob @("lock", "unlock", "shared.bin", "--force") $Phase
     $forceOk = ($forceUnlock.Exit -eq 0)
 
     # user2 retries the push -> must now succeed
-    $retryPush = Invoke-MG $bob @("push", "origin") $Phase -TimeoutSec 1200
+    $retryPush = Invoke-TW $bob @("push", "origin") $Phase -TimeoutSec 1200
     $retryOk = ($retryPush.Exit -eq 0)
 
     $reclone = Join-Path $QA.Work "a9-reclone"
     if (Test-Path $reclone) { Remove-Item -Recurse -Force $reclone }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $reclone) $Phase -TimeoutSec 1200
+    $cl = Invoke-TW $null @("clone", $srv.Url, $reclone) $Phase -TimeoutSec 1200
     $fsckOk = if ($cl.Exit -eq 0) { Test-QaFsckClean $reclone } else { $false }
     $bobHashOk = (Test-Path (Join-Path $reclone "shared.bin")) -and
                  ((Get-QaHash (Join-Path $reclone "shared.bin")) -eq (Get-QaHash (Join-Path $bob "shared.bin")))
@@ -922,7 +922,7 @@ function Drill-A9-LockE2E {
 
 # ---------------------------------------------------------------------------
 # A10: batch-get-disabled fallback. Server started with
-# MEDIAGIT_DISABLE_BATCH_GET=1 (POST /packs/batch-get always 404s - see the
+# TAKEWHALE_DISABLE_BATCH_GET=1 (POST /packs/batch-get always 404s - see the
 # "Drill/compat knob ... QA A10" comment in chunks.rs); a clone of a
 # pack-bearing repo must still succeed by falling back to the per-chunk path,
 # hash-exact. The "server saw fewer batch requests" angle is logged as an
@@ -933,23 +933,23 @@ function Drill-A9-LockE2E {
 function Drill-A10-BatchGetFallback {
   $drill = "A10-batch-get-fallback"
   $srv = $null
-  $prevDisable = $env:MEDIAGIT_DISABLE_BATCH_GET
+  $prevDisable = $env:TAKEWHALE_DISABLE_BATCH_GET
   try {
-    $env:MEDIAGIT_DISABLE_BATCH_GET = "1"
+    $env:TAKEWHALE_DISABLE_BATCH_GET = "1"
     $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A10"
     $repo = New-SandboxRepo "a10-src" $Phase
     # Several files across several commits so a push-side pack actually forms.
     for ($i = 1; $i -le 5; $i++) {
       New-QaBinaryFixture (Join-Path $repo "asset$i.bin") 6 (80000 + $i)
-      Invoke-MG $repo @("add", "asset$i.bin") $Phase | Out-Null
-      Invoke-MG $repo @("commit", "-m", "asset $i") $Phase | Out-Null
+      Invoke-TW $repo @("add", "asset$i.bin") $Phase | Out-Null
+      Invoke-TW $repo @("commit", "-m", "asset $i") $Phase | Out-Null
     }
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $push = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 1200
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $push = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 1200
 
     $clone = Join-Path $QA.Work "a10-clone"
     if (Test-Path $clone) { Remove-Item -Recurse -Force $clone }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 1800
+    $cl = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 1800
 
     $hashesOk = $true
     for ($i = 1; $i -le 5; $i++) {
@@ -979,7 +979,7 @@ function Drill-A10-BatchGetFallback {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
     Stop-QaServer $srv
-    $env:MEDIAGIT_DISABLE_BATCH_GET = $prevDisable
+    $env:TAKEWHALE_DISABLE_BATCH_GET = $prevDisable
   }
 }
 
@@ -1031,8 +1031,8 @@ function Drill-A11-DeltaChainDepth {
       }
       [IO.File]::WriteAllBytes((Join-Path $repo "asset$v.psd"), $cur)
     }
-    Invoke-MG $repo @("add", ".") $Phase -TimeoutSec 1800 | Out-Null
-    Invoke-MG $repo @("commit", "-m", "all versions") $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase -TimeoutSec 1800 | Out-Null
+    Invoke-TW $repo @("commit", "-m", "all versions") $Phase | Out-Null
     $asset = Join-Path $repo ("asset" + ($versions - 1) + ".psd")
     $finalHash = Get-QaHash $asset
 
@@ -1053,11 +1053,11 @@ function Drill-A11-DeltaChainDepth {
     # verdict into a pass.
     try {
       $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A11"
-      Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-      $push = Invoke-MG $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
+      Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+      $push = Invoke-TW $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
       $clone = Join-Path $QA.Work "a11-clone"
       if (Test-Path $clone) { Remove-Item -Recurse -Force $clone }
-      $cl = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 1800
+      $cl = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 1800
       $leaf = "asset" + ($versions - 1) + ".psd"
       $cloneHashOk = (Test-Path (Join-Path $clone $leaf)) -and
                      ((Get-QaHash (Join-Path $clone $leaf)) -eq $finalHash)
@@ -1087,15 +1087,15 @@ function Drill-A12-DeltaChainCycle {
   try {
     $repo = New-SandboxRepo "a12-chain-cycle" $Phase
     New-QaBinaryFixture (Join-Path $repo "seed.bin") 2 91201
-    Invoke-MG $repo @("add", ".") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "seed") $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "seed") $Phase | Out-Null
 
     # Namespace is the repo dir name, not a literal "repo" - resolve it, or the
     # fabricated sidecars land somewhere fsck never looks and the drill passes
     # vacuously.
     $deltaDir = Get-QaChunkDeltaDir $repo
     if (-not $deltaDir) {
-      $ns = Get-ChildItem (Join-Path $repo ".mediagit\objects") -Directory | Select-Object -First 1
+      $ns = Get-ChildItem (Join-Path $repo ".takewhale\objects") -Directory | Select-Object -First 1
       $deltaDir = Join-Path $ns.FullName "chunk-deltas"
     }
     New-Item -ItemType Directory -Path $deltaDir -Force | Out-Null
@@ -1125,7 +1125,7 @@ function Drill-A12-DeltaChainCycle {
 
     # fsck must terminate; a spin would blow the timeout instead of returning.
     $sw = [Diagnostics.Stopwatch]::StartNew()
-    $f = Invoke-MG $repo @("fsck") $Phase -TimeoutSec 300
+    $f = Invoke-TW $repo @("fsck") $Phase -TimeoutSec 300
     $sw.Stop()
     $terminated = ($sw.Elapsed.TotalSeconds -lt 300)
     $detected = ($f.Exit -ne 0) -or ($f.Out -match "(?i)cycle|circular")
@@ -1148,13 +1148,13 @@ function Drill-A12-DeltaChainCycle {
 function Drill-A13-PerChunkFallbackNoRateLimit {
   $drill = "A13-per-chunk-fallback-no-429"
   $srv = $null
-  # MEDIAGIT_CLOUD_PACKS is the knob the PUSH path actually reads
+  # TAKEWHALE_CLOUD_PACKS is the knob the PUSH path actually reads
   # (push.rs: unwrap_or("1")). The earlier version of this drill set
-  # MEDIAGIT_PACK_ENABLED, which the push path never reads — so packs stayed
+  # TAKEWHALE_PACK_ENABLED, which the push path never reads — so packs stayed
   # on and the per-chunk fallback was never exercised (a vacuous pass).
-  $prevPack = $env:MEDIAGIT_CLOUD_PACKS
+  $prevPack = $env:TAKEWHALE_CLOUD_PACKS
   try {
-    $env:MEDIAGIT_CLOUD_PACKS = "0"
+    $env:TAKEWHALE_CLOUD_PACKS = "0"
     # Distinct phase tag: sharing the bare $Phase reuses a repo namespace an
     # earlier drill already claimed in the bucket, and the server's collision
     # guard then refuses to start.
@@ -1164,11 +1164,11 @@ function Drill-A13-PerChunkFallbackNoRateLimit {
     for ($i = 0; $i -lt 6; $i++) {
       New-QaBinaryFixture (Join-Path $repo "part$i.bin") 8 (91300 + $i)
     }
-    Invoke-MG $repo @("add", ".") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "fallback") $Phase | Out-Null
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "fallback") $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
-    $push = Invoke-MG $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
+    $push = Invoke-TW $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
     # Rate limiting is read from the SERVER's response statuses, not by grepping
     # the client's stdout.
     #
@@ -1215,31 +1215,31 @@ function Drill-A13-PerChunkFallbackNoRateLimit {
     $pass = ($push.Exit -eq 0) -and (-not $rateLimited) -and $tookFallback
     Rec $drill $pass ("push=$($push.Exit) rate-limited=$rateLimited " +
       "pack-hits=$packHits chunk-url-mints=$chunkUrlMints chunk-proxy-puts=$chunkProxyPuts " +
-      "took-fallback=$tookFallback (packs off via MEDIAGIT_CLOUD_PACKS, default limits)")
+      "took-fallback=$tookFallback (packs off via TAKEWHALE_CLOUD_PACKS, default limits)")
   } catch {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
     Stop-QaServer $srv
-    $env:MEDIAGIT_CLOUD_PACKS = $prevPack
+    $env:TAKEWHALE_CLOUD_PACKS = $prevPack
   }
 }
 
 # ---------------------------------------------------------------------------
 Write-QaLog $Phase "=== 07_abuse start ==="
 
-# MG_QA_DRILLS runs just the named drills; empty = all. Same shape as 10_scale.
+# TW_QA_DRILLS runs just the named drills; empty = all. Same shape as 10_scale.
 # Each drill builds its own fixtures and its own server, so any subset is valid.
 #
 # This exists so a single drill can be reproduced standalone instead of only
 # inside a 2-hour campaign. A7 is the case in point: it had to be investigated
 # in isolation before its native-backend cycling could be trusted, and there was
-# no way to run it alone. e.g. MG_QA_DRILLS="A7".
-$only = ($env:MG_QA_DRILLS -split "," | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
+# no way to run it alone. e.g. TW_QA_DRILLS="A7".
+$only = ($env:TW_QA_DRILLS -split "," | ForEach-Object { $_.Trim().ToUpper() } | Where-Object { $_ })
 function _Want([string]$s) { -not $only -or ($only -contains $s) }
 
 # ANNOUNCE a filtered run, loudly.
 #
-# Honouring MG_QA_DRILLS is what makes a single drill reproducible standalone,
+# Honouring TW_QA_DRILLS is what makes a single drill reproducible standalone,
 # but it also creates a way for a campaign to run one drill instead of
 # nineteen and still report the phase green - a stale variable left in the
 # shell (run_a7_native.ps1 sets it, and run_ga.ps1 does not clear it) is all it
@@ -1247,7 +1247,7 @@ function _Want([string]$s) { -not $only -or ($only -contains $s) }
 # hitting, so a filtered run has to be visible in the log rather than inferred
 # afterwards from a suspiciously short gate list.
 if ($only) {
-    Write-QaLog $Phase ("MG_QA_DRILLS is set - running ONLY: " + ($only -join ",") +
+    Write-QaLog $Phase ("TW_QA_DRILLS is set - running ONLY: " + ($only -join ",") +
         ". This is a PARTIAL phase; a campaign must run with it unset.")
 }
 
@@ -1284,9 +1284,9 @@ if (_Want "A11") { Drill-A11-DeltaChainDepth }
 function Drill-A14-UnboundPresignedPut {
   $drill = "A14-unbound-presigned-put"
   $srv = $null
-  $prevPack = $env:MEDIAGIT_CLOUD_PACKS
+  $prevPack = $env:TAKEWHALE_CLOUD_PACKS
   try {
-    $env:MEDIAGIT_CLOUD_PACKS = "0"
+    $env:TAKEWHALE_CLOUD_PACKS = "0"
     $srv = Start-QaServer -Backend "minio" -Phase "$Phase-A14"
     $repo = New-SandboxRepo "a14-unbound" $Phase
 
@@ -1298,17 +1298,17 @@ function Drill-A14-UnboundPresignedPut {
         Set-Content $txt -Encoding ASCII
     }
     New-QaBinaryFixture (Join-Path $repo "asset.bin") 8 77120
-    Invoke-MG $repo @("add", ".") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "a14 base") $Phase | Out-Null
+    Invoke-TW $repo @("add", ".") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "a14 base") $Phase | Out-Null
 
     # Pack the loose chunks away so their length is no longer cheaply knowable.
-    $gc = Invoke-MG $repo @("gc", "--repack", "-y") $Phase -TimeoutSec 900
+    $gc = Invoke-TW $repo @("gc", "--repack", "-y") $Phase -TimeoutSec 900
 
     $srcHashes = @{}
     Get-ChildItem $repo -File | ForEach-Object { $srcHashes[$_.Name] = (Get-QaHash $_.FullName) }
 
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $push = Invoke-MG $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $push = Invoke-TW $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
 
     # Did any URL actually get signed WITHOUT a content-length?
     $unbound = 0
@@ -1334,7 +1334,7 @@ function Drill-A14-UnboundPresignedPut {
     # the same claim as a body it stored intact.
     $back = Join-Path $QA.Work "a14-clone"
     if (Test-Path $back) { Remove-Item -Recurse -Force $back -EA SilentlyContinue }
-    $clone = Invoke-MG $null @("clone", $srv.Url, $back) $Phase -TimeoutSec 1800
+    $clone = Invoke-TW $null @("clone", $srv.Url, $back) $Phase -TimeoutSec 1800
     $hashOk = $true
     foreach ($name in $srcHashes.Keys) {
       $f = Join-Path $back $name
@@ -1353,7 +1353,7 @@ function Drill-A14-UnboundPresignedPut {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
     Stop-QaServer $srv
-    $env:MEDIAGIT_CLOUD_PACKS = $prevPack
+    $env:TAKEWHALE_CLOUD_PACKS = $prevPack
   }
 }
 
@@ -1368,8 +1368,8 @@ function Drill-A15-SecondInstanceRefused {
   # second instance STARTS, and this drill would report PASS while proving the
   # exact opposite of what it exists to prove. Found by red-verifying: with the
   # var set, the drill passed.
-  $prevAllowOuter = $env:MEDIAGIT_ALLOW_MULTI_INSTANCE
-  Remove-Item Env:MEDIAGIT_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
+  $prevAllowOuter = $env:TAKEWHALE_ALLOW_MULTI_INSTANCE
+  Remove-Item Env:TAKEWHALE_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
   try {
     $srv = Start-QaServer -Backend "local" -Phase "$Phase-A15"
 
@@ -1413,7 +1413,7 @@ function Drill-A15-SecondInstanceRefused {
     # 'already owns'. Matching on it therefore reported a refusal for a server
     # that had started perfectly happily. Only the refusal says "refusing to
     # start"; the warning cannot.
-    $refusedForLock = ($text -match 'refusing to start') -and ($text -notmatch 'MEDIAGIT_ALLOW_MULTI_INSTANCE=1:')
+    $refusedForLock = ($text -match 'refusing to start') -and ($text -notmatch 'TAKEWHALE_ALLOW_MULTI_INSTANCE=1:')
     # Normalise separators on BOTH sides before comparing. The server writes
     # repos_dir into server.toml with forward slashes and echoes it back that
     # way, while Split-Path hands back backslashes - so an exact match is
@@ -1452,9 +1452,9 @@ function Drill-A15-SecondInstanceRefused {
 
     # The escape hatch must actually let the operator through, or it is not an
     # escape hatch and the only way past a false positive is a code change.
-    $prevAllow = $env:MEDIAGIT_ALLOW_MULTI_INSTANCE
+    $prevAllow = $env:TAKEWHALE_ALLOW_MULTI_INSTANCE
     try {
-      $env:MEDIAGIT_ALLOW_MULTI_INSTANCE = "1"
+      $env:TAKEWHALE_ALLOW_MULTI_INSTANCE = "1"
       $port3 = Get-QaFreePort
       $out3 = Join-Path $QA.Logs "a15-override.out.log"
       $err3 = Join-Path $QA.Logs "a15-override.err.log"
@@ -1475,7 +1475,7 @@ function Drill-A15-SecondInstanceRefused {
       foreach ($f in @($out3, $err3)) {
         if (Test-Path $f) {
           $t3 = ((Get-Content $f -Raw -EA SilentlyContinue) -replace '\x1b\[[0-9;]*m', '')
-          if ($t3 -match 'MEDIAGIT_ALLOW_MULTI_INSTANCE=1') { $warned = $true }
+          if ($t3 -match 'TAKEWHALE_ALLOW_MULTI_INSTANCE=1') { $warned = $true }
         }
       }
       # Starting is not enough: an override that starts SILENTLY is worse than
@@ -1483,9 +1483,9 @@ function Drill-A15-SecondInstanceRefused {
       Rec "$drill-override" ($up3 -and $warned) "started=$up3 warned-loudly=$warned port3=$port3"
     } finally {
       if ($null -eq $prevAllow) {
-        Remove-Item Env:MEDIAGIT_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
+        Remove-Item Env:TAKEWHALE_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
       } else {
-        $env:MEDIAGIT_ALLOW_MULTI_INSTANCE = $prevAllow
+        $env:TAKEWHALE_ALLOW_MULTI_INSTANCE = $prevAllow
       }
     }
   } catch {
@@ -1495,9 +1495,9 @@ function Drill-A15-SecondInstanceRefused {
     # Put back whatever the campaign had before this drill cleared it, so a
     # later phase sees the environment it expects.
     if ($null -eq $prevAllowOuter) {
-      Remove-Item Env:MEDIAGIT_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
+      Remove-Item Env:TAKEWHALE_ALLOW_MULTI_INSTANCE -EA SilentlyContinue
     } else {
-      $env:MEDIAGIT_ALLOW_MULTI_INSTANCE = $prevAllowOuter
+      $env:TAKEWHALE_ALLOW_MULTI_INSTANCE = $prevAllowOuter
     }
   }
 }
@@ -1506,10 +1506,10 @@ function Drill-A15-SecondInstanceRefused {
 # A16: at-rest encryption (DC-7/D2+D3) lifecycle - status off, init, sealed
 # objects, round-trip with the key, fail-closed without it, push refused
 # (D4 escrow does not exist yet), re-init refused. Shipped today with hand
-# verification only (crates/mediagit-cli/tests/cli_encryption_test.rs) and
+# verification only (crates/takewhale-cli/tests/cli_encryption_test.rs) and
 # zero campaign coverage.
 #
-# MEDIAGIT_ENCRYPTION_KEYFILE is the only non-interactive master-key source
+# TAKEWHALE_ENCRYPTION_KEYFILE is the only non-interactive master-key source
 # (keychain and passphrase both prompt); cli_encryption_test.rs pins the same
 # variable for the same reason - a keyfile is the one source this harness can
 # drive without a TTY, and without it `key init` would write a real secret
@@ -1517,25 +1517,25 @@ function Drill-A15-SecondInstanceRefused {
 # ---------------------------------------------------------------------------
 function Drill-A16-EncryptionLifecycle {
   $drill = "A16-encryption-lifecycle"
-  $prevKeyfileEnv = $env:MEDIAGIT_ENCRYPTION_KEYFILE
-  Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
+  $prevKeyfileEnv = $env:TAKEWHALE_ENCRYPTION_KEYFILE
+  Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
   try {
     $repo = New-SandboxRepo "a16-encryption" $Phase
 
     # 1. an ordinary repo reports encryption off.
-    $st1 = Invoke-MG $repo @("key", "status") $Phase
+    $st1 = Invoke-TW $repo @("key", "status") $Phase
     $statusOffOk = ($st1.Exit -eq 0) -and ($st1.Out -match "At-rest encryption: off")
 
     $keyfile = Join-Path $QA.Work "a16-master.key"
     New-QaEncryptionKeyfile $keyfile
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile
 
     # 2. init succeeds and prints a one-time recovery code. Captured into a
     # variable only - never Write-QaLog'd, never put in a Rec detail string.
-    # (Invoke-MG's own $Phase-cmds.log transcript still contains it, same as
+    # (Invoke-TW's own $Phase-cmds.log transcript still contains it, same as
     # it would for any command's stdout; that file is gitignored scratch, not
     # a report artifact - see the caveat in the drill-author's own notes.)
-    $init1 = Invoke-MG $repo @("key", "init") $Phase
+    $init1 = Invoke-TW $repo @("key", "init") $Phase
     $recoveryCode = $null
     if ($init1.Exit -eq 0) {
       $recoveryCode = ($init1.Out -split "`r?`n" | ForEach-Object { $_.Trim() } |
@@ -1551,24 +1551,24 @@ function Drill-A16-EncryptionLifecycle {
     $asset = Join-Path $repo "asset.bin"
     New-QaBinaryFixture $asset 2 91601
     $origHash = Get-QaHash $asset
-    Invoke-MG $repo @("add", "asset.bin") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "sealed commit") $Phase | Out-Null
+    Invoke-TW $repo @("add", "asset.bin") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "sealed commit") $Phase | Out-Null
     $seal = Get-QaEncryptionSealStats $repo
     $sealExercised = ($seal.Examined -gt 0)
     $sealOk = $sealExercised -and ($seal.Sealed -gt 0)
 
     # 4. round-trip WITH the key: delete the working file, reset --hard, hash matches.
     Remove-Item $asset -Force
-    $reset1 = Invoke-MG $repo @("reset", "--hard", "HEAD") $Phase
+    $reset1 = Invoke-TW $repo @("reset", "--hard", "HEAD") $Phase
     $roundTripOk = ($reset1.Exit -eq 0) -and (Test-Path $asset) -and ((Get-QaHash $asset) -eq $origHash)
 
     # 5. read WITHOUT the key must fail - both halves gated separately. A
     # nonzero exit alone would also be "true" for a run that failed AFTER
     # quietly writing the plaintext back out; the file must simply not be there.
     Remove-Item $asset -Force -ErrorAction SilentlyContinue
-    Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
-    $reset2 = Invoke-MG $repo @("reset", "--hard", "HEAD") $Phase
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile
+    Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
+    $reset2 = Invoke-TW $repo @("reset", "--hard", "HEAD") $Phase
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile
     $nokeyFailed = ($reset2.Exit -ne 0)
     $nokeyNotRestored = -not (Test-Path $asset)
 
@@ -1578,13 +1578,13 @@ function Drill-A16-EncryptionLifecycle {
     # about the encryption key, not after moving objects. If the escrow step
     # were ever reordered behind the upload, this reads as an ordinary
     # connection failure with no mention of a key, and fails.
-    Invoke-MG $repo @("remote", "add", "origin", "http://127.0.0.1:59999/a16") $Phase | Out-Null
-    $push = Invoke-MG $repo @("push") $Phase
+    Invoke-TW $repo @("remote", "add", "origin", "http://127.0.0.1:59999/a16") $Phase | Out-Null
+    $push = Invoke-TW $repo @("push") $Phase
     $pushRefused = ($push.Exit -ne 0) -and ($push.Out -match "(?i)encryption-key")
 
     # 7. a second `key init` must be refused - overwriting the key would orphan
     # every object already sealed under it.
-    $init2 = Invoke-MG $repo @("key", "init") $Phase
+    $init2 = Invoke-TW $repo @("key", "init") $Phase
     $reinitRefused = ($init2.Exit -ne 0) -and ($init2.Out -match "(?i)already has an encryption key")
 
     $pass = $statusOffOk -and $initOk -and $sealOk -and $roundTripOk -and
@@ -1597,8 +1597,8 @@ function Drill-A16-EncryptionLifecycle {
   } catch {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
-    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
-    else { $env:MEDIAGIT_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
+    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
+    else { $env:TAKEWHALE_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
   }
 }
 
@@ -1611,15 +1611,15 @@ function Drill-A16-EncryptionLifecycle {
 # ---------------------------------------------------------------------------
 function Drill-A17-EncryptionRecovery {
   $drill = "A17-encryption-recovery"
-  $prevKeyfileEnv = $env:MEDIAGIT_ENCRYPTION_KEYFILE
-  Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
+  $prevKeyfileEnv = $env:TAKEWHALE_ENCRYPTION_KEYFILE
+  Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue
   try {
     $repo = New-SandboxRepo "a17-recovery" $Phase
     $keyfile1 = Join-Path $QA.Work "a17-master1.key"
     New-QaEncryptionKeyfile $keyfile1
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile1
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile1
 
-    $init = Invoke-MG $repo @("key", "init") $Phase
+    $init = Invoke-TW $repo @("key", "init") $Phase
     $recoveryCode = $null
     if ($init.Exit -eq 0) {
       $recoveryCode = ($init.Out -split "`r?`n" | ForEach-Object { $_.Trim() } |
@@ -1631,34 +1631,34 @@ function Drill-A17-EncryptionRecovery {
     $asset = Join-Path $repo "asset.bin"
     New-QaBinaryFixture $asset 2 91701
     $origHash = Get-QaHash $asset
-    Invoke-MG $repo @("add", "asset.bin") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "before recovery") $Phase | Out-Null
+    Invoke-TW $repo @("add", "asset.bin") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "before recovery") $Phase | Out-Null
 
     # 8a. destroy the master keyfile; reads must now fail.
     Remove-Item $keyfile1 -Force
-    $logNoKey = Invoke-MG $repo @("log") $Phase
+    $logNoKey = Invoke-TW $repo @("log") $Phase
     $readsFailAfterDestroy = ($logNoKey.Exit -ne 0)
 
     # 8b. recover against a brand new keyfile.
     $keyfile2 = Join-Path $QA.Work "a17-master2.key"
     New-QaEncryptionKeyfile $keyfile2
-    $env:MEDIAGIT_ENCRYPTION_KEYFILE = $keyfile2
-    $recover = Invoke-MG $repo @("key", "recover", $recoveryCode) $Phase
+    $env:TAKEWHALE_ENCRYPTION_KEYFILE = $keyfile2
+    $recover = Invoke-TW $repo @("key", "recover", $recoveryCode) $Phase
     $recoverOk = ($recover.Exit -eq 0) -and ($recover.Out -match "(?i)Repository unlocked")
 
     # confirm the original data reads back byte-identical under the new master key.
-    $logAfter = Invoke-MG $repo @("log") $Phase
+    $logAfter = Invoke-TW $repo @("log") $Phase
     $logShowsCommit = ($logAfter.Exit -eq 0) -and ($logAfter.Out -match "before recovery")
     Remove-Item $asset -Force
-    $resetAfter = Invoke-MG $repo @("reset", "--hard", "HEAD") $Phase
+    $resetAfter = Invoke-TW $repo @("reset", "--hard", "HEAD") $Phase
     $recoveredHashOk = ($resetAfter.Exit -eq 0) -and (Test-Path $asset) -and ((Get-QaHash $asset) -eq $origHash)
 
     # 9. a WRONG recovery code must be refused and must change nothing on disk.
-    $keyFilePath = Join-Path $repo ".mediagit\encryption-key"
+    $keyFilePath = Join-Path $repo ".takewhale\encryption-key"
     $beforeWrongBytes = Get-QaHash $keyFilePath
     $wrongCode = $recoveryCode.Substring(0, $recoveryCode.Length - 1) +
       $(if ($recoveryCode.Substring($recoveryCode.Length - 1) -eq "0") { "1" } else { "0" })
-    $wrongAttempt = Invoke-MG $repo @("key", "recover", $wrongCode) $Phase
+    $wrongAttempt = Invoke-TW $repo @("key", "recover", $wrongCode) $Phase
     $wrongRefused = ($wrongAttempt.Exit -ne 0)
     $wrongChangedNothing = ((Get-QaHash $keyFilePath) -eq $beforeWrongBytes)
 
@@ -1670,8 +1670,8 @@ function Drill-A17-EncryptionRecovery {
   } catch {
     if ("$_" -match "^SKIP:") { Rec $drill "SKIP" "$_" } else { Rec $drill $false "unexpected error: $_" }
   } finally {
-    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:MEDIAGIT_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
-    else { $env:MEDIAGIT_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
+    if ($null -eq $prevKeyfileEnv) { Remove-Item Env:TAKEWHALE_ENCRYPTION_KEYFILE -ErrorAction SilentlyContinue }
+    else { $env:TAKEWHALE_ENCRYPTION_KEYFILE = $prevKeyfileEnv }
   }
 }
 
@@ -1707,16 +1707,16 @@ function Drill-A18-CloneResumeAfterKill {
     # stops testing the thing it is named after.
     New-QaBinaryFixture (Join-Path $repo "big.bin") 600 72018
     $origHash = Get-QaHash (Join-Path $repo "big.bin")
-    Invoke-MG $repo @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
-    Invoke-MG $repo @("commit", "-m", "c1") $Phase | Out-Null
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $push = Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 3600
+    Invoke-TW $repo @("add", ".") $Phase -TimeoutSec 1200 | Out-Null
+    Invoke-TW $repo @("commit", "-m", "c1") $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $push = Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 3600
     if ($push.Exit -ne 0) { throw "SKIP: seed push failed (exit=$($push.Exit)); nothing to clone" }
 
     $clone = Join-Path $QA.Work "a18-clone"
     if (Test-Path $clone) { Remove-Item -Recurse -Force $clone }
 
-    $p = Start-Process $QA.MG -ArgumentList @("clone", $srv.Url, $clone) -PassThru -NoNewWindow `
+    $p = Start-Process $QA.TW -ArgumentList @("clone", $srv.Url, $clone) -PassThru -NoNewWindow `
       -RedirectStandardOutput (Join-Path $QA.Logs "a18-clone1.out") `
       -RedirectStandardError  (Join-Path $QA.Logs "a18-clone1.err")
     # Kill as soon as there is something to interrupt, rather than after a fixed
@@ -1731,7 +1731,7 @@ function Drill-A18-CloneResumeAfterKill {
     # appearance is the earliest correct moment to kill. If the clone exits
     # before the marker ever appears there is genuinely nothing to interrupt,
     # `killed` stays false, and the drill still refuses to pass.
-    $markerWatch = Join-Path $clone ".mediagit\CLONE_IN_PROGRESS"
+    $markerWatch = Join-Path $clone ".takewhale\CLONE_IN_PROGRESS"
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline -and -not $p.HasExited -and -not (Test-Path $markerWatch)) {
       Start-Sleep -Milliseconds 25
@@ -1744,12 +1744,12 @@ function Drill-A18-CloneResumeAfterKill {
     # carries the marker that makes it adoptable. Before C5 the first of these
     # was false after a failure and the second did not exist.
     $dirSurvived = Test-Path $clone
-    $markerPath  = Join-Path $clone ".mediagit\CLONE_IN_PROGRESS"
+    $markerPath  = Join-Path $clone ".takewhale\CLONE_IN_PROGRESS"
     $markerKept  = Test-Path $markerPath
 
     # Re-running the SAME command is the whole resume interface - there is no
     # `clone --resume`, deliberately.
-    $resume = Invoke-MG $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
+    $resume = Invoke-TW $null @("clone", $srv.Url, $clone) $Phase -TimeoutSec 3600
     $resumeOk = ($resume.Exit -eq 0)
     $hashOk = (Test-Path (Join-Path $clone "big.bin")) -and
               ((Get-QaHash (Join-Path $clone "big.bin")) -eq $origHash)
@@ -1788,7 +1788,7 @@ function Drill-A19-CloneSetupFailureStillCleansUp {
     $target = Join-Path $QA.Work "a19-clone"
     if (Test-Path $target) { Remove-Item -Recurse -Force $target }
 
-    $r = Invoke-MG $null @("clone", $badUrl, $target) $Phase -TimeoutSec 300
+    $r = Invoke-TW $null @("clone", $badUrl, $target) $Phase -TimeoutSec 300
     $failed = ($r.Exit -ne 0)
     $cleanedUp = -not (Test-Path $target)
 

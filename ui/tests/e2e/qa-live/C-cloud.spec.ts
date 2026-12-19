@@ -17,7 +17,7 @@ import { copyCorpus, hashCompare, intCheck } from './integrity'
 // Not covered: repos whose storage.backend is set directly in the repo (plan Part 3 group 6).
 const SRV = join(WORK, 'app-server')
 const ADMIN = { user: 'qaadmin', email: 'qaadmin@example.test', pass: 'Qa-Live!2026-admin' }
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const RAW = /os error|panicked|exit code|stderr|\bErr\(|dispatch failure|SdkError|status code|HTTP \d{3}|\b40[0-9]\b|\b50[0-9]\b/i
 const env = (n: string) => process.env[n] ?? ''
 const GOOGLE_KEY_FILE = env('GOOGLE_APPLICATION_CREDENTIALS')
@@ -77,15 +77,15 @@ interface Backend {
   breakCfg: (text: string) => string
 }
 
-const MISSING = `mediagit-qa-nonexistent-${randomUUID().slice(0, 12)}`
+const MISSING = `takewhale-qa-nonexistent-${randomUUID().slice(0, 12)}`
 const aws: Backend = {
   id: 'aws', kind: 'Amazon S3 or MinIO', folder: 'Folder inside the bucket',
-  need: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'MG_QA_AWS_BUCKET'],
+  need: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'TW_QA_AWS_BUCKET'],
   fill: async (d, prefix, o = {}) => {
-    const v = { Bucket: env('MG_QA_AWS_BUCKET'), Region: env('AWS_DEFAULT_REGION') || 'us-east-1', Endpoint: '', 'Folder inside the bucket': prefix, 'Access key ID': env('AWS_ACCESS_KEY_ID'), 'Secret key': env('AWS_SECRET_ACCESS_KEY'), ...o }
+    const v = { Bucket: env('TW_QA_AWS_BUCKET'), Region: env('AWS_DEFAULT_REGION') || 'us-east-1', Endpoint: '', 'Folder inside the bucket': prefix, 'Access key ID': env('AWS_ACCESS_KEY_ID'), 'Secret key': env('AWS_SECRET_ACCESS_KEY'), ...o }
     for (const [k, val] of Object.entries(v)) await d.getByLabel(k, { exact: true }).fill(val)
   },
-  list: (p) => { const r = sh(`aws s3 ls "s3://${env('MG_QA_AWS_BUCKET')}/${p}/" --recursive`); return r.ok ? r.out.split('\n').filter((l) => l.trim()) : r.out.trim() === '' ? [] : null },
+  list: (p) => { const r = sh(`aws s3 ls "s3://${env('TW_QA_AWS_BUCKET')}/${p}/" --recursive`); return r.ok ? r.out.split('\n').filter((l) => l.trim()) : r.out.trim() === '' ? [] : null },
   bad: [
     ['wrong secret', { 'Secret key': 'wrong-secret-value-for-qa' }, /key|secret|credential|sign|access|denied|permission|auth/i],
     // A random name nobody owns: must be refused in plain words (and must not be created: checked below).
@@ -116,12 +116,12 @@ const gcs: Backend = {
 }
 const azure: Backend = {
   id: 'azure', kind: 'Azure Blob', folder: 'Folder inside the container',
-  need: ['AZURE_STORAGE_ACCOUNT', 'AZURE_STORAGE_KEY', 'MG_QA_AZURE_CONTAINER'],
+  need: ['AZURE_STORAGE_ACCOUNT', 'AZURE_STORAGE_KEY', 'TW_QA_AZURE_CONTAINER'],
   fill: async (d, prefix, o = {}) => {
-    const v = { 'Storage account': env('AZURE_STORAGE_ACCOUNT'), Container: env('MG_QA_AZURE_CONTAINER'), 'Folder inside the container': prefix, 'Account key': env('AZURE_STORAGE_KEY'), 'Or a connection string': '', ...o }
+    const v = { 'Storage account': env('AZURE_STORAGE_ACCOUNT'), Container: env('TW_QA_AZURE_CONTAINER'), 'Folder inside the container': prefix, 'Account key': env('AZURE_STORAGE_KEY'), 'Or a connection string': '', ...o }
     for (const [k, val] of Object.entries(v)) await d.getByLabel(k, { exact: true }).fill(val)
   },
-  list: (p) => { const r = sh(`az storage blob list --container-name "${env('MG_QA_AZURE_CONTAINER')}" --prefix "${p}/" --num-results "*" --query "[].name" -o tsv --only-show-errors`); return r.ok ? r.out.split('\n').filter((l) => l.trim()) : null },
+  list: (p) => { const r = sh(`az storage blob list --container-name "${env('TW_QA_AZURE_CONTAINER')}" --prefix "${p}/" --num-results "*" --query "[].name" -o tsv --only-show-errors`); return r.ok ? r.out.split('\n').filter((l) => l.trim()) : null },
   // A wrong container is not tried: the server may create a missing container in the real account.
   bad: [
     ['wrong account key', { 'Account key': 'd3Jvbmcta2V5LWZvci1xYQ==' }, /key|credential|sign|access|denied|auth/i],
@@ -152,7 +152,7 @@ for (const B of [aws, gcs, azure]) {
     const rec = await Recorder.start(`C-cloud-${B.id}`, `${B.id}-storage`, { gui: true })
     if (missing.length) { rec.skip(`${B.id}: environment variable(s) not set: ${missing.join(', ')} (run through run_qalive.ps1, which dot-sources campaign_env.ps1)`); await rec.finish(); await closeTerm(); return }
     const page = rec.page!
-    const prefix = `qa-live/${process.env.MG_QA_DAY ?? 'adhoc'}/${B.id}`
+    const prefix = `qa-live/${process.env.TW_QA_DAY ?? 'adhoc'}/${B.id}`
     const dlg = page.getByRole('dialog')
     const saved = new Map<string, string>()
     let keyGood: Buffer | null = null
@@ -237,7 +237,7 @@ for (const B of [aws, gcs, azure]) {
       if (l?.state !== 'running' || !l.url) return
       const b = l.url.replace(/\/$/, '')
 
-      const bucket = env(B.id === 'aws' ? 'MG_QA_AWS_BUCKET' : B.id === 'gcs' ? 'GCS_BUCKET_NAME' : 'MG_QA_AZURE_CONTAINER')
+      const bucket = env(B.id === 'aws' ? 'TW_QA_AWS_BUCKET' : B.id === 'gcs' ? 'GCS_BUCKET_NAME' : 'TW_QA_AZURE_CONTAINER')
       const cfgHits = cfgFiles().filter((f) => readFileSync(f, 'utf8').includes(bucket))
       rec.check(cfgHits.length > 0, `the saved server config names the ${B.id} bucket/container`, cfgHits.map((f) => f.replace(SRV, '')).join(', '))
       rec.check(cfgHits.some((f) => readFileSync(f, 'utf8').includes(prefix)), 'the saved server config names the per-run folder', prefix)
@@ -255,7 +255,7 @@ for (const B of [aws, gcs, azure]) {
       // 4. Use the cloud-backed server (CLI against it, as S-13 does).
       const tok = await login(b)
       rec.check(!!tok, 'setup: admin can sign in over HTTP')
-      const cenv = { ...NOKEY, MEDIAGIT_TOKEN: tok ?? '' }
+      const cenv = { ...NOKEY, TAKEWHALE_TOKEN: tok ?? '' }
       const root = join(WORK, `C-cloud-${B.id}`); rmSync(root, { recursive: true, force: true }); mkdirSync(root, { recursive: true })
       const a = join(root, 'a'); mkdirSync(a)
       const mk = await cli(root, ['remote', 'repos', 'create', 'film', '--server', b], cenv)
@@ -306,7 +306,7 @@ for (const B of [aws, gcs, azure]) {
       const l2 = await local(page)
       rec.check(l2?.state === 'running', 'restart: the server runs again on the same storage', JSON.stringify(l2))
       const b2 = (l2?.url ?? b).replace(/\/$/, '')
-      const cenv2 = { ...NOKEY, MEDIAGIT_TOKEN: (await login(b2)) ?? '' }
+      const cenv2 = { ...NOKEY, TAKEWHALE_TOKEN: (await login(b2)) ?? '' }
       const c2 = join(root, 'c2')
       const clone2 = await cli(root, ['clone', `${b2}/film`, c2], cenv2)
       rec.check(clone2.code === 0, 'restart: clone after restart works', scrub(flat(clone2.stdout + clone2.stderr).slice(-300)))
@@ -340,7 +340,7 @@ for (const B of [aws, gcs, azure]) {
       rec.note(`with the wrong credential: ${JSON.stringify(w)}`)
       if (w?.state?.state === 'running' && w.state.url) {
         const b3 = w.state.url.replace(/\/$/, '')
-        const cenv3 = { ...NOKEY, MEDIAGIT_TOKEN: (await login(b3)) ?? '' }
+        const cenv3 = { ...NOKEY, TAKEWHALE_TOKEN: (await login(b3)) ?? '' }
         const bp = await cli(a, ['push', 'origin', 'main'], cenv3)
         const msg = scrub(flat(bp.stdout + bp.stderr))
         rec.check(bp.code !== 0, 'push fails while the cloud credential is wrong', msg.slice(-300))
@@ -360,7 +360,7 @@ for (const B of [aws, gcs, azure]) {
       rec.check(w2?.state?.state === 'running', 'the server runs again once the credential is fixed', JSON.stringify(w2))
       if (w2?.state?.state === 'running' && w2.state.url) {
         const b4 = w2.state.url.replace(/\/$/, '')
-        const cenv4 = { ...NOKEY, MEDIAGIT_TOKEN: (await login(b4)) ?? '' }
+        const cenv4 = { ...NOKEY, TAKEWHALE_TOKEN: (await login(b4)) ?? '' }
         const rp = await cli(a, ['push', 'origin', 'main'], cenv4)
         rec.check(rp.code === 0, 'retry after fixing the credential: push succeeds', scrub(flat(rp.stdout + rp.stderr)).slice(-300))
         const c5 = join(root, 'c5')

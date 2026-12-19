@@ -2,9 +2,9 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectNoAxeViolations } from './helpers'
 import { healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const LOCAL = 'http://127.0.0.1:4100'
-const STUDIO = 'https://mediagit.studio.example'
+const STUDIO = 'https://takewhale.studio.example'
 const local = (state: string, extra: Record<string, unknown> = {}) => ({
   id: 'a1',
   name: 'Studio',
@@ -44,17 +44,17 @@ test.describe('top bar chip', () => {
 
   test('external server that does not answer shows (unreachable); one that answers 401 is fine', async ({ page }) => {
     await boot(page, { remote_list: remotesAt(`${STUDIO}/hero`), remote_ping: { reachable: false, reason: 'refused' } })
-    await expect(chip(page)).toHaveText('mediagit.studio.example (unreachable)')
+    await expect(chip(page)).toHaveText('takewhale.studio.example (unreachable)')
   })
 
   test('external server answering 401 is not marked', async ({ page }) => {
     await boot(page, { remote_list: remotesAt(`${STUDIO}/hero`), remote_ping: { reachable: true, status: 401 } })
-    await expect(chip(page)).toHaveText('mediagit.studio.example')
+    await expect(chip(page)).toHaveText('takewhale.studio.example')
     expect((await ipcCalls(page, 'remote_ping')).length).toBe(1)
   })
 
   test('a removed server keeps its name from the saved record', async ({ page }) => {
-    await boot(page, { remote_list: remotesAt('http://localhost:4300/hero') }, { 'mg.removedServers': JSON.stringify([{ name: 'Old studio', origin: 'http://127.0.0.1:4300' }]) })
+    await boot(page, { remote_list: remotesAt('http://localhost:4300/hero') }, { 'tw.removedServers': JSON.stringify([{ name: 'Old studio', origin: 'http://127.0.0.1:4300' }]) })
     await expect(chip(page)).toHaveText('Old studio (removed)')
   })
 
@@ -114,7 +114,7 @@ test.describe('before Send', () => {
     await dlg.getByRole('checkbox', { name: 'Start local servers without asking' }).click()
     await dlg.getByRole('button', { name: 'Start and send' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'repo_push')).length).toBe(1)
-    expect(await page.evaluate(() => localStorage.getItem('mg.autoStartLocal'))).toBe('true')
+    expect(await page.evaluate(() => localStorage.getItem('tw.autoStartLocal'))).toBe('true')
     await page.goto('/#/settings')
     await expect(page.getByRole('checkbox', { name: 'Start local servers without asking' })).toBeChecked()
   })
@@ -122,7 +122,7 @@ test.describe('before Send', () => {
   test('external server that does not answer: plain message, nothing sent', async ({ page }) => {
     await boot(page, { remote_list: remotesAt(`${STUDIO}/hero`), remote_ping: { reachable: false, reason: 'timeout' } })
     await send(page).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'Cannot reach mediagit.studio.example' })).toBeVisible()
+    await expect(page.getByRole('alert').filter({ hasText: 'Cannot reach takewhale.studio.example' })).toBeVisible()
     expect(await ipcCalls(page, 'repo_push')).toHaveLength(0)
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
@@ -134,7 +134,7 @@ test.describe('port busy', () => {
     await boot(
       page,
       { server_local_list: [local('stopped')], server_local_start: start, server_local_set_port: local('stopped', { port: 4200 }), remote_set_url: null },
-      { 'mg.autoStartLocal': 'true' },
+      { 'tw.autoStartLocal': 'true' },
     )
     await send(page).click()
     const banner = page.getByRole('alert').filter({ hasText: 'used by another program' })
@@ -154,7 +154,7 @@ test.describe('port busy', () => {
 })
 
 test.describe('server picker', () => {
-  const saved = { 'mg.servers': JSON.stringify([STUDIO]) }
+  const saved = { 'tw.servers': JSON.stringify([STUDIO]) }
   const open = async (page: Page) => {
     await page.getByRole('button', { name: 'Add remote' }).first().click()
     return page.getByRole('dialog', { name: 'Add remote' })
@@ -168,7 +168,7 @@ test.describe('server picker', () => {
     await boot(page, { server_local_list: [local('running')], auth_run: who(true), server_repos_list: { server: LOCAL, repos: [{ name: 'hero-film' }, { name: 'trailer' }] }, remote_list: { remotes: [] } }, saved)
     const dlg = await open(page)
     await dlg.getByRole('combobox', { name: 'Server' }).click()
-    await expect(page.getByRole('option')).toHaveText(['Studio', 'mediagit.studio.example', 'Type an address…'])
+    await expect(page.getByRole('option')).toHaveText(['Studio', 'takewhale.studio.example', 'Type an address…'])
     await page.getByRole('option', { name: 'Studio', exact: true }).click()
     await expect(dlg.getByRole('combobox', { name: 'Repository' })).toBeVisible()
     await dlg.getByRole('combobox', { name: 'Repository' }).click()
@@ -293,11 +293,11 @@ test.describe('default server', () => {
     await expect(dlg.getByRole('checkbox', { name: 'Use as default server' })).toBeChecked()
     await dlg.getByLabel('Server address').fill(STUDIO)
     await dlg.getByRole('button', { name: 'Add server' }).click()
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('mg.defaultServer'))).toBe(JSON.stringify(STUDIO))
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('tw.defaultServer'))).toBe(JSON.stringify(STUDIO))
     await page.getByRole('combobox', { name: 'Managing' }).click()
     await page.getByRole('option', { name: 'Studio', exact: true }).click()
     await page.getByTestId('default-star').click()
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('mg.defaultServer'))).toBe(JSON.stringify('local:a1'))
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('tw.defaultServer'))).toBe(JSON.stringify('local:a1'))
     await expect(page.getByTestId('default-star')).toHaveAttribute('aria-pressed', 'true')
   })
 })
@@ -307,7 +307,7 @@ test.describe('Create: Share on a server', () => {
     await mockIpc(page, {
       commands: healthy({ server_local_list: [local('running')], auth_run: who(true), server_repos_list: { server: LOCAL, repos: [] }, init: { path: '/work/new-film' }, remote_add: remotesAt(`${LOCAL}/new-film`) }),
       dialog: '/work/new-film',
-      storage: { 'mg.defaultServer': JSON.stringify('local:a1') },
+      storage: { 'tw.defaultServer': JSON.stringify('local:a1') },
     })
     await page.goto('/#/welcome', { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: /New repository/ }).click()
@@ -321,7 +321,7 @@ test.describe('Create: Share on a server', () => {
     await dlg.getByRole('button', { name: 'Create' }).click()
     await expect.poll(async () => (await ipcCalls(page, 'remote_add')).map((c) => c.args.url)).toEqual([`${LOCAL}/new-film`])
     expect((await ipcCalls(page, 'server_repo_create')).map((c) => c.args)).toEqual([{ server: LOCAL, name: 'new-film' }])
-    expect(await page.evaluate(() => localStorage.getItem('mg.pendingPublish'))).toBe(JSON.stringify(['/work/new-film']))
+    expect(await page.evaluate(() => localStorage.getItem('tw.pendingPublish'))).toBe(JSON.stringify(['/work/new-film']))
   })
 })
 
@@ -353,7 +353,7 @@ test.describe('review fixes', () => {
   })
 
   test('a suggested name that exists is not silently picked: it stays new and says it joins', async ({ page }) => {
-    await boot(page, { server_local_list: [local('running')], auth_run: who(true), server_repos_list: { server: LOCAL, repos: [{ name: 'hero-film' }] }, remote_list: { remotes: [] } }, { 'mg.servers': JSON.stringify([STUDIO]) })
+    await boot(page, { server_local_list: [local('running')], auth_run: who(true), server_repos_list: { server: LOCAL, repos: [{ name: 'hero-film' }] }, remote_list: { remotes: [] } }, { 'tw.servers': JSON.stringify([STUDIO]) })
     await page.getByRole('button', { name: 'Add remote' }).first().click()
     const dlg = page.getByRole('dialog', { name: 'Add remote' })
     await expect(dlg.getByRole('combobox', { name: 'Repository' })).toContainText('A new repository…')
@@ -363,7 +363,7 @@ test.describe('review fixes', () => {
   })
 
   test('the default star keeps one label; state is aria-pressed', async ({ page }) => {
-    await boot(page, { server_local_list: [local('stopped')] }, { 'mg.defaultServer': JSON.stringify('local:a1') }, '/#/server')
+    await boot(page, { server_local_list: [local('stopped')] }, { 'tw.defaultServer': JSON.stringify('local:a1') }, '/#/server')
     const star = page.getByTestId('default-star')
     await expect(star).toHaveText('Default server')
     await expect(star).toHaveAttribute('aria-pressed', 'true')

@@ -49,7 +49,7 @@ const name = (oid: string | null) => (oid ? `${shortOid(oid)}${versions.summaryO
 
 <template>
   <div class="panel" data-panel="bisect" :aria-busy="bisect.busy || undefined">
-    <p class="muted">Find which version broke something. MediaGit checks out a version in the middle; you test it and say whether it is good or bad, and it narrows the range each time.</p>
+    <p class="muted">Find which version broke something. Takewhale checks out a version in the middle; you test it and say whether it is good or bad, and it narrows the range each time.</p>
 
     <div v-if="bisect.error" class="banner" role="alert">
       <span>{{ bisect.error.message }}</span>

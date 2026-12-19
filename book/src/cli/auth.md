@@ -1,18 +1,18 @@
-# mediagit auth
+# takewhale auth
 
-Manage authentication with a MediaGit server.
+Manage authentication with a Takewhale server.
 
 ## Synopsis
 
 ```bash
-mediagit auth login    [--server <URL>] [--username <USERNAME>] [--token <TOKEN>] [--api-key <API_KEY>]
-mediagit auth register [--server <URL>] [--username <NAME>] [--email <EMAIL>]
-mediagit auth status   [--server <URL>]
-mediagit auth logout   [--server <URL>] [--all]
-mediagit auth passwd   [--server <URL>]
-mediagit auth whoami   [--server <URL>]
-mediagit auth key    <create|list|revoke> ...
-mediagit auth admin  <list-users|set-role|create-user|reset-password|disable-user|enable-user|list-grants|repo-access|grant|revoke-grant> ...
+takewhale auth login    [--server <URL>] [--username <USERNAME>] [--token <TOKEN>] [--api-key <API_KEY>]
+takewhale auth register [--server <URL>] [--username <NAME>] [--email <EMAIL>]
+takewhale auth status   [--server <URL>]
+takewhale auth logout   [--server <URL>] [--all]
+takewhale auth passwd   [--server <URL>]
+takewhale auth whoami   [--server <URL>]
+takewhale auth key    <create|list|revoke> ...
+takewhale auth admin  <list-users|set-role|create-user|reset-password|disable-user|enable-user|list-grants|repo-access|grant|revoke-grant> ...
 ```
 
 Every subcommand takes `--server <URL>`. When omitted it defaults to the current
@@ -28,7 +28,7 @@ Three tiers are consulted in order, and the first hit wins:
 
 ```mermaid
 flowchart TD
-    A["mediagit needs a credential"] --> B{"MEDIAGIT_TOKEN or<br/>MEDIAGIT_API_KEY set?"}
+    A["takewhale needs a credential"] --> B{"TAKEWHALE_TOKEN or<br/>TAKEWHALE_API_KEY set?"}
     B -- yes --> BE["use it — source: env"]
     B -- no --> C{"token or api_key for this<br/>remote in config.toml?"}
     C -- yes --> CE["use it — source: config"]
@@ -42,7 +42,7 @@ actually in effect, which is the quickest way to explain "it works in one shell
 and not another" — usually an environment variable shadowing a stored
 credential.
 
-Set `MEDIAGIT_NO_KEYRING` to skip the keychain tier entirely.
+Set `TAKEWHALE_NO_KEYRING` to skip the keychain tier entirely.
 
 ## Subcommands
 
@@ -146,48 +146,48 @@ the owner's role or grants.
 
 | Variable | Effect |
 |---|---|
-| `MEDIAGIT_TOKEN` | Bearer token; highest-precedence credential tier |
-| `MEDIAGIT_API_KEY` | API key; same tier as `MEDIAGIT_TOKEN` |
-| `MEDIAGIT_NO_KEYRING` | Skip the OS-keychain tier entirely |
-| `MEDIAGIT_AUTH_TIMEOUT_SECS` | Connect and read timeout for `auth` HTTP calls (default `60`; `0` restores the previous unbounded behaviour) |
+| `TAKEWHALE_TOKEN` | Bearer token; highest-precedence credential tier |
+| `TAKEWHALE_API_KEY` | API key; same tier as `TAKEWHALE_TOKEN` |
+| `TAKEWHALE_NO_KEYRING` | Skip the OS-keychain tier entirely |
+| `TAKEWHALE_AUTH_TIMEOUT_SECS` | Connect and read timeout for `auth` HTTP calls (default `60`; `0` restores the previous unbounded behaviour) |
 
 ## Examples
 
 ### Log in and confirm which credential is in use
 
 ```bash
-mediagit auth login --server https://mediagit.example.com
-mediagit auth status
-mediagit auth whoami
+takewhale auth login --server https://takewhale.example.com
+takewhale auth status
+takewhale auth whoami
 ```
 
 ### Mint an API key for CI
 
 ```bash
-mediagit auth key create --name ci
+takewhale auth key create --name ci
 ```
 
 Copy the printed key immediately — it is not recoverable afterwards. In CI,
-supply it as `MEDIAGIT_API_KEY` rather than storing it in a repository.
+supply it as `TAKEWHALE_API_KEY` rather than storing it in a repository.
 
 ### Revoke a key you no longer trust
 
 ```bash
-mediagit auth key list
-mediagit auth key revoke ak_2f8a...
+takewhale auth key list
+takewhale auth key revoke ak_2f8a...
 ```
 
 ### Give a user write access to one repository
 
 ```bash
-mediagit auth admin grant alice my-project write
-mediagit auth admin list-users
+takewhale auth admin grant alice my-project write
+takewhale auth admin list-users
 ```
 
 ### Log out everywhere
 
 ```bash
-mediagit auth logout --all
+takewhale auth logout --all
 ```
 
 ## See also

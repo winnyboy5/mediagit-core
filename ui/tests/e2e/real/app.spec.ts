@@ -18,7 +18,7 @@ let st: E2EState
 let browser: Browser
 let page: Page
 
-const env = () => ({ ...process.env, ...st.env, MEDIAGIT_CDC_SEED: '20260716' })
+const env = () => ({ ...process.env, ...st.env, TAKEWHALE_CDC_SEED: '20260716' })
 const cli = (cwd: string, ...args: string[]) => execFileSync(st.cli, args, { cwd, env: env(), encoding: 'utf8' })
 const shot = (name: string) => page.screenshot({ path: join(shots, `${name}.png`) })
 const go = async (view: string, heading: string) => {
@@ -47,8 +47,8 @@ test('a. Welcome shows the engine version from the real engine_info', async () =
   await setLastRepo(page, null)
   await page.evaluate(
     ([recent]) => {
-      localStorage.removeItem('mg.repo')
-      localStorage.setItem('mg.recent', recent!)
+      localStorage.removeItem('tw.repo')
+      localStorage.setItem('tw.recent', recent!)
     },
     [JSON.stringify([{ path: st.repo, name: 'hero-film', openedAt: Date.now(), branch: 'main' }])],
   )
@@ -56,7 +56,7 @@ test('a. Welcome shows the engine version from the real engine_info', async () =
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible()
   const want = cli(st.repo, '--version').trim().split(/\s+/).pop()!
-  await expect(page.getByText(`mediagit ${want}`)).toBeVisible()
+  await expect(page.getByText(`takewhale ${want}`)).toBeVisible()
   await shot('01-welcome')
 })
 

@@ -1,6 +1,6 @@
 [book]
-title = "MediaGit-Core Documentation"
-authors = ["MediaGit Team"]
+title = "Takewhale-Core Documentation"
+authors = ["Takewhale Team"]
 language = "en"
 src = "src"
 description = "Next-generation media versioning system - The Git for binary files"
@@ -21,10 +21,10 @@ preferred-dark-theme = "navy"
 smart-punctuation = true
 mathjax-support = false
 no-section-label = false
-git-repository-url = "https://github.com/winnyboy5/mediagit-core"
-edit-url-template = "https://github.com/winnyboy5/mediagit-core/edit/main/book/{path}"
-site-url = "/mediagit-core/"
-cname = "docs.mediagit.dev"
+git-repository-url = "https://github.com/winnyboy5/takewhale-core"
+edit-url-template = "https://github.com/winnyboy5/takewhale-core/edit/main/book/{path}"
+site-url = "/takewhale-core/"
+cname = "docs.takewhale.com"
 
 [output.html.print]
 enable = true

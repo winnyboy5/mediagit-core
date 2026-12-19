@@ -2,16 +2,16 @@
 
 ## Server REST API
 
-`mediagit-server` exposes a REST API over HTTP/1.1 (or HTTP/2 when TLS is enabled).
+`takewhale-server` exposes a REST API over HTTP/1.1 (or HTTP/2 when TLS is enabled).
 
 ### Contract version — `api-v1`
 
 `GET /:repo/info/refs` advertises `api-v1` in its `capabilities` array. That
 token names the frozen shape of every request and response body in
-`mediagit_protocol::types`; a client reads it to distinguish "a protocol I
+`takewhale_protocol::types`; a client reads it to distinguish "a protocol I
 understand" from "a server newer than me".
 
-The freeze is enforced, not promised: `crates/mediagit-protocol/tests/api_contract.rs`
+The freeze is enforced, not promised: `crates/takewhale-protocol/tests/api_contract.rs`
 serializes a canonical instance of each type and compares it to a literal
 expected document, so a field renamed or retyped in a refactor fails the build.
 
@@ -48,6 +48,21 @@ route simply does not call it.
 | POST | `/:repo/objects/want` | `repo:read` | Submit want/have lists for pack negotiation |
 | GET | `/:repo/objects/pack` | `repo:read` | Download negotiated pack (requires `X-Request-ID` header) |
 | POST | `/:repo/objects/pack` | `repo:write` | Upload a streaming pack file |
+
+**Partial downloads (`partial-v1`).** A server that lists `partial-v1` in the
+`capabilities` of `GET /:repo/info/refs` accepts an optional `filter` in the
+`POST /:repo/objects/want` body:
+
+```json
+{"want": ["<oid>"], "have": [], "filter": "large"}
+```
+
+With `"large"`, the pack and the `X-Chunked-Objects` header leave out every
+large blob (stored in chunks, or as a difference whose size is recorded) whose
+id is not itself in `want`. Commits, trees, tags and small blobs are always
+sent, and the server does not read a left-out blob. To get one later, send its
+id in `want`. Any other `filter` value is refused with `400 Bad Request`;
+leaving the field out gives the full pack.
 
 ### Repository — Chunk Transfer
 
@@ -158,4 +173,4 @@ See [Authentication](./authentication.md) for the auth model, persistence, and g
 
 ## Rust API
 
-See [docs.rs/mediagit](https://docs.rs/mediagit) for complete Rust API reference.
+See [docs.rs/takewhale](https://docs.rs/takewhale) for complete Rust API reference.

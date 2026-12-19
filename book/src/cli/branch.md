@@ -1,19 +1,19 @@
-# mediagit branch
+# takewhale branch
 
 Create, list, rename, protect, and delete branches.
 
 ## Synopsis
 
 ```bash
-mediagit branch <subcommand> [options]
+takewhale branch <subcommand> [options]
 
-mediagit branch list [-r|--remote] [-a|--all] [-v|--verbose]
-mediagit branch create <name> [<start-point>] [-u <upstream>] [--track|--no-track]
-mediagit branch switch <branch> [-c|--create] [--track] [-f|--force]
-mediagit branch delete <branches>... [-D|--force] [-d|--delete-merged] [-r|--remote]
-mediagit branch rename [<old-name>] <new-name> [-f|--force]
-mediagit branch show [<branch>] [-v|--verbose]
-mediagit branch protect <branch> [--unprotect]
+takewhale branch list [-r|--remote] [-a|--all] [-v|--verbose]
+takewhale branch create <name> [<start-point>] [-u <upstream>] [--track|--no-track]
+takewhale branch switch <branch> [-c|--create] [--track] [-f|--force]
+takewhale branch delete <branches>... [-D|--force] [-d|--delete-merged] [-r|--remote]
+takewhale branch rename [<old-name>] <new-name> [-f|--force]
+takewhale branch show [<branch>] [-v|--verbose]
+takewhale branch protect <branch> [--unprotect]
 ```
 
 ## Description
@@ -21,9 +21,9 @@ mediagit branch protect <branch> [--unprotect]
 Branches are lightweight references to commits stored under `refs/heads/`,
 enabling parallel development workflows.
 
-`branch` requires a subcommand. As git-style sugar, a bare `mediagit branch`
-runs `branch list`. `mediagit branch <name>` is not accepted; use
-`branch create <name>`. The `mediagit checkout <name>` / `mediagit co <name>`
+`branch` requires a subcommand. As git-style sugar, a bare `takewhale branch`
+runs `branch list`. `takewhale branch <name>` is not accepted; use
+`branch create <name>`. The `takewhale checkout <name>` / `takewhale co <name>`
 shims translate to `branch switch <name>`.
 
 ## Subcommands
@@ -104,30 +104,30 @@ Protect a branch against deletion and rename (see
 
 ```bash
 # List all local branches (bare `branch` does the same)
-$ mediagit branch list
+$ takewhale branch list
 
 # List everything, verbose
-$ mediagit branch list -a -v
+$ takewhale branch list -a -v
 
 # Create a branch from HEAD, then from a specific commit
-$ mediagit branch create feature-textures
-$ mediagit branch create hotfix abc123
+$ takewhale branch create feature-textures
+$ takewhale branch create hotfix abc123
 
 # Create and switch in one step
-$ mediagit branch switch -c feature-audio
+$ takewhale branch switch -c feature-audio
 
 # Track a remote branch locally
-$ mediagit branch switch --track -c origin/feature-lighting
+$ takewhale branch switch --track -c origin/feature-lighting
 
 # Rename the current branch
-$ mediagit branch rename new-name
+$ takewhale branch rename new-name
 
 # Delete a merged branch; force-delete an unmerged one
-$ mediagit branch delete -d feature-done
-$ mediagit branch delete -D feature-abandoned
+$ takewhale branch delete -d feature-done
+$ takewhale branch delete -D feature-abandoned
 
 # Protect main
-$ mediagit branch protect main
+$ takewhale branch protect main
 ```
 
 
@@ -143,6 +143,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit merge](./merge.md)
-- [mediagit tag](./tag.md)
+- [takewhale merge](./merge.md)
+- [takewhale tag](./tag.md)
 - [Branch Model](../architecture/branching.md)

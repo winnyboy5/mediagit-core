@@ -4,7 +4,7 @@
 # `docker compose -f docker-compose.minio.yml down -v`. That file now pulls
 # Silo images (914412e), but the Docker daemon is not running on this box at
 # all: the S3 backend is a NATIVE silo.exe --
-#   C:\Users\Admin\silo\silo.exe server D:\silo-data --address 127.0.0.1:9000
+#   <silo folder>\silo.exe server <data folder> --address 127.0.0.1:9000
 #
 # Running the Docker script here is worse than useless. `down -v` fails on a
 # dead daemon, and then its health probe HTTP-GETs :9000 and PASSES, because
@@ -28,9 +28,12 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
-$repo = "D:\own\saas\mediagit-core"
+$repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 $qa   = Join-Path $repo "dev-tests\qa-suite"
-$mc   = "C:\Users\Admin\silo\mcli.exe"
+# The Silo/MinIO client: TW_QA_MCLI (as qa-live S-13 reads it), else silo\mcli.exe in
+# the user's profile folder, where it was installed. The step below checks it exists.
+$mc   = $env:TW_QA_MCLI
+if (-not $mc) { $mc = Join-Path $env:USERPROFILE "silo\mcli.exe" }
 Set-Location $repo
 
 function Say([string]$m) { Write-Host ("[clean] " + $m) }
@@ -41,7 +44,7 @@ if (Test-Path $work) {
     $mb = [math]::Round((Get-ChildItem $work -Recurse -Force -EA SilentlyContinue |
           Measure-Object -Property Length -Sum).Sum / 1GB, 2)
     Say "work/ = $mb GB - removing"
-    Get-Process mediagit-server, mediagit -EA SilentlyContinue | ForEach-Object {
+    Get-Process takewhale-server, takewhale -EA SilentlyContinue | ForEach-Object {
         Say "  killing leftover $($_.ProcessName) pid=$($_.Id)"
         Stop-Process -Id $_.Id -Force -EA SilentlyContinue
     }
@@ -89,7 +92,7 @@ if ($owner -ne "silo") { Say "FATAL: expected native 'silo' on :$Port, found '$o
 & $mc alias set qa http://127.0.0.1:$Port minioadmin minioadmin | Out-Null
 if ($LASTEXITCODE -ne 0) { Say "FATAL: mcli could not reach Silo"; exit 93 }
 
-$buckets = @("mediagit-qa-suite", "mediagit-repos", "mediagit-test")
+$buckets = @("takewhale-qa-suite", "takewhale-repos", "takewhale-test")
 foreach ($b in $buckets) {
     $before = @(& $mc ls --recursive "qa/$b" 2>$null).Count
     Say "$b - $before object(s) before"

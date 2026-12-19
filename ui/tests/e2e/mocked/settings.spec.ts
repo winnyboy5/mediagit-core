@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const card = (page: Page, id: string) => page.getByTestId(id)
 
 async function boot(page: Page, commands: Record<string, unknown> = {}, scripts: Record<string, unknown[]> = {}) {
@@ -64,7 +64,7 @@ test.describe('Settings: appearance', () => {
     expect(await root(page, 'data-theme')).toBeNull()
     await card(page, 'appearance').getByRole('button', { name: 'Dark' }).click()
     expect(await root(page, 'data-theme')).toBe('dark')
-    expect(await page.evaluate(() => localStorage.getItem('mg.theme'))).toBe('"dark"')
+    expect(await page.evaluate(() => localStorage.getItem('tw.theme'))).toBe('"dark"')
     await expect(page.locator('body')).toHaveCSS('background-color', /rgb\(\d+, \d+, \d+\)/)
     await expectNoAxeViolations(page)
     await page.reload()
@@ -84,7 +84,7 @@ test.describe('Settings: appearance', () => {
     await card(page, 'appearance').getByRole('button', { name: 'Compact' }).click()
     expect(await root(page, 'data-density')).toBe('compact')
     expect(await rowH()).toBe('28px')
-    expect(await page.evaluate(() => localStorage.getItem('mg.density'))).toBe('"compact"')
+    expect(await page.evaluate(() => localStorage.getItem('tw.density'))).toBe('"compact"')
     await expectNoAxeViolations(page)
     await card(page, 'appearance').getByRole('button', { name: 'Comfortable' }).click()
     expect(await root(page, 'data-density')).toBeNull()
@@ -137,7 +137,7 @@ test.describe('Settings: every setting, from the CLI schema', () => {
     ...(fixture<{ entries: unknown[] }>('config_list').entries ?? []),
     { key: 'storage.create_dirs', value: null, secret: false },
     { key: 'storage.secret_access_key', value: 'set', secret: true },
-    { key: 'remotes.origin.url', value: 'https://mediagit.studio.example/hero-film', secret: false },
+    { key: 'remotes.origin.url', value: 'https://takewhale.studio.example/hero-film', secret: false },
     { key: 'remotes.origin.token', value: null, secret: true },
     { key: 'remotes.backup.url', value: null, secret: false },
   ]
@@ -149,7 +149,7 @@ test.describe('Settings: every setting, from the CLI schema', () => {
     await expect(cfg(page).getByRole('heading', { name: 'Speed' })).toBeVisible()
     await expect(cfg(page).getByRole('heading', { name: 'Storage' })).toBeVisible()
     await expect(cfg(page).getByRole('heading', { name: 'Remote servers' })).toBeVisible()
-    await expect(cfg(page).getByLabel('origin: Server address')).toHaveValue('https://mediagit.studio.example/hero-film')
+    await expect(cfg(page).getByLabel('origin: Server address')).toHaveValue('https://takewhale.studio.example/hero-film')
     await expect(cfg(page).locator('[data-key="remotes.backup.url"]')).toBeVisible()
     await expect(cfg(page).getByRole('checkbox', { name: 'Create missing folders' })).toBeChecked() // unset: the default is true
     const secret = cfg(page).getByLabel('S3 secret key')

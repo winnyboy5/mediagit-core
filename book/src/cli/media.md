@@ -1,16 +1,16 @@
-# mediagit media
+# takewhale media
 
 Inspect media file metadata.
 
 ## Synopsis
 
 ```bash
-mediagit media info <PATH> [OPTIONS]
+takewhale media info <PATH> [OPTIONS]
 ```
 
 ## Description
 
-Surfaces the full detail the `mediagit-media` format parsers extract from a
+Surfaces the full detail the `takewhale-media` format parsers extract from a
 working-tree file — image, video, audio, PSD, and 3D-model formats. This is
 richer than the one-line `media: ...` summary shown by `status`/`show`/
 `stats`: every top-level field the parser produces is printed, or the whole
@@ -42,7 +42,7 @@ lines.
 
 Files larger than 256 MB are skipped with a one-line message (the same cap
 used by the `status`/`show` media summary line, gated by
-`MEDIAGIT_MEDIA_META`). The summary line for an image reads only the file
+`TAKEWHALE_MEDIA_META`). The summary line for an image reads only the file
 header, so `status` stays fast with many images. An unrecognized extension prints a clean one-line
 message and exits `0` — this is not an error condition.
 
@@ -51,7 +51,7 @@ message and exits `0` — this is not an error condition.
 ### Image
 
 ```bash
-$ mediagit media info assets/hero.png
+$ takewhale media info assets/hero.png
 format: Png
 width: 1920
 height: 1080
@@ -62,7 +62,7 @@ perceptual_hash: 3f9a...
 ### Video, as JSON
 
 ```bash
-$ mediagit media info assets/clip.mp4 --json
+$ takewhale media info assets/clip.mp4 --json
 {
   "duration_seconds": 12.4,
   "tracks": [...],
@@ -76,7 +76,7 @@ $ mediagit media info assets/clip.mp4 --json
 ### 3D model
 
 ```bash
-$ mediagit media info assets/character.glb
+$ takewhale media info assets/character.glb
 format: Glb
 vertex_count: 24831
 face_count: 12400
@@ -95,6 +95,6 @@ has_rigging: true
 
 ## See Also
 
-- [mediagit status](./status.md) - Working tree status, with an optional
+- [takewhale status](./status.md) - Working tree status, with an optional
   `media: ...` summary line for changed media files
-- [mediagit show](./show.md) - Show object information
+- [takewhale show](./show.md) - Show object information

@@ -1,4 +1,4 @@
-# MediaGit Test Infrastructure
+# Takewhale Test Infrastructure
 # Usage:
 #   docker compose up -d                          # Start core services (MinIO, Azurite, GCS)
 #   docker compose --profile localstack up -d     # Include LocalStack for full AWS S3 testing
@@ -10,7 +10,7 @@ services:
   # ============================================================================
   minio:
     image: pgsty/silo:RELEASE.2026-08-06T00-00-00Z
-    container_name: mediagit-minio
+    container_name: takewhale-minio
     ports:
       - "9000:9000"      # S3 API
       - "9001:9001"      # Console UI
@@ -23,7 +23,7 @@ services:
     volumes:
       - minio-data:/data
     networks:
-      - mediagit-test
+      - takewhale-test
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
       interval: 5s
@@ -33,29 +33,29 @@ services:
 
   minio-init:
     image: pgsty/mc:RELEASE.2026-08-06T00-00-00Z
-    container_name: mediagit-minio-init
+    container_name: takewhale-minio-init
     depends_on:
       minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
       mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      mc mb myminio/mediagit-test --ignore-existing;
-      mc mb myminio/mediagit-repos --ignore-existing;
-      mc mb myminio/mediagit-integration-tests --ignore-existing;
-      mc anonymous set download myminio/mediagit-test;
+      mc mb myminio/takewhale-test --ignore-existing;
+      mc mb myminio/takewhale-repos --ignore-existing;
+      mc mb myminio/takewhale-integration-tests --ignore-existing;
+      mc anonymous set download myminio/takewhale-test;
       echo 'MinIO buckets created successfully!';
       exit 0;
       "
     networks:
-      - mediagit-test
+      - takewhale-test
 
   # ============================================================================
   # Azurite - Azure Blob Storage Emulator
   # ============================================================================
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:latest
-    container_name: mediagit-azurite
+    container_name: takewhale-azurite
     ports:
       - "10000:10000"  # Blob service
       - "10001:10001"  # Queue service
@@ -64,7 +64,7 @@ services:
     volumes:
       - azurite-data:/data
     networks:
-      - mediagit-test
+      - takewhale-test
     healthcheck:
       test: ["CMD-SHELL", "nc -z localhost 10000 || exit 1"]
       interval: 5s
@@ -74,7 +74,7 @@ services:
 
   azurite-init:
     image: mcr.microsoft.com/azure-cli:latest
-    container_name: mediagit-azurite-init
+    container_name: takewhale-azurite-init
     depends_on:
       azurite:
         condition: service_healthy
@@ -82,20 +82,20 @@ services:
       AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
     entrypoint: >
       /bin/sh -c "
-      az storage container create --name mediagit-test --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" 2>/dev/null || true;
-      az storage container create --name mediagit-repos --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" 2>/dev/null || true;
+      az storage container create --name takewhale-test --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" 2>/dev/null || true;
+      az storage container create --name takewhale-repos --connection-string \"$$AZURE_STORAGE_CONNECTION_STRING\" 2>/dev/null || true;
       echo 'Azurite containers created successfully!';
       exit 0;
       "
     networks:
-      - mediagit-test
+      - takewhale-test
 
   # ============================================================================
   # Fake GCS Server - Google Cloud Storage Emulator
   # ============================================================================
   gcs-emulator:
     image: fsouza/fake-gcs-server:latest
-    container_name: mediagit-gcs
+    container_name: takewhale-gcs
     ports:
       - "4443:4443"
     command:
@@ -110,7 +110,7 @@ services:
     volumes:
       - gcs-data:/data
     networks:
-      - mediagit-test
+      - takewhale-test
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:4443/storage/v1/b"]
       interval: 5s
@@ -120,7 +120,7 @@ services:
 
   gcs-init:
     image: curlimages/curl:latest
-    container_name: mediagit-gcs-init
+    container_name: takewhale-gcs-init
     depends_on:
       gcs-emulator:
         condition: service_healthy
@@ -128,22 +128,22 @@ services:
       /bin/sh -c "
       curl -s -X POST 'http://gcs-emulator:4443/storage/v1/b?project=test-project' \
         -H 'Content-Type: application/json' \
-        -d '{\"name\": \"mediagit-test\"}' || true;
+        -d '{\"name\": \"takewhale-test\"}' || true;
       curl -s -X POST 'http://gcs-emulator:4443/storage/v1/b?project=test-project' \
         -H 'Content-Type: application/json' \
-        -d '{\"name\": \"mediagit-repos\"}' || true;
+        -d '{\"name\": \"takewhale-repos\"}' || true;
       echo 'GCS buckets created successfully!';
       exit 0;
       "
     networks:
-      - mediagit-test
+      - takewhale-test
 
   # ============================================================================
   # LocalStack - Full AWS Emulator (Optional - use with --profile localstack)
   # ============================================================================
   localstack:
     image: localstack/localstack:latest
-    container_name: mediagit-localstack
+    container_name: takewhale-localstack
     profiles:
       - localstack
     ports:
@@ -160,7 +160,7 @@ services:
       - ./scripts/init-aws.sh:/etc/localstack/init/ready.d/init-aws.sh
       - localstack-data:/tmp/localstack
     networks:
-      - mediagit-test
+      - takewhale-test
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
       interval: 10s
@@ -185,6 +185,6 @@ volumes:
 # Networks
 # ============================================================================
 networks:
-  mediagit-test:
+  takewhale-test:
     driver: bridge
-    name: mediagit-test-network
+    name: takewhale-test-network

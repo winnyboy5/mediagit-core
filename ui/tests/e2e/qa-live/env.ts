@@ -5,29 +5,29 @@ import { join, resolve } from 'node:path'
 // Shared paths, binaries and app lifecycle for the live QA campaign.
 
 export const repoRoot = resolve(import.meta.dirname, '..', '..', '..', '..')
-// Results root (outside the repo). Override with MG_QA_ROOT.
-export const QA = process.env.MG_QA_ROOT ?? resolve(repoRoot, '..', 'qa-live')
+// Results root (outside the repo). Override with TW_QA_ROOT.
+export const QA = process.env.TW_QA_ROOT ?? resolve(repoRoot, '..', 'qa-live')
 // Run id. Playwright runs globalSetup and workers in separate processes, so the runner
-// (dev-tests/qa-suite/scripts/run_qalive.ps1) sets MG_QA_DAY explicitly. The timestamp default is for ad-hoc
-// runs only: set MG_QA_DAY yourself if you run globalSetup and the specs in different invocations.
+// (dev-tests/qa-suite/scripts/run_qalive.ps1) sets TW_QA_DAY explicitly. The timestamp default is for ad-hoc
+// runs only: set TW_QA_DAY yourself if you run globalSetup and the specs in different invocations.
 const stamp = () => new Date().toISOString().replace(/\..*$/, '').replace(/[-:]/g, '').replace('T', '-')
-export const DAY = process.env.MG_QA_DAY ?? (process.env.MG_QA_DAY = `run-${stamp()}`)
+export const DAY = process.env.TW_QA_DAY ?? (process.env.TW_QA_DAY = `run-${stamp()}`)
 export const OUT = join(QA, DAY)
 export const WORK = join(QA, 'work')
 // Same variable GA's dev-tests/qa-suite/config.ps1 uses.
-export const CORPUS = process.env.MG_QA_TESTFILES ?? join(repoRoot, 'test-files')
-const profile = process.env.MG_QA_PROFILE ?? 'release'
+export const CORPUS = process.env.TW_QA_TESTFILES ?? join(repoRoot, 'test-files')
+const profile = process.env.TW_QA_PROFILE ?? 'release'
 const bin = (n: string) => join(repoRoot, 'target', profile, n)
-export const CLI = process.env.MG_QA_CLI ?? bin('mediagit.exe')
-export const SERVER = process.env.MG_QA_SERVER ?? bin('mediagit-server.exe')
-export const DESKTOP = process.env.MG_QA_DESKTOP ?? bin('mediagit-desktop.exe')
+export const CLI = process.env.TW_QA_CLI ?? bin('takewhale.exe')
+export const SERVER = process.env.TW_QA_SERVER ?? bin('takewhale-server.exe')
+export const DESKTOP = process.env.TW_QA_DESKTOP ?? bin('takewhale-desktop.exe')
 // Silo/MinIO client used by S-13 only. Unset or missing makes S-13 record SKIP.
-export const MCLI = process.env.MG_QA_MCLI
-export const CDP_PORT = Number(process.env.MG_QA_CDP_PORT ?? 9333)
+export const MCLI = process.env.TW_QA_MCLI
+export const CDP_PORT = Number(process.env.TW_QA_CDP_PORT ?? 9333)
 export const CLI_ENV: Record<string, string> = {
-  MEDIAGIT_AUTHOR_NAME: 'QA Live',
-  MEDIAGIT_AUTHOR_EMAIL: 'qa-live@example.test',
-  MEDIAGIT_CDC_SEED: '20260716',
+  TAKEWHALE_AUTHOR_NAME: 'QA Live',
+  TAKEWHALE_AUTHOR_EMAIL: 'qa-live@example.test',
+  TAKEWHALE_CDC_SEED: '20260716',
 }
 const STATE = join(WORK, 'state.json')
 
@@ -61,7 +61,7 @@ export function isRecorded(e: QaProc): boolean {
   const i = procInfo(e.pid)
   if (!i) return false
   const delta = (e.started - i.start) / 1000
-  return /^(mediagit|node|cmd|pnpm)/i.test(i.name) && delta >= -2 && delta <= 15
+  return /^(takewhale|node|cmd|pnpm)/i.test(i.name) && delta >= -2 && delta <= 15
 }
 
 /** Stop a process this run recorded, but only if the PID still belongs to it; always forget the entry. A PID that was never recorded is never touched. */
@@ -102,10 +102,10 @@ export async function launchApp(extraEnv: Record<string, string> = {}, unset: st
   const childEnv: Record<string, string | undefined> = {
       ...process.env,
       ...CLI_ENV,
-      MEDIAGIT_DESKTOP_CLI: CLI,
-      MEDIAGIT_DESKTOP_SERVER: SERVER,
-      MEDIAGIT_DESKTOP_SERVER_DIR: join(WORK, 'app-server'),
-      MEDIAGIT_DESKTOP_STATE_DIR: join(WORK, 'app-state'),
+      TAKEWHALE_DESKTOP_CLI: CLI,
+      TAKEWHALE_DESKTOP_SERVER: SERVER,
+      TAKEWHALE_DESKTOP_SERVER_DIR: join(WORK, 'app-server'),
+      TAKEWHALE_DESKTOP_STATE_DIR: join(WORK, 'app-state'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP_PORT}`,
       WEBVIEW2_USER_DATA_FOLDER: join(WORK, 'webview2'),
       ...extraEnv,
@@ -122,7 +122,7 @@ export async function launchApp(extraEnv: Record<string, string> = {}, unset: st
   const s = readState()
   s.appPid = p.pid
   s.pids.push(p.pid)
-  ;(s.procs ??= []).push({ pid: p.pid, started: Date.now(), name: 'mediagit-desktop' })
+  ;(s.procs ??= []).push({ pid: p.pid, started: Date.now(), name: 'takewhale-desktop' })
   saveState(s)
   await waitFor(`CDP on :${CDP_PORT}`, 60_000, cdpUp)
   return p.pid

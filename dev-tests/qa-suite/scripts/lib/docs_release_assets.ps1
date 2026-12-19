@@ -36,13 +36,13 @@
 # agree with itself while disagreeing with what actually ships.
 
 function Get-ReleaseAssetPatterns([string]$RepoRoot) {
-  # `archive-name: mediagit-${{ ... }}-x86_64-linux.tar.gz` -> the suffix after
+  # `archive-name: takewhale-${{ ... }}-x86_64-linux.tar.gz` -> the suffix after
   # the version, e.g. `-x86_64-linux.tar.gz`. Version-agnostic on purpose; the
   # version itself is checked separately.
   $wf = Join-Path $RepoRoot ".github\workflows\release.yml"
   if (-not (Test-Path $wf)) { return @() }
   $out = @()
-  foreach ($m in ([regex]'archive-name:\s*mediagit-\$\{\{[^}]*\}\}(?<suffix>[-.][^\s]+)').Matches([IO.File]::ReadAllText($wf))) {
+  foreach ($m in ([regex]'archive-name:\s*takewhale-\$\{\{[^}]*\}\}(?<suffix>[-.][^\s]+)').Matches([IO.File]::ReadAllText($wf))) {
     $out += $m.Groups['suffix'].Value
   }
   return ($out | Sort-Object -Unique)
@@ -78,7 +78,7 @@ function Test-QaDocsReleaseAssets {
   # A line is a DOWNLOAD context if it names the releases endpoint, the
   # container registry, or an artifact filename. Prose mentioning an old version
   # is untouched by design.
-  $dlRx  = [regex]'releases/download/|ghcr\.io/|mediagit[-_][0-9]+\.[0-9]+\.[0-9]+'
+  $dlRx  = [regex]'releases/download/|ghcr\.io/|takewhale[-_][0-9]+\.[0-9]+\.[0-9]+'
   $verRx = [regex]'[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z]+\.[0-9]+)?'
 
   foreach ($rel in $tracked) {
@@ -99,10 +99,10 @@ function Test-QaDocsReleaseAssets {
       # 2. Phantom asset: an artifact filename whose suffix release.yml never
       # produces. Docker tags and bare URLs carry no artifact name, so they are
       # only subject to check 1.
-      foreach ($a in ([regex]'mediagit[-_][0-9][^\s"`)]*').Matches($line)) {
+      foreach ($a in ([regex]'takewhale[-_][0-9][^\s"`)]*').Matches($line)) {
         $name = $a.Value
         if ($name -notmatch '\.(tar\.gz|tgz|zip|deb|rpm|msi|pkg|exe)$') { continue }
-        $suffix = $name -replace '^mediagit[-_]', '' -replace '^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?', ''
+        $suffix = $name -replace '^takewhale[-_]', '' -replace '^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?', ''
         if (-not ($assets | Where-Object { $suffix -eq $_ })) {
           $findings += "$rel`t$n`tphantom-asset`t$name - release.yml publishes only: $($assets -join ', ')"
         }

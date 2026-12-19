@@ -47,8 +47,8 @@ lcov.info
 *.tar.gz
 *.zip
 
-# MediaGit test repositories
-**/.mediagit/
+# Takewhale test repositories
+**/.takewhale/
 
 # Documentation
 # mdBook build output (generated HTML) - exclude built docs
@@ -218,12 +218,12 @@ test-archives/
 # Husky-rs hooks (already in .husky/)
 
 # Compat fixture (format-freeze gate): frozen bytes that MUST be tracked.
-# Overrides both `dev-tests/*` and `**/.mediagit/` above; placed last so these
+# Overrides both `dev-tests/*` and `**/.takewhale/` above; placed last so these
 # negations win. See dev-tests/compat-fixture/README.md.
 !dev-tests/compat-fixture/
 !dev-tests/compat-fixture/**
-!dev-tests/compat-fixture/repo/.mediagit/
-!dev-tests/compat-fixture/repo/.mediagit/**
+!dev-tests/compat-fixture/repo/.takewhale/
+!dev-tests/compat-fixture/repo/.takewhale/**
 
 # Dedup fixture generator. `dedup-corpus.txt` and `compare_dedup.ps1` are
 # already tracked, but the script that produces the v1/v2 pairs they reference
@@ -247,9 +247,9 @@ graphify-out/
 !docs/adr/**
 
 deck/
-# Desktop app (crates/mediagit-desktop + ui/)
-crates/mediagit-desktop/gen/
-crates/mediagit-desktop/binaries/
+# Desktop app (crates/takewhale-desktop + ui/)
+crates/takewhale-desktop/gen/
+crates/takewhale-desktop/binaries/
 ui/dist/
 ui/test-results*/
 ui/playwright-report/

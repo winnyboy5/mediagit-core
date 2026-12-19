@@ -71,9 +71,9 @@ export const useServerStore = defineStore('server', () => {
   const servers = ref<LocalServer[] | null>(null)
   const localError = ref<ApiError | null>(null)
   const log = ref('')
-  const saved = ref<string[]>(load<string[]>('mg.servers', []))
+  const saved = ref<string[]>(load<string[]>('tw.servers', []))
   const remotes = ref<string[]>([])
-  const selected = ref<string>(load<string>('mg.server.target', NEW))
+  const selected = ref<string>(load<string>('tw.server.target', NEW))
   /** Servers answering on this computer that are not listed; null until a search has run. */
   const found = ref<FoundServer[] | null>(null)
   const finding = ref(false)
@@ -106,16 +106,16 @@ export const useServerStore = defineStore('server', () => {
 
   // -- default server, removed servers, start preference ------------------------------
   /** `local:<id>` or an address: where new repos and clones start. */
-  const defaultServer = ref<string | null>(load<string | null>('mg.defaultServer', null))
-  const removedServers = ref<RemovedServer[]>(load<RemovedServer[]>('mg.removedServers', []))
-  const autoStart = ref<boolean>(load<boolean>('mg.autoStartLocal', false))
+  const defaultServer = ref<string | null>(load<string | null>('tw.defaultServer', null))
+  const removedServers = ref<RemovedServer[]>(load<RemovedServer[]>('tw.removedServers', []))
+  const autoStart = ref<boolean>(load<boolean>('tw.autoStartLocal', false))
   function setDefault(id: string | null) {
     defaultServer.value = id
-    save('mg.defaultServer', id)
+    save('tw.defaultServer', id)
   }
   function setAutoStart(on: boolean) {
     autoStart.value = on
-    save('mg.autoStartLocal', on)
+    save('tw.autoStartLocal', on)
   }
 
   const targets = computed<Target[]>(() => {
@@ -197,7 +197,7 @@ export const useServerStore = defineStore('server', () => {
     }
     if (!saved.value.includes(origin) && !remotes.value.includes(origin)) {
       saved.value = [...saved.value, origin]
-      save('mg.servers', saved.value)
+      save('tw.servers', saved.value)
     }
     if (asDefault) setDefault(origin)
     void select(origin)
@@ -206,14 +206,14 @@ export const useServerStore = defineStore('server', () => {
 
   function forgetServer(origin: string) {
     saved.value = saved.value.filter((s) => s !== origin)
-    save('mg.servers', saved.value)
+    save('tw.servers', saved.value)
     if (defaultServer.value === origin) setDefault(null)
     if (selected.value === origin) void select(fallback())
   }
 
   async function select(id: string) {
     selected.value = id
-    save('mg.server.target', id)
+    save('tw.server.target', id)
     token++
     me.value = null
     meError.value = null
@@ -344,7 +344,7 @@ export const useServerStore = defineStore('server', () => {
     // Repos that still point here can say which server it was; the default is not replaced on a guess.
     if (address) {
       removedServers.value = [...removedServers.value.filter((x) => x.origin !== address), { name: s.name, origin: address }]
-      save('mg.removedServers', removedServers.value)
+      save('tw.removedServers', removedServers.value)
     }
     if (defaultServer.value === localTarget(s.id)) setDefault(null)
     // The saved sign-in for a server that is gone is no use: drop it.
@@ -352,7 +352,7 @@ export const useServerStore = defineStore('server', () => {
       await api.authRun(null, 'logout', address).catch(() => null)
       // ...and the address must not come back as a remote entry.
       saved.value = saved.value.filter((x) => x !== address)
-      save('mg.servers', saved.value)
+      save('tw.servers', saved.value)
     }
     await select(fallback())
     return r

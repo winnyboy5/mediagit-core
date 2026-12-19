@@ -14,11 +14,11 @@ Repository maintenance and health check commands.
 
 ```bash
 # Weekly: Garbage collection
-mediagit gc
+takewhale gc
 
 # Monthly: Full verification
-mediagit verify
+takewhale verify
 
 # As needed: Check stats
-mediagit stats
+takewhale stats
 ```

@@ -1,22 +1,22 @@
-# MediaGit Configuration Reference
+# Takewhale Configuration Reference
 
-Complete reference for configuring the MediaGit **client** (`.mediagit/config.toml`) and the MediaGit **server** (`mediagit-server.toml`), plus the operational environment variables that sit on top of both. Version: 0.8.0-rc.1.
+Complete reference for configuring the Takewhale **client** (`.takewhale/config.toml`) and the Takewhale **server** (`takewhale-server.toml`), plus the operational environment variables that sit on top of both. Version: 0.8.0-rc.1.
 
-All facts below were verified directly against the source (`crates/mediagit-config/src/schema.rs`, `crates/mediagit-server/src/config.rs`, `crates/mediagit-server/src/main.rs`, `crates/mediagit-cli/src/repo.rs`, and related read-sites) rather than assumed. Where a setting is defined but not actually wired to any runtime behavior, that is called out explicitly rather than left implied.
+All facts below were verified directly against the source (`crates/takewhale-config/src/schema.rs`, `crates/takewhale-server/src/config.rs`, `crates/takewhale-server/src/main.rs`, `crates/takewhale-cli/src/repo.rs`, and related read-sites) rather than assumed. Where a setting is defined but not actually wired to any runtime behavior, that is called out explicitly rather than left implied.
 
 ---
 
-# Part 1 — Client: `.mediagit/config.toml`
+# Part 1 — Client: `.takewhale/config.toml`
 
 ## File location
 
 ```
-<repo-root>/.mediagit/config.toml
+<repo-root>/.takewhale/config.toml
 ```
 
-Edit values with `mediagit config set <key> <value>`; `mediagit config schema` lists every settable key with its type and default.
+Edit values with `takewhale config set <key> <value>`; `takewhale config schema` lists every settable key with its type and default.
 
-Created by `mediagit init` / `mediagit clone`. All sections are optional in the file itself — any key not present falls back to its Rust-side default (`#[serde(default)]` in `schema.rs`). Loading goes through `Config::load()` (`Config::load` in `crates/mediagit-config/src/schema.rs`), which parses the TOML directly. An environment-variable overlay (`apply_env_overrides` / `load_with_overrides`) used to exist in `mediagit-config` with no caller outside its own tests; it has been removed as of v0.4.0, along with the fourteen `MEDIAGIT_APP_*`/`MEDIAGIT_COMPRESSION_*`/etc. env vars it alone read (see [`env-knobs.md`](env-knobs.md#server-app-config-overrides--removed)).
+Created by `takewhale init` / `takewhale clone`. All sections are optional in the file itself — any key not present falls back to its Rust-side default (`#[serde(default)]` in `schema.rs`). Loading goes through `Config::load()` (`Config::load` in `crates/takewhale-config/src/schema.rs`), which parses the TOML directly. An environment-variable overlay (`apply_env_overrides` / `load_with_overrides`) used to exist in `takewhale-config` with no caller outside its own tests; it has been removed as of v0.4.0, along with the fourteen `TAKEWHALE_APP_*`/`TAKEWHALE_COMPRESSION_*`/etc. env vars it alone read (see [`env-knobs.md`](env-knobs.md#server-app-config-overrides--removed)).
 
 ## Minimal example
 
@@ -26,9 +26,9 @@ name = "Alice Smith"
 email = "alice@example.com"
 ```
 
-## Full example (as written by `mediagit init`)
+## Full example (as written by `takewhale init`)
 
-`mediagit init` writes every section below, so the file is not sparse in practice even though every key is optional:
+`takewhale init` writes every section below, so the file is not sparse in practice even though every key is optional:
 
 ```toml
 cdc_seed = 4891203847502938471
@@ -39,7 +39,7 @@ config_version = 4
 
 [storage]
 backend = "filesystem"
-base_path = "./.mediagit/objects"
+base_path = "./.takewhale/objects"
 create_dirs = true
 sync = false
 file_permissions = "0644"
@@ -62,7 +62,7 @@ prevent_deletion = true
 > **`config_version = 4` (2026-09-18) removed `[app]`, `[observability]`,
 > `[observability.metrics]`, `[security]`, `[security.rate_limiting]`,
 > `[performance.cache]` and `performance.buffer_size`.** Twenty-four keys, none
-> of which had a read site anywhere outside `mediagit-config` itself. An older
+> of which had a read site anywhere outside `takewhale-config` itself. An older
 > config is migrated automatically on first load — the original is kept at
 > `config.toml.bak` and the dead sections are dropped from the rewritten file.
 > Nothing needs to be done by hand.
@@ -77,7 +77,7 @@ prevent_deletion = true
 
 ## Top-level — repository identity & layout
 
-Written once at `mediagit init` / `clone`; not meant to be hand-edited.
+Written once at `takewhale init` / `clone`; not meant to be hand-edited.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -89,11 +89,11 @@ Written once at `mediagit init` / `clone`; not meant to be hand-edited.
 
 ## `[author]` — author identity
 
-Used when creating commits, merges, annotated tags and reverts. Can also be set user-wide in the single TOML file `~/.mediagitconfig` (home is `HOME`, then `USERPROFILE`) with `mediagit config set author.name "..." --global`.
+Used when creating commits, merges, annotated tags and reverts. Can also be set user-wide in the single TOML file `~/.takewhaleconfig` (home is `HOME`, then `USERPROFILE`) with `takewhale config set author.name "..." --global`.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `name` | string \| absent | absent | Display name on commits. `commit`, `merge`, annotated `tag`, `revert` and `pull`'s merge commit refuse with `author_missing` until both name and email are set (flag > `MEDIAGIT_AUTHOR_NAME` env var > repository `[author].name` > user-wide `[author].name`). `lock create` and `unlock` refuse too (`unlock --force` needs no identity). Nothing is guessed from `$USER`. |
+| `name` | string \| absent | absent | Display name on commits. `commit`, `merge`, annotated `tag`, `revert` and `pull`'s merge commit refuse with `author_missing` until both name and email are set (flag > `TAKEWHALE_AUTHOR_NAME` env var > repository `[author].name` > user-wide `[author].name`). `lock create` and `unlock` refuse too (`unlock --force` needs no identity). Nothing is guessed from `$USER`. |
 | `email` | string \| absent | absent | Email address on commits. |
 
 ## `[storage]` — storage backend
@@ -114,7 +114,7 @@ file_permissions = "0644"
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `backend` | string | `"filesystem"` | Must be `"filesystem"`. |
-| `base_path` | string | `"./data"` | Storage root directory. A relative path resolves against the repository root; `init` writes `.mediagit/objects`. |
+| `base_path` | string | `"./data"` | Storage root directory. A relative path resolves against the repository root; `init` writes `.takewhale/objects`. |
 | `create_dirs` | bool | `true` | Auto-create directories. |
 | `sync` | bool | `false` | Sync writes to disk (slower, safer). |
 | `file_permissions` | string | `"0644"` | Octal file permission string. |
@@ -135,30 +135,30 @@ secret_access_key = "..."
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `backend` | string | — | Must be `"s3"`. |
-| `bucket` | string | — | **Required.** S3 bucket name. The bucket must already exist. MediaGit never creates one. |
+| `bucket` | string | — | **Required.** S3 bucket name. The bucket must already exist. Takewhale never creates one. |
 | `region` | string | — | **Required.** AWS region. |
 | `access_key_id` | string \| absent | absent | **Required in practice** — see below. |
 | `secret_access_key` | string \| absent | absent | **Required in practice** — see below. |
 | `endpoint` | string \| absent | absent | Custom endpoint — set this to point at MinIO or another S3-compatible service (e.g. `http://localhost:9000`). |
 | `prefix` | string | `""` | Object key prefix. |
 
-**Where the credentials come from.** The `mediagit` CLI reads them from this file only:
-`create_storage_backend` (`mediagit-cli/src/repo.rs`) passes
+**Where the credentials come from.** The `takewhale` CLI reads them from this file only:
+`create_storage_backend` (`takewhale-cli/src/repo.rs`) passes
 `access_key_id`/`secret_access_key` straight through, and there is no IAM-role or
 instance-profile path. `MinIOBackend::new_with_prefix` rejects an empty key
 ("access key cannot be empty").
 
-**`mediagit-server` also reads the environment**, and the environment wins:
-`MEDIAGIT_S3_ACCESS_KEY_ID` and `MEDIAGIT_S3_SECRET_ACCESS_KEY`. Each is resolved
+**`takewhale-server` also reads the environment**, and the environment wins:
+`TAKEWHALE_S3_ACCESS_KEY_ID` and `TAKEWHALE_S3_SECRET_ACCESS_KEY`. Each is resolved
 on its own (environment, then the file), for every served S3 repository, the
-startup probe and `mediagit-server storage-test`. If a credential is in neither
+startup probe and `takewhale-server storage-test`. If a credential is in neither
 place the server says so and names both options. The log names where each came
 from, never the value. Prefer the environment for services and containers so the
 secret stays out of the file. `AWS_ACCESS_KEY_ID` and friends are still not read.
 
-- Secrets set through `mediagit-server init --storage s3 --storage-secret-stdin` are
+- Secrets set through `takewhale-server init --storage s3 --storage-secret-stdin` are
   written to the server config, which `init` makes owner-only on Unix. On the CLI
-  side, `.mediagit/config.toml` holds them in clear text and MediaGit warns when
+  side, `.takewhale/config.toml` holds them in clear text and Takewhale warns when
   it is world-readable. Since 0.8.0-rc.1 every save keeps config.toml owner-only
   (mode 0600 on Unix, an owner-only ACL on Windows); the warning still fires for a
   file you made world-readable yourself. Treat both files as secrets.
@@ -176,7 +176,7 @@ secret stays out of the file. `AWS_ACCESS_KEY_ID` and friends are still not read
 > fields on `S3Storage` and no server-side-encryption code on any S3 path. The
 > storage structs reject unknown keys, so a config carrying these keys fails to
 > load with a TOML parse error rather than silently doing nothing. For
-> encryption that is real, see at-rest encryption (`mediagit key`), which
+> encryption that is real, see at-rest encryption (`takewhale key`), which
 > encrypts object contents before they ever reach the bucket.
 
 ### Azure Blob Storage
@@ -197,7 +197,7 @@ flat configs fail with a message naming the replacement block. The backend
 runs on Apache OpenDAL; presign is Service SAS from the account key. OpenDAL
 hardcodes an SAS service version Azurite rejects, so presigned URLs cannot be
 exercised against the emulator — verified as an emulator-only gap; real Azure
-accepts the same SAS (see `crates/mediagit-storage/src/azure.rs`).
+accepts the same SAS (see `crates/takewhale-storage/src/azure.rs`).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -231,7 +231,7 @@ There is also a `"multi"` backend variant (`MultiBackendStorage`: `primary`, `re
 
 ## Compression — not configurable
 
-There is no `[compression]` section as of v0.4.0. It was removed from `schema.rs`: the keys it held (`enabled`, `algorithm`, `level`, `min_size`) were informational only — nothing outside `mediagit-config` itself ever read `config.compression.*`, and `SmartCompressor` (in `mediagit-versioning`) makes its algorithm/level choice purely from file type.
+There is no `[compression]` section as of v0.4.0. It was removed from `schema.rs`: the keys it held (`enabled`, `algorithm`, `level`, `min_size`) were informational only — nothing outside `takewhale-config` itself ever read `config.compression.*`, and `SmartCompressor` (in `takewhale-versioning`) makes its algorithm/level choice purely from file type.
 
 **Automatic algorithm selection by file type** (always active, not configurable):
 - Already-compressed formats (JPEG, MP4, ZIP, DOCX, InDesign): stored as-is (`none`)
@@ -240,7 +240,7 @@ There is no `[compression]` section as of v0.4.0. It was removed from `schema.rs
 - Text, JSON, TOML: `brotli` at `Default` level (9; `zstd` above 500 MB)
 - ML checkpoints: `zstd` at `Fast` level (1)
 
-**Differences between versions (ZP) have no setting.** `mediagit gc --repack` stores older versions as differences from the next newer version. There is no config key or environment variable for it. It runs only with `gc --repack`, never on `add` or auto-gc.
+**Differences between versions (ZP) have no setting.** `takewhale gc --repack` stores older versions as differences from the next newer version. There is no config key or environment variable for it. It runs only with `gc --repack`, never on `add` or auto-gc.
 
 ---
 
@@ -248,21 +248,21 @@ There is no `[compression]` section as of v0.4.0. It was removed from `schema.rs
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `upload_concurrency` | usize \| absent | `None` | Client-side parallel chunk-upload concurrency override. Precedence: `MEDIAGIT_UPLOAD_CONCURRENCY` env var, then this key, then an internal default of 32. Read in `crates/mediagit-cli/src/commands/push.rs`. |
-| `download_concurrency` | usize \| absent | `None` | Client-side parallel chunk-download concurrency override. Precedence: `MEDIAGIT_DOWNLOAD_CONCURRENCY` env var, then this key, then an internal default of 32 (per-chunk path) or 24 (pack range-GET path). |
-| `pack_workers` | usize \| absent | `None` | Server-side concurrent pack-write worker override. Precedence: `MEDIAGIT_PACK_WORKERS` env var, then this key, then an internal default of 8. |
+| `upload_concurrency` | usize \| absent | `None` | Client-side parallel chunk-upload concurrency override. Precedence: `TAKEWHALE_UPLOAD_CONCURRENCY` env var, then this key, then an internal default of 32. Read in `crates/takewhale-cli/src/commands/push.rs`. |
+| `download_concurrency` | usize \| absent | `None` | Client-side parallel chunk-download concurrency override. Precedence: `TAKEWHALE_DOWNLOAD_CONCURRENCY` env var, then this key, then an internal default of 32 (per-chunk path) or 24 (pack range-GET path). |
+| `pack_workers` | usize \| absent | `None` | Server-side concurrent pack-write worker override. Precedence: `TAKEWHALE_PACK_WORKERS` env var, then this key, then an internal default of 8. |
 
 Those three are the whole table. Each is an `Option` with an env var and an
 internal default behind it, which is why an empty `[performance]` is the normal
 state of a freshly initialised repository.
 
-There is no `max_concurrency` or `chunk_write_concurrency` TOML key as of v0.4.0 — both were removed from `schema.rs` as dead knobs. Chunk-write concurrency is still controllable: `MEDIAGIT_CHUNK_WRITE_CONCURRENCY` is read directly by the chunked-write worker pool (`crates/mediagit-versioning/src/odb/chunks.rs`, two read sites, falling back to `num_cpus`) and remains live — see [`env-knobs.md`](env-knobs.md).
+There is no `max_concurrency` or `chunk_write_concurrency` TOML key as of v0.4.0 — both were removed from `schema.rs` as dead knobs. Chunk-write concurrency is still controllable: `TAKEWHALE_CHUNK_WRITE_CONCURRENCY` is read directly by the chunked-write worker pool (`crates/takewhale-versioning/src/odb/chunks.rs`, two read sites, falling back to `num_cpus`) and remains live — see [`env-knobs.md`](env-knobs.md).
 
 ### Removed in `config_version` 4
 
 `[performance.cache]`, `performance.buffer_size`, `[app]`, `[observability]`,
 `[observability.metrics]`, `[security]` and `[security.rate_limiting]` are gone.
-They were parsed and validated by `mediagit-config` and **read by nothing**, so
+They were parsed and validated by `takewhale-config` and **read by nothing**, so
 each one looked like a setting and was not. `[performance.connection_pool]` and
 `[performance.timeouts]` never existed on this schema at any version; they were
 being silently discarded by serde.
@@ -271,21 +271,21 @@ Where the real setting lives, for the ones that sound load-bearing:
 
 | Removed | The thing that actually works |
 |---|---|
-| `[security] cors_origins` | `cors_allowed_origins` in `mediagit-server.toml` (Part 2) |
+| `[security] cors_origins` | `cors_allowed_origins` in `takewhale-server.toml` (Part 2) |
 | `[security.rate_limiting]` | `enable_rate_limiting` / `rate_limit_rps` / `rate_limit_burst`, same file |
-| `[security] tls_cert_path` / `tls_key_path` | `tls_cert_path` / `tls_key_path` in `mediagit-server.toml` |
-| `[security] api_key` | `[remotes.<name>].api_key`, or `MEDIAGIT_API_KEY` |
-| `[security] auth_enabled` | `enable_auth` in `mediagit-server.toml` |
-| `[observability]` logging | `RUST_LOG` on the server; `MEDIAGIT_LOG` on the CLI (Part 3) |
-| `[observability.metrics]` | `MEDIAGIT_METRICS_ADDR` (Part 3) |
+| `[security] tls_cert_path` / `tls_key_path` | `tls_cert_path` / `tls_key_path` in `takewhale-server.toml` |
+| `[security] api_key` | `[remotes.<name>].api_key`, or `TAKEWHALE_API_KEY` |
+| `[security] auth_enabled` | `enable_auth` in `takewhale-server.toml` |
+| `[observability]` logging | `RUST_LOG` on the server; `TAKEWHALE_LOG` on the CLI (Part 3) |
+| `[observability.metrics]` | `TAKEWHALE_METRICS_ADDR` (Part 3) |
 | `[performance.cache]` | nothing — no cache implementation was ever written |
 | `[performance] buffer_size` | nothing — no read site ever existed |
 | `[performance.connection_pool]` / `[timeouts]` | the transport env knobs in [`env-knobs.md`](env-knobs.md) |
 | `[app]` | nothing — a per-repo config has no application to name and no port to bind |
 
 `encryption_at_rest` and `encryption_key_path` were removed the same way on
-2026-08-17. At-rest encryption is per repository via `mediagit key init`; the
-server side is `[encryption]` in `mediagit-server`'s own config.
+2026-08-17. At-rest encryption is per repository via `takewhale key init`; the
+server side is `[encryption]` in `takewhale-server`'s own config.
 
 ---
 
@@ -296,7 +296,7 @@ server side is `[encryption]` in `mediagit-server`'s own config.
 studio_pipeline_id = "vfx-42"
 ```
 
-Free-form. MediaGit never interprets anything here, and — unlike every removed
+Free-form. Takewhale never interprets anything here, and — unlike every removed
 key above — it never pretends to. This is where a key goes now that unknown
 keys at any other position are an error.
 
@@ -321,15 +321,15 @@ url = "http://backup-server.example.com/my-project"
 | `token` | string \| absent | absent | JWT bearer token for this remote. Stored in plaintext when written by hand or by `config set remotes.<name>.token`; reading it triggers a world/group-readable-file warning. |
 | `api_key` | string \| absent | absent | API key for this remote. Same plaintext-storage caveat as `token`; `token` wins if both are set. |
 
-**Credential resolution precedence** (verified in `crates/mediagit-cli/src/repo.rs`, function `resolve_credentials_tiered`, used by every remote command — fetch, pull, push, clone, download, lock):
+**Credential resolution precedence** (verified in `crates/takewhale-cli/src/repo.rs`, function `resolve_credentials_tiered`, used by every remote command — fetch, pull, push, clone, download, lock):
 
 ```mermaid
 flowchart LR
-    A["mediagit needs a<br/>credential for a remote"] --> B{"MEDIAGIT_TOKEN or<br/>MEDIAGIT_API_KEY set?"}
+    A["takewhale needs a<br/>credential for a remote"] --> B{"TAKEWHALE_TOKEN or<br/>TAKEWHALE_API_KEY set?"}
     B -->|"Yes"| C["Use env credential"]
     B -->|"No"| D{"remotes.name.token<br/>or api_key in config.toml?"}
     D -->|"Yes"| E["Use config credential"]
-    D -->|"No"| F{"OS keychain entry<br/>for this origin?<br/>(skip with MEDIAGIT_NO_KEYRING)"}
+    D -->|"No"| F{"OS keychain entry<br/>for this origin?<br/>(skip with TAKEWHALE_NO_KEYRING)"}
     F -->|"Yes"| G["Use keychain credential"]
     F -->|"No"| H["No credential"]
     E -.->|"cache after success"| KC["OS keychain<br/>(keyed by origin)"]
@@ -337,9 +337,9 @@ flowchart LR
     I -->|"Yes"| J["Invalidate keychain entry, retry"]
 ```
 
-`mediagit remote add --token` (or `--token-stdin`) keeps the token in the OS keychain, not in this file; with `MEDIAGIT_NO_KEYRING` set it fails with `keychain_unavailable`. A `token` written by hand or by `config set remotes.<name>.token` is stored in plain text and used as the second credential tier.
+`takewhale remote add --token` (or `--token-stdin`) keeps the token in the OS keychain, not in this file; with `TAKEWHALE_NO_KEYRING` set it fails with `keychain_unavailable`. A `token` written by hand or by `config set remotes.<name>.token` is stored in plain text and used as the second credential tier.
 
-On a successful request, `remember_credentials` writes a credential taken from the config file into the OS keychain (unless `MEDIAGIT_NO_KEYRING` is set) so subsequent commands resolve from the faster keychain tier. A credential taken from `MEDIAGIT_TOKEN` or `MEDIAGIT_API_KEY` is never copied there, so a script or CI job cannot overwrite your own saved sign-in.
+On a successful request, `remember_credentials` writes a credential taken from the config file into the OS keychain (unless `TAKEWHALE_NO_KEYRING` is set) so subsequent commands resolve from the faster keychain tier. A credential taken from `TAKEWHALE_TOKEN` or `TAKEWHALE_API_KEY` is never copied there, so a script or CI job cannot overwrite your own saved sign-in.
 
 ---
 
@@ -351,7 +351,7 @@ remote = "origin"
 merge = "refs/heads/main"
 ```
 
-Set automatically by `mediagit push -u origin main`. Rarely edited manually.
+Set automatically by `takewhale push -u origin main`. Rarely edited manually.
 
 ## `[protected_branches.<name>]` — branch protection
 
@@ -368,9 +368,9 @@ Protection blocks deleting and renaming the branch; it does not block force push
 
 ---
 
-# Part 2 — Server: `mediagit-server.toml`
+# Part 2 — Server: `takewhale-server.toml`
 
-Every key in `ServerConfig` (`ServerConfig` in `crates/mediagit-server/src/config.rs`), `#[serde(deny_unknown_fields)]` — an unrecognized key or section (including a `[storage]` table, see below) fails config load with a parse error rather than being silently ignored.
+Every key in `ServerConfig` (`ServerConfig` in `crates/takewhale-server/src/config.rs`), `#[serde(deny_unknown_fields)]` — an unrecognized key or section (including a `[storage]` table, see below) fails config load with a parse error rather than being silently ignored.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -386,10 +386,10 @@ Every key in `ServerConfig` (`ServerConfig` in `crates/mediagit-server/src/confi
 | `encryption.enabled` | bool | `false` | Server-side at-rest encryption switch: accept escrowed repository keys and permit encrypted repositories. Off by default; absent from existing configs, which parse unchanged. |
 | `encryption.master_key_path` | path \| absent | absent | File holding the server's master key, which wraps every repository key it stores. Required when `encryption.enabled = true`. |
 | `enable_auth` | bool | `false` | Enable JWT/API-key authentication. |
-| `jwt_secret` | string \| absent | absent | Required when `enable_auth = true` (or set via `MEDIAGIT_JWT_SECRET`, which takes precedence — see Part 3). |
-| `default_storage` | table \| absent | absent | Where repositories created through `POST /admin/repos` (and `mediagit remote repos create`) keep their objects, unless the request names its own. Absent means each repo keeps its own filesystem storage. A table with a `backend` key of `"s3"`, `"gcs"` or `"azure"` plus that backend's fields; see [Default storage for new repositories](#default-storage-for-new-repositories) below. Holds credentials when set, so keep the file private; the server logs its config with secrets redacted (the JWT secret included). |
-| `allow_open_registration` | bool | **`false`** | Whether `POST /auth/register` is open to anonymous callers. Only meaningful when `enable_auth = true`. **Defaulted to `true` until 2026-09-18, and was wired to nothing at all** — setting it to `false` had no effect, so an anonymous caller could register on any fresh authenticated server, receive `Role::Read`, and read every repository through the no-grants fallback. It is now both wired and closed by default; bootstrap with `mediagit-server admin create`, or set `true` explicitly to restore open signup. |
-| `log_format` | string | `"full"` | Log output format: `"full"` (tracing's default single-line form, what this server has always emitted), `"pretty"`, `"compact"` or `"json"`. `MEDIAGIT_LOG_FORMAT` overrides it. An unrecognised value is a hard startup error, not a silent fallback. `RUST_LOG` controls the filter and is unaffected. |
+| `jwt_secret` | string \| absent | absent | Required when `enable_auth = true` (or set via `TAKEWHALE_JWT_SECRET`, which takes precedence — see Part 3). |
+| `default_storage` | table \| absent | absent | Where repositories created through `POST /admin/repos` (and `takewhale remote repos create`) keep their objects, unless the request names its own. Absent means each repo keeps its own filesystem storage. A table with a `backend` key of `"s3"`, `"gcs"` or `"azure"` plus that backend's fields; see [Default storage for new repositories](#default-storage-for-new-repositories) below. Holds credentials when set, so keep the file private; the server logs its config with secrets redacted (the JWT secret included). |
+| `allow_open_registration` | bool | **`false`** | Whether `POST /auth/register` is open to anonymous callers. Only meaningful when `enable_auth = true`. **Defaulted to `true` until 2026-09-18, and was wired to nothing at all** — setting it to `false` had no effect, so an anonymous caller could register on any fresh authenticated server, receive `Role::Read`, and read every repository through the no-grants fallback. It is now both wired and closed by default; bootstrap with `takewhale-server admin create`, or set `true` explicitly to restore open signup. |
+| `log_format` | string | `"full"` | Log output format: `"full"` (tracing's default single-line form, what this server has always emitted), `"pretty"`, `"compact"` or `"json"`. `TAKEWHALE_LOG_FORMAT` overrides it. An unrecognised value is a hard startup error, not a silent fallback. `RUST_LOG` controls the filter and is unaffected. |
 | `presigned_url_ttl_seconds` | u64 | `43200` (12 h) | TTL for presigned PUT URLs issued for direct-to-bucket uploads. Lower this if your cloud credentials use short-lived STS sessions. |
 | `enable_rate_limiting` | bool | `false` | Enable request rate limiting. |
 | `rate_limit_rps` | u64 | `1000` | Requests per second, when rate limiting is enabled. Sized for bulk media transfer (roughly one request per chunk on a push), not for browsing — an earlier `10` here caused 429 storms on ordinary pushes. |
@@ -423,7 +423,7 @@ alone, was **45× faster**:
 
 **So verification no longer blocks the push.** `complete_pack` writes a durable
 `.pending` marker, registers the pack, and returns; a background worker verifies it
-under a serialising semaphore (`MEDIAGIT_PACK_VERIFY_PACK_CONCURRENCY`, default 1 —
+under a serialising semaphore (`TAKEWHALE_PACK_VERIFY_PACK_CONCURRENCY`, default 1 —
 queueing for one shared link beats fighting over it). Push cost returns to upload
 speed.
 
@@ -431,9 +431,9 @@ Two separate knobs, easy to confuse because until 2026-08-20 they shared one nam
 
 | Variable | Axis | Default |
 |---|---|---|
-| `MEDIAGIT_PACK_VERIFY_PACK_CONCURRENCY` | how many **packs** verify at once | 1 |
-| `MEDIAGIT_PACK_VERIFY_CONCURRENCY` | range-reads **inside one pack** | 16 |
-| `MEDIAGIT_PACK_VERIFY_BUDGET_SECS` | wall-clock ceiling for one verify attempt | 300 |
+| `TAKEWHALE_PACK_VERIFY_PACK_CONCURRENCY` | how many **packs** verify at once | 1 |
+| `TAKEWHALE_PACK_VERIFY_CONCURRENCY` | range-reads **inside one pack** | 16 |
+| `TAKEWHALE_PACK_VERIFY_BUDGET_SECS` | wall-clock ceiling for one verify attempt | 300 |
 
 Raising the pack axis is the intuitive cure for "my clone is stuck waiting on
 verification" and it is the wrong one: measured 2026-08-20 against live GCS,
@@ -461,7 +461,7 @@ revocation, only expiry (`presigned_url_ttl_seconds`, default 12 h).
 
 **It declines rather than waits** (changed 2026-09-08). It previously verified
 the whole pack inline and then minted; that wait is bandwidth-dependent work
-sitting under a fixed client timeout (`MEDIAGIT_CONTROL_READ_TIMEOUT_SECS`,
+sitting under a fixed client timeout (`TAKEWHALE_CONTROL_READ_TIMEOUT_SECS`,
 300 s), and every pack of a freshly pushed repo is unverified while packs verify
 one at a time. A clone died on exactly that cliff — the server logged the request
 and never a response, and the client gave up 300.005 s later. Returning "no URL"
@@ -493,11 +493,11 @@ already holds those bytes in memory.
 
 ### No `[storage]` section here
 
-Storage backend configuration is **per-repo**, living in each served repository's own `.mediagit/config.toml` under `[storage]` (see Part 1). `mediagit-server.toml` has no `[storage]` table — including one would fail to parse due to `deny_unknown_fields`. The one server-level storage setting is `default_storage`, described next.
+Storage backend configuration is **per-repo**, living in each served repository's own `.takewhale/config.toml` under `[storage]` (see Part 1). `takewhale-server.toml` has no `[storage]` table — including one would fail to parse due to `deny_unknown_fields`. The one server-level storage setting is `default_storage`, described next.
 
 ### Default storage for new repositories
 
-By default a repository created through the admin API (`POST /admin/repos`, or `mediagit remote repos create`) keeps its objects in its own folder under `repos_dir`. Set `default_storage` to make new repositories use a cloud bucket instead. A repository created with an explicit `storage` in the request keeps that one; existing repositories are not changed.
+By default a repository created through the admin API (`POST /admin/repos`, or `takewhale remote repos create`) keeps its objects in its own folder under `repos_dir`. Set `default_storage` to make new repositories use a cloud bucket instead. A repository created with an explicit `storage` in the request keeps that one; existing repositories are not changed.
 
 ```toml
 [default_storage]
@@ -510,9 +510,9 @@ access_key_id = "..."
 secret_access_key = "..."
 ```
 
-Omit the two keys only if the server has `MEDIAGIT_S3_ACCESS_KEY_ID` and `MEDIAGIT_S3_SECRET_ACCESS_KEY` set; otherwise creation fails with an error naming both options. The standard AWS credential sources are not read. GCS takes `bucket`, `project_id` and an optional `credentials_path` (a service-account JSON file; without it Application Default Credentials are used). Azure takes `container`, an optional `prefix` and an `auth` table, for example `auth = { type = "account_key", account_name = "...", account_key = "..." }` or `auth = { type = "connection_string", value = "..." }`. Azure support is in preview.
+Omit the two keys only if the server has `TAKEWHALE_S3_ACCESS_KEY_ID` and `TAKEWHALE_S3_SECRET_ACCESS_KEY` set; otherwise creation fails with an error naming both options. The standard AWS credential sources are not read. GCS takes `bucket`, `project_id` and an optional `credentials_path` (a service-account JSON file; without it Application Default Credentials are used). Azure takes `container`, an optional `prefix` and an `auth` table, for example `auth = { type = "account_key", account_name = "...", account_key = "..." }` or `auth = { type = "connection_string", value = "..." }`. Azure support is in preview.
 
-You do not have to write this by hand. `mediagit-server init` takes `--storage s3|gcs|azure` and the `--storage-*` flags below, with secrets on stdin only, and `mediagit-server storage-test` checks the credentials before you rely on them:
+You do not have to write this by hand. `takewhale-server init` takes `--storage s3|gcs|azure` and the `--storage-*` flags below, with secrets on stdin only, and `takewhale-server storage-test` checks the credentials before you rely on them:
 
 | Flag | Applies to | Meaning |
 |------|-----------|---------|
@@ -531,31 +531,31 @@ With `--storage-secret-stdin` the lines are `access-key-id` and `secret-access-k
 ```bash
 # Check an S3 or MinIO bucket without changing any config
 printf 'access-key-id=KEY\nsecret-access-key=SECRET\n' | \
-  mediagit-server storage-test --storage s3 --storage-bucket media \
+  takewhale-server storage-test --storage s3 --storage-bucket media \
     --storage-endpoint http://localhost:9000 --storage-secret-stdin
 # prints {"ok":true} and exits 0, or {"ok":false,"error":"..."} and exits 1
 ```
 
 `storage-test` writes a small probe object, reads it back and deletes it. It needs `--storage s3`, `gcs` or `azure`.
 
-**Deleting a repository does not delete its cloud data.** `DELETE /admin/repos/:name` (and `mediagit remote repos delete`) reports `storage_retained: true` when the repository's objects live in a bucket, and leaves them there. Remove them in the bucket to reclaim the space.
+**Deleting a repository does not delete its cloud data.** `DELETE /admin/repos/:name` (and `takewhale remote repos delete`) reports `storage_retained: true` when the repository's objects live in a bucket, and leaves them there. Remove them in the bucket to reclaim the space.
 
 ### Config discovery
 
-- Default config path is `mediagit-server.toml` in the process's current working directory.
+- Default config path is `takewhale-server.toml` in the process's current working directory.
 - If that default path is missing, the server falls back to built-in defaults and logs a warning (`ServerConfig::load`) — first-run operators still get a working (loopback, no-auth) server.
 - If an explicit path is given via `-c`/`--config` and that file is missing, the server **errors out** instead of silently using defaults — this prevents an operator from thinking S3/TLS/auth config is wired in when it isn't.
 
 ### CLI-argument overrides
 
-`mediagit-server` (`crates/mediagit-server/src/main.rs:21-42`) accepts:
+`takewhale-server` (`crates/takewhale-server/src/main.rs:21-42`) accepts:
 
 | Flag | Overrides |
 |------|-----------|
 | `-p`, `--port <PORT>` | `port` |
 | `--host <HOST>` | `host` |
 | `--data-dir <PATH>` | `repos_dir` |
-| `-c`, `--config <PATH>` | which config file is loaded (default `mediagit-server.toml`) |
+| `-c`, `--config <PATH>` | which config file is loaded (default `takewhale-server.toml`) |
 | `--exit-on-stdin-eof` | not a setting: shut down gracefully when standard input closes, so a parent program (the desktop app) can stop the server on any OS by closing the pipe |
 
 CLI flags are applied after the config file is loaded, so they win over whatever the file says.
@@ -566,35 +566,35 @@ CLI flags are applied after the config file is loaded, so they win over whatever
 
 ## Precedence rule
 
-Where both an environment variable and a TOML key configure the same thing, **the environment variable wins**, e.g. `MEDIAGIT_JWT_SECRET` overrides `jwt_secret` (server logs a warning if both are set and different). Client credential resolution has its own precedence — see [`[remotes.<name>]`](#remotesname--remote-repositories) above: `MEDIAGIT_TOKEN`/`MEDIAGIT_API_KEY` > `remotes.<name>.token`/`.api_key` in config.toml > OS keychain. The **keychain is checked last** because it is a write-through cache, not a source of truth (`resolve_credentials_tiered` in `mediagit-cli/src/repo.rs`); `MEDIAGIT_NO_KEYRING` skips that tier entirely. This matches the flowchart in Part 1 — an earlier revision of this sentence had the keychain ahead of config.toml, which was backwards.
+Where both an environment variable and a TOML key configure the same thing, **the environment variable wins**, e.g. `TAKEWHALE_JWT_SECRET` overrides `jwt_secret` (server logs a warning if both are set and different). Client credential resolution has its own precedence — see [`[remotes.<name>]`](#remotesname--remote-repositories) above: `TAKEWHALE_TOKEN`/`TAKEWHALE_API_KEY` > `remotes.<name>.token`/`.api_key` in config.toml > OS keychain. The **keychain is checked last** because it is a write-through cache, not a source of truth (`resolve_credentials_tiered` in `takewhale-cli/src/repo.rs`); `TAKEWHALE_NO_KEYRING` skips that tier entirely. This matches the flowchart in Part 1 — an earlier revision of this sentence had the keychain ahead of config.toml, which was backwards.
 
 ## Operational environment variables
 
 | Variable | Default | Effect |
 |----------|---------|--------|
-| `MEDIAGIT_JWT_SECRET` | unset | Server: JWT signing secret, used when `enable_auth = true`. Wins over the config file's `jwt_secret` key (warns if both set). Required — from either source — when auth is enabled. |
-| `MEDIAGIT_S3_ACCESS_KEY_ID` / `MEDIAGIT_S3_SECRET_ACCESS_KEY` | unset | Server: S3 credentials for served repositories and the default storage. Win over `access_key_id` / `secret_access_key` in the repo config, each independently. Neither place set is an error that names both. |
-| `MEDIAGIT_ALLOW_INSECURE_BIND` | unset | Server: set to `1` to allow binding a non-loopback host with `enable_auth = false`. Without it, the server refuses to start in that combination. |
-| `MEDIAGIT_METRICS_ADDR` | unset (metrics endpoint off) | Server: set to `host:port` (e.g. `127.0.0.1:9090`) to start a separate Prometheus `/metrics` listener at boot. Invalid `host:port` logs an error and leaves metrics disabled. |
-| `MEDIAGIT_STARTUP_PROBE` | on (any value except `"0"`) | Server: validates every served repo's storage backend at boot before accepting traffic (up to 4 concurrent probes). Set to `0` to skip. |
-| `MEDIAGIT_STARTUP_PROBE_TIMEOUT_SECS` | `90` | Server: wall-clock budget for the whole startup probe above. Raised from an original `30` after two false-failure incidents against slow-but-alive MinIO/GCS backends; junk or `0` falls back to the default rather than disabling the probe (`startup_probe_timeout_secs`). |
-| `MEDIAGIT_TOKEN` | unset | Client: bearer token, highest-precedence credential source for talking to a remote. |
-| `MEDIAGIT_API_KEY` | unset | Client: API-key credential (`X-Api-Key` header), checked after `MEDIAGIT_TOKEN`. Mutually exclusive with it (the token wins). |
-| `MEDIAGIT_NO_KEYRING` | unset | Client: when set (any value), skips the OS-keychain credential tier entirely on both read and write. |
-| `MEDIAGIT_REPO` | unset | Client: repo root override, set internally by `-C <path>`/some multi-step commands (rebase, merge, stash, cherry-pick) to guard the working repo across `.await` points. Not generally meant to be set by hand. |
-| `MEDIAGIT_AUTHOR_NAME` | unset | Client: author name for new commits/locks/tags/merges. Precedence: `--author` flag > this env var > repository `[author].name` > user-wide `[author].name` (`~/.mediagitconfig`). `commit`, `merge`, annotated `tag` and `revert` refuse without both name and email (`author_missing`). |
-| `MEDIAGIT_AUTH_PERSIST` | on (any value except `"0"`) | Server: persist auth state (`users.jsonl`, `api_keys.jsonl`) to `auth_store_dir`. Set to `0` to force in-memory-only auth (no load, no save) — a persistence failure is otherwise a hard error. |
-| `MEDIAGIT_GRANTS_ENFORCE` | per-repo (repos with no grants recorded fall back to flat roles — backward-compat) | Server: enforce per-repo access grants. `0` disables enforcement everywhere (flat roles only). `strict` forces per-repo enforcement everywhere, including a repo with no grants recorded (denies rather than falling back). |
-| `MEDIAGIT_LOCKS_ENFORCE` | on (any value except `"0"`) | Server: enforce file-lock checks on push. Set to `0` to disable. |
-| `MEDIAGIT_LOCKS_MAX_COMMITS` | `1000` | Server: lock enforcement fails open (allows the push) if the pushed commit range exceeds this many commits — bounds the cost of the tree-diff walk. |
-| `MEDIAGIT_GC_GRACE_SECS` | `3600` | Client: how recently an object must have been written to be spared by `gc`. `0` turns the protection off (a data-loss risk with concurrent writers). It also delays freeing the chunks of large files that `gc --repack` stored as differences: a later `gc` frees them once they are older than this. |
-| `MEDIAGIT_DELTA_ENABLED` | on | Client: `0` or `false` turns delta compression off for `add`, and for the temp chunk store `push` builds when it re-chunks large versions that `gc --repack` stored as differences. It cannot turn delta on past `--no-delta`. |
-| `MEDIAGIT_CDC_SEED` | the repo `cdc_seed` | Client: overrides the chunk-boundary seed inside the chunker, for `add` and for the push re-chunk alike. Keep it the same across runs: a different seed re-chunks the same bytes differently. |
-| `MEDIAGIT_SIGN` | off | Client: when `1`, `true` or `on` (case-insensitive), sign new annotated tags with SSHSIG (namespace `mediagit-tag`) using the key from `MEDIAGIT_SIGN_KEY`. |
-| `MEDIAGIT_SIGN_KEY` | unset | Client: path to the SSH private key used for tag signing when `MEDIAGIT_SIGN` is enabled. Default: `~/.ssh/id_ed25519` (`%USERPROFILE%\.ssh\id_ed25519` on Windows). |
-| `RUST_LOG` | `mediagit_server=debug,tower_http=debug,mediagit_storage=warn` (server); unset (CLI) | Log **filter**, both binaries. The server passes it to `EnvFilter`. The CLI reads `MEDIAGIT_LOG` first and falls back to `RUST_LOG` (`tracing_filter_from_env` in `mediagit-cli/src/main.rs`) — an earlier revision of this row claimed the CLI initialized no subscriber and read neither, which was wrong on both counts. |
-| `MEDIAGIT_LOG` | unset | Client: log filter, checked before `RUST_LOG`. Set this first when a client appears to hang — `debug` surfaces the protocol-layer tracing that is otherwise invisible. |
-| `MEDIAGIT_LOG_FORMAT` | `full` (server), `pretty` (CLI) | Log **output format**, both binaries: `full`, `pretty`, `compact`, `json`. Overrides `log_format` in `mediagit-server.toml`; the CLI's `--log-format` flag wins over it. An unrecognised value is a hard error, not a silent fallback. Distinct from the filter above. |
+| `TAKEWHALE_JWT_SECRET` | unset | Server: JWT signing secret, used when `enable_auth = true`. Wins over the config file's `jwt_secret` key (warns if both set). Required — from either source — when auth is enabled. |
+| `TAKEWHALE_S3_ACCESS_KEY_ID` / `TAKEWHALE_S3_SECRET_ACCESS_KEY` | unset | Server: S3 credentials for served repositories and the default storage. Win over `access_key_id` / `secret_access_key` in the repo config, each independently. Neither place set is an error that names both. |
+| `TAKEWHALE_ALLOW_INSECURE_BIND` | unset | Server: set to `1` to allow binding a non-loopback host with `enable_auth = false`. Without it, the server refuses to start in that combination. |
+| `TAKEWHALE_METRICS_ADDR` | unset (metrics endpoint off) | Server: set to `host:port` (e.g. `127.0.0.1:9090`) to start a separate Prometheus `/metrics` listener at boot. Invalid `host:port` logs an error and leaves metrics disabled. |
+| `TAKEWHALE_STARTUP_PROBE` | on (any value except `"0"`) | Server: validates every served repo's storage backend at boot before accepting traffic (up to 4 concurrent probes). Set to `0` to skip. |
+| `TAKEWHALE_STARTUP_PROBE_TIMEOUT_SECS` | `90` | Server: wall-clock budget for the whole startup probe above. Raised from an original `30` after two false-failure incidents against slow-but-alive MinIO/GCS backends; junk or `0` falls back to the default rather than disabling the probe (`startup_probe_timeout_secs`). |
+| `TAKEWHALE_TOKEN` | unset | Client: bearer token, highest-precedence credential source for talking to a remote. |
+| `TAKEWHALE_API_KEY` | unset | Client: API-key credential (`X-Api-Key` header), checked after `TAKEWHALE_TOKEN`. Mutually exclusive with it (the token wins). |
+| `TAKEWHALE_NO_KEYRING` | unset | Client: when set (any value), skips the OS-keychain credential tier entirely on both read and write. |
+| `TAKEWHALE_REPO` | unset | Client: repo root override, set internally by `-C <path>`/some multi-step commands (rebase, merge, stash, cherry-pick) to guard the working repo across `.await` points. Not generally meant to be set by hand. |
+| `TAKEWHALE_AUTHOR_NAME` | unset | Client: author name for new commits/locks/tags/merges. Precedence: `--author` flag > this env var > repository `[author].name` > user-wide `[author].name` (`~/.takewhaleconfig`). `commit`, `merge`, annotated `tag` and `revert` refuse without both name and email (`author_missing`). |
+| `TAKEWHALE_AUTH_PERSIST` | on (any value except `"0"`) | Server: persist auth state (`users.jsonl`, `api_keys.jsonl`) to `auth_store_dir`. Set to `0` to force in-memory-only auth (no load, no save) — a persistence failure is otherwise a hard error. |
+| `TAKEWHALE_GRANTS_ENFORCE` | per-repo (repos with no grants recorded fall back to flat roles — backward-compat) | Server: enforce per-repo access grants. `0` disables enforcement everywhere (flat roles only). `strict` forces per-repo enforcement everywhere, including a repo with no grants recorded (denies rather than falling back). |
+| `TAKEWHALE_LOCKS_ENFORCE` | on (any value except `"0"`) | Server: enforce file-lock checks on push. Set to `0` to disable. |
+| `TAKEWHALE_LOCKS_MAX_COMMITS` | `1000` | Server: lock enforcement fails open (allows the push) if the pushed commit range exceeds this many commits — bounds the cost of the tree-diff walk. |
+| `TAKEWHALE_GC_GRACE_SECS` | `3600` | Client: how recently an object must have been written to be spared by `gc`. `0` turns the protection off (a data-loss risk with concurrent writers). It also delays freeing the chunks of large files that `gc --repack` stored as differences: a later `gc` frees them once they are older than this. |
+| `TAKEWHALE_DELTA_ENABLED` | on | Client: `0` or `false` turns delta compression off for `add`, and for the temp chunk store `push` builds when it re-chunks large versions that `gc --repack` stored as differences. It cannot turn delta on past `--no-delta`. |
+| `TAKEWHALE_CDC_SEED` | the repo `cdc_seed` | Client: overrides the chunk-boundary seed inside the chunker, for `add` and for the push re-chunk alike. Keep it the same across runs: a different seed re-chunks the same bytes differently. |
+| `TAKEWHALE_SIGN` | off | Client: when `1`, `true` or `on` (case-insensitive), sign new annotated tags with SSHSIG (namespace `takewhale-tag`) using the key from `TAKEWHALE_SIGN_KEY`. |
+| `TAKEWHALE_SIGN_KEY` | unset | Client: path to the SSH private key used for tag signing when `TAKEWHALE_SIGN` is enabled. Default: `~/.ssh/id_ed25519` (`%USERPROFILE%\.ssh\id_ed25519` on Windows). |
+| `RUST_LOG` | `takewhale_server=debug,tower_http=debug,takewhale_storage=warn` (server); unset (CLI) | Log **filter**, both binaries. The server passes it to `EnvFilter`. The CLI reads `TAKEWHALE_LOG` first and falls back to `RUST_LOG` (`tracing_filter_from_env` in `takewhale-cli/src/main.rs`) — an earlier revision of this row claimed the CLI initialized no subscriber and read neither, which was wrong on both counts. |
+| `TAKEWHALE_LOG` | unset | Client: log filter, checked before `RUST_LOG`. Set this first when a client appears to hang — `debug` surfaces the protocol-layer tracing that is otherwise invisible. |
+| `TAKEWHALE_LOG_FORMAT` | `full` (server), `pretty` (CLI) | Log **output format**, both binaries: `full`, `pretty`, `compact`, `json`. Overrides `log_format` in `takewhale-server.toml`; the CLI's `--log-format` flag wins over it. An unrecognised value is a hard error, not a silent fallback. Distinct from the filter above. |
 
 The full performance/tuning catalog (chunking, compression, upload/download concurrency, pack workers, retry/backoff, timeouts, etc.) lives in [`env-knobs.md`](env-knobs.md) and [`book/src/reference/environment.md`](book/src/reference/environment.md) — this table covers only the operational (auth/bind/metrics/locking/signing) set, not the performance-tuning knobs.
 

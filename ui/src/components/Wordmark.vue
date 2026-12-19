@@ -6,7 +6,7 @@ withDefaults(defineProps<{ height?: number }>(), { height: 32 })
 </script>
 
 <template>
-  <span class="wordmark" role="img" aria-label="MediaGit">
+  <span class="wordmark" role="img" aria-label="Takewhale">
     <img class="on-light" :src="light" alt="" :height="height" />
     <img class="on-dark" :src="dark" alt="" :height="height" />
   </span>

@@ -1,6 +1,6 @@
 # Compression Strategy
 
-MediaGit employs intelligent compression based on file type and size to minimize storage while maintaining performance.
+Takewhale employs intelligent compression based on file type and size to minimize storage while maintaining performance.
 
 ## Algorithms
 
@@ -18,14 +18,14 @@ MediaGit employs intelligent compression based on file type and size to minimize
 - **Use**: Git-compatible object encoding (internal git-format compat objects only)
 
 ### delta (Zstd Dictionary Delta Encoding)
-- **Algorithm**: Zstd dictionary compression (chunk-level delta via `mediagit-versioning`), applied by the ODB on top of the base algorithm above — not a member of the `CompressionAlgorithm` enum itself
+- **Algorithm**: Zstd dictionary compression (chunk-level delta via `takewhale-versioning`), applied by the ODB on top of the base algorithm above — not a member of the `CompressionAlgorithm` enum itself
 - **How**: Base chunk serves as a raw zstd dictionary (level 19) to compress target chunk
 - **Ratio**: 33–83% reduction for updated files (type-dependent; validated March 2026)
 - **Use**: Large files with incremental changes
 
 ## Algorithm Selection
 
-Selection is driven by detected object type (`CompressionStrategy::for_object_type` in `mediagit-compression`), not by file extension directly:
+Selection is driven by detected object type (`CompressionStrategy::for_object_type` in `takewhale-compression`), not by file extension directly:
 
 ```rust
 fn select_strategy(obj_type: ObjectType) -> CompressionStrategy {
@@ -61,8 +61,8 @@ brotli 11) — as shown in [Algorithm Selection](#algorithm-selection)
 above. Best is 19, not 22: zstd's "ultra" levels 20-22 need ~1 GB per
 compression context and OOM'd a deep-test FLAC add under parallel staging on a
 16 GB machine (measured 2026-07-07), for under 0.5% extra ratio on media data
-(`crates/mediagit-compression/src/lib.rs:126-135`). There is no config knob that changes this: `[compression]` in
-`.mediagit/config.toml` is written by `mediagit init` for reference only and
+(`crates/takewhale-compression/src/lib.rs:126-135`). There is no config knob that changes this: `[compression]` in
+`.takewhale/config.toml` is written by `takewhale init` for reference only and
 is **not read at runtime** (see [Configuration Reference](../reference/config.md#compression--compression-settings-informational)).
 
 ### Fast (Level 1)

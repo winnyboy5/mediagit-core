@@ -82,7 +82,7 @@ export const useChangesStore = defineStore('changes', () => {
   const repo = useRepoStore()
   const ops = useOpsStore()
 
-  const mode = ref<ViewMode>(load<ViewMode>('mg.changes.mode', 'tree'))
+  const mode = ref<ViewMode>(load<ViewMode>('tw.changes.mode', 'tree'))
   const collapsed = ref<ReadonlySet<string>>(new Set())
   const selected = shallowRef<ReadonlySet<string>>(new Set())
   const anchor = ref<string | null>(null)
@@ -96,7 +96,7 @@ export const useChangesStore = defineStore('changes', () => {
   const preview = ref<string | null>(null)
   const error = ref<ApiError | null>(null)
 
-  watch(mode, (m) => save('mg.changes.mode', m))
+  watch(mode, (m) => save('tw.changes.mode', m))
 
   const stopped = computed(() => stoppedOperation(repo.status))
   const entries = computed(() => entriesOf(repo.status))

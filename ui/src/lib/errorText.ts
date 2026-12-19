@@ -49,12 +49,12 @@ const TABLE: Record<string, Entry> = {
   invalid_args: { text: 'Those options do not fit together. Change them and try again.', retry: false, own: true },
   invalid_argument: { text: 'The app refused something you entered. Check it and try again.', retry: false, own: true },
   keychain_unavailable: { text: 'This computer’s password store is not available. Unlock it, then try again.', retry: true },
-  json_unsupported: { text: 'The app cannot run that command. Update MediaGit so the app and its core match.', retry: false },
-  internal: { text: 'MediaGit hit an unexpected problem. Try again; if it keeps happening, send the details to support.', retry: true },
-  cli_not_found: { text: 'MediaGit could not find its core files next to the app. Reinstall MediaGit to restore it.', retry: true },
-  contract_mismatch: { text: 'This app and the MediaGit core were built for different versions. Reinstall MediaGit so they match.', retry: true },
-  spawn_failed: { text: 'MediaGit could not start its core. Restart the app; if it keeps happening, reinstall MediaGit.', retry: true },
-  protocol: { text: 'The app and the MediaGit core did not understand each other. Restart the app and try again.', retry: true },
+  json_unsupported: { text: 'The app cannot run that command. Update Takewhale so the app and its core match.', retry: false },
+  internal: { text: 'Takewhale hit an unexpected problem. Try again; if it keeps happening, send the details to support.', retry: true },
+  cli_not_found: { text: 'Takewhale could not find its core files next to the app. Reinstall Takewhale to restore it.', retry: true },
+  contract_mismatch: { text: 'This app and the Takewhale core were built for different versions. Reinstall Takewhale so they match.', retry: true },
+  spawn_failed: { text: 'Takewhale could not start its core. Restart the app; if it keeps happening, reinstall Takewhale.', retry: true },
+  protocol: { text: 'The app and the Takewhale core did not understand each other. Restart the app and try again.', retry: true },
   start_failed: { text: 'The server could not start. Open Details to see why.', retry: true, own: true },
   setup_failed: { text: 'Setup did not finish. Check what you entered and try again.', retry: true, own: true },
   limit: { text: `You already have ${LOCAL_SERVER_LIMIT} local servers, the most this app makes. Remove one to make room.`, retry: false },
@@ -62,8 +62,8 @@ const TABLE: Record<string, Entry> = {
   port_taken: { text: 'Another server in your list uses that port. Choose another port.', retry: false },
   already_listed: { text: 'That folder, or a data folder in its config, is already used by a server in the list.', retry: false },
   name_taken: { text: 'Another server already has that name. Pick a different name.', retry: false },
-  not_server_folder: { text: 'That folder does not hold a MediaGit server. Pick the folder that has mediagit-server.toml in it.', retry: false },
-  unsafe_folder: { text: 'MediaGit will not use that folder. Pick one that is not inside a repository, not your app data and not a shortcut.', retry: false },
+  not_server_folder: { text: 'That folder does not hold a Takewhale server. Pick the folder that has takewhale-server.toml in it.', retry: false },
+  unsafe_folder: { text: 'Takewhale will not use that folder. Pick one that is not inside a repository, not your app data and not a shortcut.', retry: false },
   running: { text: 'This server is running. Stop it first, then try again.', retry: false },
   not_found: { text: 'That server is not in the list any more. Close this and look again.', retry: false },
   list_unreadable: { text: 'The list of local servers could not be read. Restart the app; if it keeps happening, send the details to support.', retry: true },
@@ -78,9 +78,9 @@ function looksPlain(m: string): boolean {
   return true
 }
 
-// The CLI adds "(mediagit auth login <server>)" style hints; the app has its own buttons.
+// The CLI adds "(takewhale auth login <server>)" style hints; the app has its own buttons.
 function tidy(m: string, period = false): string {
-  let t = m.replace(/^invalid argument: /i, '').replace(/\s*\(mediagit [^)]*\)/g, '').trim()
+  let t = m.replace(/^invalid argument: /i, '').replace(/\s*\(takewhale [^)]*\)/g, '').trim()
   if (period && /[A-Za-z0-9)]$/.test(t)) t += '.'
   return t
 }

@@ -7,7 +7,7 @@ import { openSection } from './nav'
 // Output: ui/.impeccable/review/w1-<view>-<state>-<w>-<theme>.png
 test.skip(!process.env.SHOTS, 'screenshots only on demand')
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.lock.owner': JSON.stringify('Mira Okafor') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.lock.owner': JSON.stringify('Mira Okafor') }
 const SIZES = [
   { w: 1440, h: 900 },
   { w: 1024, h: 700 },

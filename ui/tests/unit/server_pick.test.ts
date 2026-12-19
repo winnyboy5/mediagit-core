@@ -59,7 +59,7 @@ describe('default server', () => {
     api.serverLocalAdopt.mockResolvedValue(status())
     await s.adopt('/f', 'Studio', true)
     expect(s.defaultServer).toBe('local:a1')
-    expect(JSON.parse(localStorage.getItem('mg.defaultServer')!)).toBe('local:a1')
+    expect(JSON.parse(localStorage.getItem('tw.defaultServer')!)).toBe('local:a1')
     expect(s.addServer('https://b.example', false)).toBe(true)
     expect(s.defaultServer).toBe('local:a1')
     s.setDefault('https://b.example')
@@ -83,9 +83,9 @@ describe('default server', () => {
     await s.select('local:a1')
     await s.remove(false, '')
     expect(s.defaultServer).toBeNull()
-    expect(localStorage.getItem('mg.defaultServer')).toBe('null')
+    expect(localStorage.getItem('tw.defaultServer')).toBe('null')
     expect(s.removedServers).toEqual([{ name: 'Studio', origin: URL_ }])
-    expect(JSON.parse(localStorage.getItem('mg.removedServers')!)).toEqual([{ name: 'Studio', origin: URL_ }])
+    expect(JSON.parse(localStorage.getItem('tw.removedServers')!)).toEqual([{ name: 'Studio', origin: URL_ }])
   })
 
   it('forgetting an address default clears it', () => {
@@ -188,7 +188,7 @@ describe('before Send / Get latest', () => {
     up(status())
     expect(await p).toEqual({ ok: true })
     expect(s.gating).toBe(false)
-    expect(localStorage.getItem('mg.autoStartLocal')).toBeNull()
+    expect(localStorage.getItem('tw.autoStartLocal')).toBeNull()
   })
 
   it('Cancel runs nothing; the checkbox is kept only with Start', async () => {
@@ -204,7 +204,7 @@ describe('before Send / Get latest', () => {
   })
 
   it('"Start local servers without asking" starts silently', async () => {
-    localStorage.setItem('mg.autoStartLocal', 'true')
+    localStorage.setItem('tw.autoStartLocal', 'true')
     setActivePinia(createPinia())
     api.serverLocalList.mockResolvedValue([status({ state: 'stopped', url: null })])
     api.serverLocalStart.mockResolvedValue(status())
@@ -216,7 +216,7 @@ describe('before Send / Get latest', () => {
   })
 
   it('a start that fails on a busy port stops the sync with the port problem', async () => {
-    localStorage.setItem('mg.autoStartLocal', 'true')
+    localStorage.setItem('tw.autoStartLocal', 'true')
     setActivePinia(createPinia())
     api.serverLocalList.mockResolvedValue([status({ state: 'stopped', url: null })])
     api.serverLocalStart.mockRejectedValue({ code: 'port_in_use', message: 'raw' })
@@ -330,7 +330,7 @@ describe('review fixes', () => {
   it('a busy port names the port, from the message or the failing server', async () => {
     const { toApiError } = await import('@/api')
     expect(toApiError({ code: 'port_in_use', message: 'port 4100 is used by another program' }).message).toBe('Port 4100 is used by another program. Use Change port to pick another one.')
-    localStorage.setItem('mg.autoStartLocal', 'true')
+    localStorage.setItem('tw.autoStartLocal', 'true')
     setActivePinia(createPinia())
     api.serverLocalList.mockResolvedValue([status({ state: 'stopped', url: null, port: 4377 })])
     api.serverLocalStart.mockRejectedValue({ code: 'port_in_use', message: 'raw' })

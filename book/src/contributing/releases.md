@@ -1,6 +1,6 @@
 # Release Process
 
-The MediaGit release process for maintainers. Releases are driven by GitHub Actions.
+The Takewhale release process for maintainers. Releases are driven by GitHub Actions.
 
 ## Version Numbering
 
@@ -24,7 +24,7 @@ sed -i 's/^version = ".*"/version = "0.3.0-rc.5"/' Cargo.toml
 cargo generate-lockfile
 
 # 5. Verify the build
-cargo build --release --bin mediagit --bin mediagit-server
+cargo build --release --bin takewhale --bin takewhale-server
 
 # 6. Run full test suite
 cargo test --workspace --all-features
@@ -69,7 +69,7 @@ Determines the version from the tag, sets `is-prerelease` flag.
 | `aarch64-apple-darwin` | macOS Apple Silicon | `cargo` |
 | `x86_64-pc-windows-msvc` | Windows x64 | `cargo` |
 
-Both `mediagit` and `mediagit-server` binaries are built and archived.
+Both `takewhale` and `takewhale-server` binaries are built and archived.
 
 > **Note**: Windows ARM64 (`aarch64-pc-windows-msvc`) is not released — `cross-rs` does not support Windows targets. Windows ARM64 users should build from source.
 
@@ -90,15 +90,15 @@ crates.io. The job as written, for when it is re-enabled, would publish all
 (`is-prerelease == false`):
 
 **Publish order** (respects internal dependency tiers):
-1. Tier 0: `mediagit-config`, `mediagit-security`, `mediagit-observability`, `mediagit-compression`, `mediagit-storage`, `mediagit-media`
-2. Tier 1: `mediagit-versioning`, `mediagit-metrics`
-3. Tier 2: `mediagit-protocol`
-4. Tier 3: `mediagit-server`, `mediagit-cli`
+1. Tier 0: `takewhale-config`, `takewhale-security`, `takewhale-observability`, `takewhale-compression`, `takewhale-storage`, `takewhale-media`
+2. Tier 1: `takewhale-versioning`, `takewhale-metrics`
+3. Tier 2: `takewhale-protocol`
+4. Tier 3: `takewhale-server`, `takewhale-cli`
 
 The publish step uses retry logic (3 attempts, 60s between) and 30s delays between crates for crates.io index propagation.
 
 ### 6. docker
-Builds and pushes multi-arch Docker images to GHCR (`ghcr.io/winnyboy5/mediagit-core`).
+Builds and pushes multi-arch Docker images to GHCR (`ghcr.io/winnyboy5/takewhale-core`).
 Tags: `latest` (stable only), semver `X.Y.Z`, `X.Y`, `X`.
 
 ## Required Secrets
@@ -122,10 +122,10 @@ The dry run builds all binaries and creates a pre-release with tag `dry-run`. No
 
 After a successful release:
 
-1. Verify [GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases) has all assets
-2. (Skip while `publish-crates` stays disabled — see above) Verify crates on [crates.io](https://crates.io/crates/mediagit-cli)
-3. Verify Docker image: `docker pull ghcr.io/winnyboy5/mediagit-core:latest`
-4. Update the [documentation site](https://winnyboy5.github.io/mediagit-core) if needed
+1. Verify [GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases) has all assets
+2. (Skip while `publish-crates` stays disabled — see above) Verify crates on [crates.io](https://crates.io/crates/takewhale-cli)
+3. Verify Docker image: `docker pull ghcr.io/winnyboy5/takewhale-core:latest`
+4. Update the [documentation site](https://winnyboy5.github.io/takewhale-core) if needed
 5. Announce on Discord/community channels
 
 ## Hotfix Releases

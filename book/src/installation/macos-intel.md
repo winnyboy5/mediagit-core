@@ -1,12 +1,12 @@
 # macOS Intel Installation
 
-MediaGit-Core provides native binaries optimized for Intel-based Macs.
+Takewhale-Core provides native binaries optimized for Intel-based Macs.
 
 ## Quick Install
 
 ```bash
-# Not published: there is no mediagit/tap. Use the install script instead:
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+# Not published: there is no takewhale/tap. Use the install script instead:
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 ## Alternative Installation Methods
@@ -15,17 +15,17 @@ curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/instal
 
 ```bash
 # Download latest Intel binary
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-macos.tar.gz \
+curl -fsSL https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-macos.tar.gz \
   | sudo tar xz -C /usr/local/bin
 
 # Verify
-mediagit --version
+takewhale --version
 ```
 
 ### Using Installation Script
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 ## macOS Gatekeeper Approval
@@ -34,7 +34,7 @@ First run may require security approval:
 
 ```bash
 # If you see "cannot be opened because the developer cannot be verified"
-xattr -d com.apple.quarantine /usr/local/bin/mediagit
+xattr -d com.apple.quarantine /usr/local/bin/takewhale
 
 # Or approve via System Preferences
 # System Preferences → Security & Privacy → General → "Allow Anyway"
@@ -42,7 +42,7 @@ xattr -d com.apple.quarantine /usr/local/bin/mediagit
 
 ## Desktop App
 
-The `.dmg` does not touch your PATH. Choose **Add mediagit to PATH** in the app's Settings (after moving the app to `/Applications`) to link `/usr/local/bin/mediagit` (macOS asks for an administrator password). See [Desktop App](../guides/desktop-app.md#installing).
+The `.dmg` does not touch your PATH. Choose **Add takewhale to PATH** in the app's Settings (after moving the app to `/Applications`) to link `/usr/local/bin/takewhale` (macOS asks for an administrator password). See [Desktop App](../guides/desktop-app.md#installing).
 
 ## Post-Installation Setup
 
@@ -51,14 +51,14 @@ The `.dmg` does not touch your PATH. Choose **Add mediagit to PATH** in the app'
 #### Zsh (default on macOS 10.15+)
 
 ```bash
-mediagit completions zsh > /usr/local/share/zsh/site-functions/_mediagit
+takewhale completions zsh > /usr/local/share/zsh/site-functions/_takewhale
 ```
 
 #### Bash
 
 ```bash
 brew install bash-completion
-mediagit completions bash > /usr/local/etc/bash_completion.d/mediagit
+takewhale completions bash > /usr/local/etc/bash_completion.d/takewhale
 ```
 
 ### Environment Variables
@@ -68,7 +68,7 @@ Add to `~/.zshrc`:
 ```bash
 
 # Optional: Enable debug logging
-export MEDIAGIT_LOG=info
+export TAKEWHALE_LOG=info
 ```
 
 ## System Requirements
@@ -89,31 +89,31 @@ xcode-select --install
 
 ```bash
 # Check version
-mediagit --version
+takewhale --version
 
 # Verify a repository's integrity (run inside a repo)
-mediagit fsck --full
+takewhale fsck --full
 
 # Create test repo
-mkdir ~/test-mediagit
-cd ~/test-mediagit
-mediagit init
+mkdir ~/test-takewhale
+cd ~/test-takewhale
+takewhale init
 ```
 
 Expected output:
 ```
-mediagit-core 0.3.0-rc.5
+takewhale-core 0.3.0-rc.5
 ✓ All checks passed
-✓ Initialized empty MediaGit repository in .mediagit/
+✓ Initialized empty Takewhale repository in .takewhale/
 ```
 
 ## Troubleshooting
 
-### "mediagit" cannot be opened
+### "takewhale" cannot be opened
 
 ```bash
 # Remove quarantine attribute
-xattr -d com.apple.quarantine /usr/local/bin/mediagit
+xattr -d com.apple.quarantine /usr/local/bin/takewhale
 
 # If that doesn't work, explicitly allow in System Preferences
 open "x-apple.systempreferences:com.apple.preference.security"
@@ -123,7 +123,7 @@ open "x-apple.systempreferences:com.apple.preference.security"
 
 ```bash
 # Check if binary exists
-which mediagit
+which takewhale
 
 # If not found, check PATH
 echo $PATH
@@ -147,7 +147,7 @@ echo 'export PATH="/usr/local/bin:$PATH"' >> ~/.zshrc
 sudo chown -R $(whoami) /usr/local/bin /usr/local/lib /usr/local/share
 
 # Retry installation
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 ## Updating
@@ -155,7 +155,7 @@ curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/instal
 ### Manual Update
 
 ```bash
-curl -fsSL https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-x86_64-macos.tar.gz \
+curl -fsSL https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-x86_64-macos.tar.gz \
   | sudo tar xz -C /usr/local/bin
 ```
 
@@ -166,12 +166,12 @@ There is no Homebrew tap (see above), so uninstalling is manual:
 ### Manual Uninstall
 
 ```bash
-sudo rm /usr/local/bin/mediagit
-rm -rf ~/.mediagit
+sudo rm /usr/local/bin/takewhale
+rm -rf ~/.takewhale
 ```
 
 ## Next Steps
 
 - [Quickstart Guide](../quickstart.md) - Get started in 5 minutes
-- [Configuration](../configuration.md) - Customize MediaGit
+- [Configuration](../configuration.md) - Customize Takewhale
 - [CLI Reference](../cli/README.md) - Learn all commands

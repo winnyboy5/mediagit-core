@@ -74,7 +74,7 @@ beforeEach(() => {
 
 describe('originOf', () => {
   it('keeps http(s) origins and drops paths and junk', () => {
-    expect(originOf('https://mediagit.studio.example/hero-film')).toBe('https://mediagit.studio.example')
+    expect(originOf('https://takewhale.studio.example/hero-film')).toBe('https://takewhale.studio.example')
     expect(originOf('http://10.0.0.5:3000/x/y')).toBe('http://10.0.0.5:3000')
     expect(originOf('/repos/local')).toBeNull()
     expect(originOf('ssh://host/x')).toBeNull()
@@ -93,7 +93,7 @@ describe('targets', () => {
     expect(s.addServer('https://b.example/whatever')).toBe(true)
     expect(s.addServer('https://a.example')).toBe(true)
     expect(s.targets.map((t) => t.id)).toEqual(['local:a1', NEW, 'https://a.example', 'https://b.example'])
-    expect(JSON.parse(localStorage.getItem('mg.servers')!)).toEqual(['https://b.example'])
+    expect(JSON.parse(localStorage.getItem('tw.servers')!)).toEqual(['https://b.example'])
     expect(s.addServer('not a url')).toBe(false)
   })
 
@@ -375,7 +375,7 @@ describe('several local servers (T11)', () => {
   })
 
   it('a stale saved target (the old single "local") lands on the first local server', async () => {
-    localStorage.setItem('mg.server.target', JSON.stringify('local'))
+    localStorage.setItem('tw.server.target', JSON.stringify('local'))
     api.serverLocalList.mockResolvedValue([second(), status()])
     const s = useServerStore()
     await s.init()
@@ -384,7 +384,7 @@ describe('several local servers (T11)', () => {
   })
 
   it('an empty list lands on the always-present "New local server" entry and talks to nothing', async () => {
-    localStorage.setItem('mg.server.target', JSON.stringify('local'))
+    localStorage.setItem('tw.server.target', JSON.stringify('local'))
     api.serverLocalList.mockResolvedValue([])
     const s = useServerStore()
     await s.init()
@@ -405,8 +405,8 @@ describe('several local servers (T11)', () => {
   })
 
   it('a remote address that is one of our own servers is that server, not a second entry', async () => {
-    localStorage.setItem('mg.server.target', JSON.stringify('http://127.0.0.1:4101'))
-    localStorage.setItem('mg.servers', JSON.stringify(['http://127.0.0.1:4100']))
+    localStorage.setItem('tw.server.target', JSON.stringify('http://127.0.0.1:4101'))
+    localStorage.setItem('tw.servers', JSON.stringify(['http://127.0.0.1:4100']))
     api.serverLocalList.mockResolvedValue([status(), second({ state: 'stopped', url: null, pid: null })])
     const s = useServerStore()
     await s.init()
@@ -431,7 +431,7 @@ describe('several local servers (T11)', () => {
     api.serverLocalList.mockResolvedValue([])
     const s = useServerStore()
     await s.init()
-    api.serverLocalAdopt.mockRejectedValueOnce({ code: 'not_server_folder', message: 'no mediagit-server.toml' })
+    api.serverLocalAdopt.mockRejectedValueOnce({ code: 'not_server_folder', message: 'no takewhale-server.toml' })
     expect(await s.adopt('/x', 'X')).toBe(false)
     expect(s.actionError?.code).toBe('not_server_folder')
     api.serverLocalAdopt.mockResolvedValueOnce(second())
@@ -470,14 +470,14 @@ describe('several local servers (T11)', () => {
   })
 
   it('remove also forgets the saved address, so it does not come back as a remote entry', async () => {
-    localStorage.setItem('mg.servers', JSON.stringify([URL_, 'https://a.example']))
+    localStorage.setItem('tw.servers', JSON.stringify([URL_, 'https://a.example']))
     api.serverLocalList.mockResolvedValue([status({ state: 'stopped' }), second({ state: 'stopped', pid: null })])
     api.authRun.mockResolvedValue({})
     const s = useServerStore()
     await s.init()
     api.serverLocalRemove.mockResolvedValue({ deleted: false, kept: [], outside: [] })
     await s.remove(false, '')
-    expect(JSON.parse(localStorage.getItem('mg.servers')!)).toEqual(['https://a.example'])
+    expect(JSON.parse(localStorage.getItem('tw.servers')!)).toEqual(['https://a.example'])
     expect(s.targets.map((t) => t.id)).toEqual(['local:b2', NEW, 'https://a.example'])
   })
 
@@ -496,7 +496,7 @@ describe('several local servers (T11)', () => {
   it('reposUsing: only known repositories with a remote on that address', async () => {
     const repo = (await import('@/stores/repo')).useRepoStore()
     repo.path = '/repos/hero'
-    localStorage.setItem('mg.recent', JSON.stringify([{ path: '/repos/trailer', name: 'trailer', openedAt: 1 }, { path: '/repos/other', name: 'other', openedAt: 1 }]))
+    localStorage.setItem('tw.recent', JSON.stringify([{ path: '/repos/trailer', name: 'trailer', openedAt: 1 }, { path: '/repos/other', name: 'other', openedAt: 1 }]))
     api.remoteList.mockImplementation(async (p: string) => ({ remotes: [{ name: 'origin', url: p === '/repos/other' ? 'https://x.example/o' : `${URL_}/${p.split('/').pop()}` }] }))
     const s = useServerStore()
     expect((await s.reposUsing(URL_)).sort()).toEqual(['/repos/hero', '/repos/trailer'])

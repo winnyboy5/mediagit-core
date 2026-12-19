@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const withRecent = { 'mg.recent': RECENT }
+const withRecent = { 'tw.recent': RECENT }
 
 test.describe('Welcome', () => {
   test('renders actions, recent list and footer without app chrome; no axe violations', async ({ page }) => {
@@ -11,7 +11,7 @@ test.describe('Welcome', () => {
     await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible()
     for (const n of [/Open folder/, /Clone/, /New repository/]) await expect(page.getByRole('button', { name: n })).toBeVisible()
     await expect(page.getByTestId('recent-list').getByRole('listitem')).toHaveCount(2)
-    await expect(page.getByText('mediagit 0.7.0')).toBeVisible()
+    await expect(page.getByText('takewhale 0.7.0')).toBeVisible()
     await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0)
     await expectNoAxeViolations(page)
   })
@@ -58,7 +58,7 @@ test.describe('Welcome', () => {
     await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible()
     await page.keyboard.press('Control+o')
     const alert = page.getByRole('alert')
-    await expect(alert).toContainText('Not a MediaGit repository')
+    await expect(alert).toContainText('Not a Takewhale repository')
     await expect(alert).not.toContainText('error')
     await expect(page).toHaveURL(/#\/welcome$/)
     await expectNoAxeViolations(page)
@@ -211,7 +211,7 @@ test.describe('Clone dialog', () => {
 test('with a repository open, the repo menu opens the clone dialog in place', async ({ page }) => {
   await mockIpc(page, {
     commands: healthy({ branch_list: fixture('branches') }),
-    storage: { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT },
+    storage: { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT },
   })
   await page.goto('/#/changes', { waitUntil: 'domcontentloaded' })
   await page.getByTestId('repo-switcher').click()

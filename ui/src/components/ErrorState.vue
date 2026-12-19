@@ -39,7 +39,7 @@ ${view.value.details}`)
 const noRemote = computed(() => /no remote|remote .*(not (found|configured|set))|no such remote/i.test(raw.value))
 const action = computed(() => errorAction(noRemote.value && props.code === 'error' ? 'remote_missing' : props.code, () => emit('retry')))
 // Retrying cannot fix a missing repo or a refusal; the table decides the rest.
-const canRetry = computed(() => view.value.retry && !action.value && !/not a mediagit repository|protected|refused/i.test(raw.value))
+const canRetry = computed(() => view.value.retry && !action.value && !/not a takewhale repository|protected|refused/i.test(raw.value))
 </script>
 
 <template>

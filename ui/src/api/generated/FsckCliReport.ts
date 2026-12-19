@@ -11,6 +11,10 @@ export type FsckCliReport = {
  */
 healthy: boolean, objects_checked: number, refs_checked: number, corrupted_objects: number, broken_refs: number, missing_objects: number, dangling_objects: number, 
 /**
+ * Large files a partial clone has not downloaded yet (#154).
+ */
+promised_objects: number, 
+/**
  * `--repair`: issues actually repaired (`--dry-run`: that would be).
  */
 repaired: number | null, 
@@ -19,7 +23,7 @@ repaired: number | null,
  */
 restored: number | null, 
 /**
- * `--repair`: damaged objects moved to `.mediagit/quarantine`.
+ * `--repair`: damaged objects moved to `.takewhale/quarantine`.
  */
 quarantined: number | null, 
 /**
@@ -35,7 +39,7 @@ unrestorable_files: Array<string>,
  */
 repair_errors: Array<string>, 
 /**
- * Damaged copies held in `.mediagit/quarantine`.
+ * Damaged copies held in `.takewhale/quarantine`.
  */
 quarantine_count: number, 
 /**

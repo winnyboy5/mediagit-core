@@ -110,7 +110,7 @@ function askRevoke(key: { id: string; name: string }) {
     </template>
   </Dialog>
 
-  <Dialog v-model:open="showKey" :dismissable="false" title="Copy your new key" description="This is the only time it is shown. MediaGit does not keep it. Store it somewhere safe, like a password manager.">
+  <Dialog v-model:open="showKey" :dismissable="false" title="Copy your new key" description="This is the only time it is shown. Takewhale does not keep it. Store it somewhere safe, like a password manager.">
     <div class="secret" data-testid="new-key-value"><code class="mono">{{ server.newKey?.key }}</code></div>
     <div class="row"><Button @click="copy"><Copy :size="16" aria-hidden="true" /> {{ copied ? 'Copied' : 'Copy key' }}</Button></div>
     <Checkbox v-model="saved" label="I saved it" />

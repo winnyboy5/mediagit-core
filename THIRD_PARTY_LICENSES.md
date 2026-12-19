@@ -1,15 +1,15 @@
 # Third-Party Licenses
 
-MediaGit itself is licensed under the [Business Source License 1.1](LICENSE).
-This file covers the third-party crates MediaGit depends on, which are licensed
+Takewhale itself is licensed under the [Business Source License 1.1](LICENSE).
+This file covers the third-party crates Takewhale depends on, which are licensed
 separately by their respective copyright holders and remain under their own terms.
 
 Two obligations make this file mandatory rather than courteous:
 
 - **MPL-2.0 (file-level copyleft).** The `symphonia*` audio family and `mp4parse`
-  ship inside the `mediagit` binary via `mediagit-media`. Those files remain under
+  ship inside the `takewhale` binary via `takewhale-media`. Those files remain under
   MPL-2.0 and their source must remain available. MPL-2.0 does not extend to
-  MediaGit's own code.
+  Takewhale's own code.
 - **Apache-2.0 / BSD / MIT attribution.** These require copyright and permission
   notices to be preserved in redistributions.
 

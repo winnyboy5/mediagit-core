@@ -4,7 +4,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT, showHandler } from './ipc-
 
 // W4b design-review fixes: plain-words hints, danger grouping, live counts, dirty settings.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const PUSHED = { remote: 'origin', result: 'pushed', ref_updates: [], skipped_up_to_date: 0, bytes_uploaded: 0, objects_sent: 0 }
 
 async function open(page: Page, route: string, heading: string, commands: Record<string, unknown> = {}) {
@@ -111,8 +111,8 @@ test.describe('Settings: plain labels and unsaved changes', () => {
     const cfg = page.getByTestId('config')
     await expect(cfg.getByLabel('Files sent at once')).toBeVisible()
     const row = cfg.locator('[data-key="performance.upload_concurrency"]')
-    await expect(row.locator('.note')).not.toContainText('MEDIAGIT_')
-    await expect(row.locator('.key')).toContainText('MEDIAGIT_UPLOAD_CONCURRENCY')
+    await expect(row.locator('.note')).not.toContainText('TAKEWHALE_')
+    await expect(row.locator('.key')).toContainText('TAKEWHALE_UPLOAD_CONCURRENCY')
     await expect(row).not.toContainText('Not saved')
     await row.getByLabel('Files sent at once').fill('3')
     await expect(row).toContainText('Not saved')

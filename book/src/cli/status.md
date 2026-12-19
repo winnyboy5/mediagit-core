@@ -1,11 +1,11 @@
-# mediagit status
+# takewhale status
 
 Display the working tree status.
 
 ## Synopsis
 
 ```bash
-mediagit status [OPTIONS]
+takewhale status [OPTIONS]
 ```
 
 ## Description
@@ -25,13 +25,13 @@ upstream's remote-tracking ref has never been fetched, the upstream name is show
 than fetching to find out.
 
 To find modified files, `status` compares each tracked file's content hash with the committed one. It keeps
-a local stat cache (`.mediagit/stat-cache`) of each file's size, modification time, file id, change time and
+a local stat cache (`.takewhale/stat-cache`) of each file's size, modification time, file id, change time and
 hash, and re-reads a file only when one of those changed, so a repeat `status` on a large media tree reads
 almost nothing. A file modified less than 2 seconds before it was last cached is always re-read, so a file changed within 2 seconds of a command is hashed again on the next run. Set
-`MEDIAGIT_STAT_CACHE=0` to re-hash every file; on Windows, an in-place rewrite that keeps both size and
+`TAKEWHALE_STAT_CACHE=0` to re-hash every file; on Windows, an in-place rewrite that keeps both size and
 modification time is the known case the cache cannot see (the same limit as Git).
 
-Limits of the cache: FAT and exFAT drives keep no change time, so the cache has one less check there. On a network drive whose server clock is 2 seconds or more behind yours, the cache may trust an out-of-date entry (Git's "racy" rule has the same gap). Set `MEDIAGIT_STAT_CACHE=0` if you work on such a drive.
+Limits of the cache: FAT and exFAT drives keep no change time, so the cache has one less check there. On a network drive whose server clock is 2 seconds or more behind yours, the cache may trust an out-of-date entry (Git's "racy" rule has the same gap). Set `TAKEWHALE_STAT_CACHE=0` if you work on such a drive.
 
 ## Options
 
@@ -43,7 +43,7 @@ Show only tracked-file sections (staged / modified / deleted). Passing neither `
 Show only the untracked-files section. See `--tracked` above for the combination rule.
 
 ### `--ignored`
-Show files excluded by `.mediagitignore` in an "Ignored files:" section. Ignored files are always
+Show files excluded by `.takewhaleignore` in an "Ignored files:" section. Ignored files are always
 hidden from the "Untracked files:" list; this flag makes them visible instead.
 
 ### `-s, --short`
@@ -72,32 +72,32 @@ headers, and progress output. See [JSON Output](#json-output) below for the sche
 
 ### `--color <WHEN>`
 Colored output: `always`, `auto`, or `never`. Default: `auto`. Global option, shared by every
-`mediagit` subcommand.
+`takewhale` subcommand.
 
 ### `-C, --repository <PATH>`
 Run as if `status` was started in `<PATH>` instead of the current directory. Global option, shared
-by every `mediagit` subcommand.
+by every `takewhale` subcommand.
 
 ### `-h, --help`
 Print help for `status` and exit.
 
 ### `-V, --version`
-Print the `mediagit` version and exit.
+Print the `takewhale` version and exit.
 
 ## Long Format Output
 
 ```
 Changes to be committed:
-  (use "mediagit reset <file>..." to unstage)
+  (use "takewhale reset <file>..." to unstage)
   new file:   project_video.mp4
 
 Changes not staged for commit:
-  (use "mediagit add <file>..." to update what will be committed)
+  (use "takewhale add <file>..." to update what will be committed)
   modified:   README.md
   deleted:    old_notes.txt
 
 Untracked files:
-  (use "mediagit add <file>..." to include in what will be committed)
+  (use "takewhale add <file>..." to include in what will be committed)
   draft_design.psd
 
 1 staged, 1 modified, 1 deleted, 1 untracked
@@ -129,27 +129,27 @@ With `-b`, the branch line reflects upstream state when the current branch has o
 
 ```bash
 # No upstream configured — header unchanged
-$ mediagit status -b
+$ takewhale status -b
 On branch: main
 
 # Upstream configured, tracking ref never fetched locally — name only, no counts
-$ mediagit status -b
+$ takewhale status -b
 On branch: main — origin/main
 
 # Ahead only
-$ mediagit status -b
+$ takewhale status -b
 On branch: main — origin/main: ahead 2
 
 # Behind only
-$ mediagit status -b
+$ takewhale status -b
 On branch: main — origin/main: behind 1
 
 # Diverged
-$ mediagit status -b
+$ takewhale status -b
 On branch: main — origin/main: ahead 2, behind 1
 
 # Detached HEAD
-$ mediagit status -b
+$ takewhale status -b
 HEAD detached at a3c8f9d1...
 ```
 
@@ -202,7 +202,7 @@ Notes:
 - `branch.upstream` is `null` when the branch has no configured upstream.
 - `upstream.ahead`/`upstream.behind` are `null` (not `0`) when the remote-tracking ref has never been
   fetched locally — distinguish this from a real 0/0 (in sync).
-- `operation` is `null` unless a merge, rebase, cherry-pick or revert stopped part-way. Then it is `{ "kind": "merge" | "rebase" | "cherry_pick" | "revert", "ours": branch or null, "theirs": commit or null }` (for a revert, `theirs` is the parent of the commit being undone) and `unresolved` lists the paths still waiting for `mediagit add <path>`. `--machine` carries the same fields and prints no hint lines.
+- `operation` is `null` unless a merge, rebase, cherry-pick or revert stopped part-way. Then it is `{ "kind": "merge" | "rebase" | "cherry_pick" | "revert", "ours": branch or null, "theirs": commit or null }` (for a revert, `theirs` is the parent of the commit being undone) and `unresolved` lists the paths still waiting for `takewhale add <path>`. `--machine` carries the same fields and prints no hint lines.
 - `staged[].kind` is `"added"` or `"modified"`.
 - `summary.total_size` is `null` unless `-v/--verbose` was also passed.
 - `ignored` is always populated (regardless of `--ignored`); `--ignored` only affects whether the
@@ -213,17 +213,17 @@ Notes:
 ### Basic status
 
 ```bash
-$ mediagit status
+$ takewhale status
 Changes to be committed:
-  (use "mediagit reset <file>..." to unstage)
+  (use "takewhale reset <file>..." to unstage)
   new file:   project_video.mp4
 
 Changes not staged for commit:
-  (use "mediagit add <file>..." to update what will be committed)
+  (use "takewhale add <file>..." to update what will be committed)
   modified:   README.md
 
 Untracked files:
-  (use "mediagit add <file>..." to include in what will be committed)
+  (use "takewhale add <file>..." to include in what will be committed)
   draft_design.psd
 
 1 staged, 1 modified, 0 deleted, 1 untracked
@@ -232,7 +232,7 @@ Untracked files:
 ### Short format
 
 ```bash
-$ mediagit status --short
+$ takewhale status --short
 A  project_video.mp4
  M README.md
 ?? draft_design.psd
@@ -241,34 +241,34 @@ A  project_video.mp4
 ### Branch header with ahead/behind
 
 ```bash
-$ mediagit status -b
+$ takewhale status -b
 On branch: main — origin/main: ahead 2
 ```
 
 ### JSON
 
 ```bash
-$ mediagit status --json
+$ takewhale status --json
 {"format_version":1,"branch":{"name":"main", ...}, ...}
 ```
 
 ### Show ignored files
 
 ```bash
-$ mediagit status --ignored
+$ takewhale status --ignored
 Untracked files:
-  (use "mediagit add <file>..." to include in what will be committed)
+  (use "takewhale add <file>..." to include in what will be committed)
   new_asset.mp4
 
 Ignored files:
-  (add .mediagitignore negation '!<pattern>' to un-ignore)
+  (add .takewhaleignore negation '!<pattern>' to un-ignore)
   cache.tmp
 ```
 
 ### Machine-readable output
 
 ```bash
-$ mediagit status --porcelain
+$ takewhale status --porcelain
 A  project_video.mp4
  M README.md
 ?? draft_design.psd
@@ -277,22 +277,22 @@ A  project_video.mp4
 ### Clean working tree
 
 ```bash
-$ mediagit status
+$ takewhale status
 Nothing to commit, working tree clean
 ```
 
 ### Detached HEAD
 
 ```bash
-$ mediagit status -b
+$ takewhale status -b
 HEAD detached at a3c8f9d1e2f4b6c8d0a1b2c3d4e5f6a7b8c9d0e1
 Nothing to commit, working tree clean
 ```
 
 ## See Also
 
-- [mediagit add](./add.md) - Add files to the staging area
-- [mediagit commit](./commit.md) - Record changes to the repository
-- [mediagit diff](./diff.md) - Show changes between commits
-- [mediagit branch](./branch.md) - List, create, or delete branches
-- [mediagit fetch](./remote-operations.md) - Update remote-tracking refs (required before ahead/behind reflects the remote's latest state)
+- [takewhale add](./add.md) - Add files to the staging area
+- [takewhale commit](./commit.md) - Record changes to the repository
+- [takewhale diff](./diff.md) - Show changes between commits
+- [takewhale branch](./branch.md) - List, create, or delete branches
+- [takewhale fetch](./remote-operations.md) - Update remote-tracking refs (required before ahead/behind reflects the remote's latest state)

@@ -3,8 +3,8 @@ invented_flags	4
 # 108 -> 4 over the 2026-08-25 docs truth-up.
 # All 4 remaining are FALSE POSITIVES of a per-page lexical gate, verified
 # individually against --help:
-#   bisect/clone/fetch cite `mediagit log --oneline` - real flag on log
-#   reflog cites `mediagit reset --hard`             - real flag on reset
+#   bisect/clone/fetch cite `takewhale log --oneline` - real flag on log
+#   reflog cites `takewhale reset --hard`             - real flag on reset
 # Each is an accurate cross-reference to ANOTHER command. Rewording correct
 # documentation to satisfy a metric would make it worse, so they stay.
 #

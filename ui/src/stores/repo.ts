@@ -5,7 +5,7 @@ import { forget, load, save } from '@/lib/persist'
 import { useRecentStore } from './recent'
 import { useUnlockStore } from './unlock'
 
-const KEY = 'mg.repo'
+const KEY = 'tw.repo'
 
 /** The open repository and its working-copy status. */
 export const useRepoStore = defineStore('repo', () => {

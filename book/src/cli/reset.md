@@ -1,12 +1,12 @@
-# mediagit reset
+# takewhale reset
 
 Reset the current branch to a specified commit.
 
 ## Synopsis
 
 ```bash
-mediagit reset [--soft | --hard] [<COMMIT>]
-mediagit reset <COMMIT> [--] <PATHS>...
+takewhale reset [--soft | --hard] [<COMMIT>]
+takewhale reset <COMMIT> [--] <PATHS>...
 ```
 
 ## Description
@@ -48,49 +48,49 @@ Enable verbose output.
 
 #### `--color <WHEN>`
 Colored output: `always`, `auto`, or `never`. Default: `auto`. Global option, shared by every
-`mediagit` subcommand.
+`takewhale` subcommand.
 
 #### `-C`, `--repository <PATH>`
 Run as if `reset` was started in `<PATH>` instead of the current directory. Global option, shared
-by every `mediagit` subcommand.
+by every `takewhale` subcommand.
 
 #### `-h`, `--help`
 Print help for `reset` and exit.
 
 #### `-V`, `--version`
-Print the `mediagit` version and exit.
+Print the `takewhale` version and exit.
 
 ## Examples
 
 ### Undo last commit, keep changes staged
 
 ```bash
-$ mediagit reset --soft HEAD~1
+$ takewhale reset --soft HEAD~1
 ```
 
 ### Undo last commit, unstage changes (default)
 
 ```bash
-$ mediagit reset HEAD~1
+$ takewhale reset HEAD~1
 ```
 
 ### Discard last commit and all changes
 
 ```bash
-$ mediagit reset --hard HEAD~1
+$ takewhale reset --hard HEAD~1
 ```
 
 ### Reset to a specific commit
 
 ```bash
-$ mediagit reset --hard abc1234def
+$ takewhale reset --hard abc1234def
 HEAD is now at abc1234d Previous stable state
 ```
 
 ### Unstage specific files
 
 ```bash
-$ mediagit reset -- textures/hero.psd
+$ takewhale reset -- textures/hero.psd
 Unstaged: textures/hero.psd
 ```
 
@@ -98,12 +98,12 @@ Unstaged: textures/hero.psd
 
 ```bash
 # Find the lost commit in the reflog
-$ mediagit reflog
+$ takewhale reflog
 HEAD@{0}: reset: moving to HEAD~1
 HEAD@{1}: commit: Add hero texture
 
 # Restore the lost commit
-$ mediagit reset --hard HEAD@{1}
+$ takewhale reset --hard HEAD@{1}
 ```
 
 ## Reset Modes Comparison
@@ -121,6 +121,6 @@ $ mediagit reset --hard HEAD@{1}
 
 ## See Also
 
-- [mediagit revert](./revert.md) - Undo a commit by creating an inverse commit
-- [mediagit reflog](./reflog.md) - Recover from accidental resets
-- [mediagit stash](./stash.md) - Stash changes without committing
+- [takewhale revert](./revert.md) - Undo a commit by creating an inverse commit
+- [takewhale reflog](./reflog.md) - Recover from accidental resets
+- [takewhale stash](./stash.md) - Stash changes without committing

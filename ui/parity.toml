@@ -1,4 +1,4 @@
-# GUI parity contract. crates/mediagit-cli/tests/parity_contract_test.rs fails on any CLI
+# GUI parity contract. crates/takewhale-cli/tests/parity_contract_test.rs fails on any CLI
 # command or argument missing here, and on any entry here the CLI no longer has.
 #
 # [cmd."<path>"]       gui = "<View>"            where the command is surfaced
@@ -53,6 +53,12 @@ gui = "WelcomeView"
 
 [arg."clone --branch"]
 gui = "WelcomeView/more"
+
+[arg."clone --partial"]
+gui = "TODO:WelcomeView"
+
+[arg."clone --sparse"]
+gui = "TODO:WelcomeView"
 
 [cmd."add"]
 gui = "ChangesView"

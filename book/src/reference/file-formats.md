@@ -1,12 +1,12 @@
 # File Formats
 
-Internal file format reference for MediaGit's on-disk data structures.
+Internal file format reference for Takewhale's on-disk data structures.
 
 ## Repository Layout
 
 ```
 <repo-root>/
-└── .mediagit/
+└── .takewhale/
     ├── HEAD              # Current branch or commit pointer
     ├── config.toml       # Repository configuration (TOML)
     ├── objects/          # Content-addressable object database
@@ -26,7 +26,7 @@ Internal file format reference for MediaGit's on-disk data structures.
 
 As of the smart-media-handling M1 milestone, the *storage backend's* physical
 layout (local disk or a cloud bucket, as opposed to the always-local
-`.mediagit/` control plane above) is versioned:
+`.takewhale/` control plane above) is versioned:
 
 ```
 <storage root>/
@@ -52,10 +52,10 @@ repository identity (collision detection):
 
 The repo_id is a random 16-char hex string generated at `init`/`clone` time
 (via `getrandom`). It is checked against the `repo_id` field in the repository's
-`.mediagit/config.toml`. A mismatch indicates namespace collision: two
+`.takewhale/config.toml`. A mismatch indicates namespace collision: two
 independently-created repos computed the same default namespace against one
 shared storage root/bucket. This is a hard error, with a hint to use
-`MEDIAGIT_REPO_NAMESPACE` to disambiguate.
+`TAKEWHALE_REPO_NAMESPACE` to disambiguate.
 
 Every physical path is sharded on the **hash/OID itself** (v1 sharded on the
 key string's own prefix, which collapsed all chunk/chunk-delta traffic into
@@ -64,7 +64,7 @@ storage root or bucket safely host multiple repositories; `layout_version`
 in `config.toml` mirrors the `LAYOUT` marker. Both are checked on every
 open: a missing marker on a fresh/empty store is written automatically; a
 version mismatch, or a missing marker alongside pre-existing data, is a
-hard error (MediaGit is beta and does not migrate layouts — re-init or
+hard error (Takewhale is beta and does not migrate layouts — re-init or
 re-clone). The **logical** key space (`chunks/<hash>`, `manifests/<hash>`,
 bare OIDs, ...) is unchanged by layout v2 — only the physical path mapping
 changed.
@@ -109,7 +109,7 @@ See [`CompressionStrategy::for_object_type`](../architecture/compression.md) for
 Large files are split into content-addressable chunks. The mapping of file → ordered list of chunks is stored as a `ChunkManifest`, on disk as an envelope — `MAGIC ("MGCM", 4 bytes) | VERSION (1 byte) | postcard body` — rather than a bare [postcard](https://docs.rs/postcard) payload, so a future format change can be detected before postcard (non-self-describing) attempts to parse it:
 
 ```
-.mediagit/manifests/<content-hash>.bin
+.takewhale/manifests/<content-hash>.bin
 ```
 
 The manifest contains:
@@ -123,7 +123,7 @@ The manifest contains:
 - `total_size` — total size of the reconstructed object
 - `filename` — original filename, optional (used for type detection, not a full path)
 
-Whether a given chunk is stored full or as a delta is not recorded in the manifest itself — deltas live as separate sidecar objects keyed by chunk hash (`chunk-deltas/<hash>[.meta]`, see [Storage Layout v2](#storage-layout-v2-namespace--true-hash-fanout) above). Chunk deltas are zstd-dictionary deltas (magic `ZD`). Tensor deltas (experimental, opt-in with `MEDIAGIT_TENSOR_DELTA=1`, since v0.6.0-rc.1) use a second delta format, magic `XP` (`0x58 0x50`): the XOR of float byte-planes against the previous version's chunk, zstd-compressed. Binaries older than v0.6.0-rc.1 stop with an error on an XP delta; they never misread it.
+Whether a given chunk is stored full or as a delta is not recorded in the manifest itself — deltas live as separate sidecar objects keyed by chunk hash (`chunk-deltas/<hash>[.meta]`, see [Storage Layout v2](#storage-layout-v2-namespace--true-hash-fanout) above). Chunk deltas are zstd-dictionary deltas (magic `ZD`). Tensor deltas (experimental, opt-in with `TAKEWHALE_TENSOR_DELTA=1`, since v0.6.0-rc.1) use a second delta format, magic `XP` (`0x58 0x50`): the XOR of float byte-planes against the previous version's chunk, zstd-compressed. Binaries older than v0.6.0-rc.1 stop with an error on an XP delta; they never misread it.
 
 ---
 
@@ -132,7 +132,7 @@ Whether a given chunk is stored full or as a delta is not recorded in the manife
 Refs are plain text files containing a 64-character hex BLAKE3 hash followed by a newline:
 
 ```
-.mediagit/refs/heads/main
+.takewhale/refs/heads/main
 ```
 
 ```
@@ -150,7 +150,7 @@ a3c8f9d2e1b4f6a8c5d7e9f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1
 
 ## Configuration Format
 
-`.mediagit/config.toml` is a standard [TOML](https://toml.io) file. See [Configuration Reference](./config.md) for all supported keys.
+`.takewhale/config.toml` is a standard [TOML](https://toml.io) file. See [Configuration Reference](./config.md) for all supported keys.
 
 ```toml
 [author]
@@ -223,7 +223,7 @@ Reachability bitmaps index commit reachability for fast negotiation during
 fetch/pull. One bitmap file per commit, stored at:
 
 ```
-.mediagit/objects/bitmaps/<commit_oid>.bitmap
+.takewhale/objects/bitmaps/<commit_oid>.bitmap
 ```
 
 (Note: as a bitmap file under `bitmaps/`, it is *not* itself an ODB object.)
@@ -270,7 +270,7 @@ be deleted freely.
 Sparse checkout filters are stored in a plain-text file:
 
 ```
-.mediagit/info/sparse-checkout
+.takewhale/info/sparse-checkout
 ```
 
 One pattern per line. Lines starting with `#` are comments. Empty lines are
@@ -280,14 +280,14 @@ ignored. Absent file or empty file = sparse checkout disabled (full checkout).
 - **Cone mode** (default): each line is a directory prefix (e.g., `assets/textures/`),
   included recursively.
 - **Pattern mode** (when set with `--patterns`): gitignore-style globs (e.g., `*.png`),
-  where a match means **include** (inverse of `.mediagitignore`).
+  where a match means **include** (inverse of `.takewhaleignore`).
 
 ---
 
 ## Statistics Format
 
 Per-operation transfer statistics (push/pull/fetch/clone) are written as JSON
-to `.mediagit/stats/<timestamp>_<operation_name>.json`:
+to `.takewhale/stats/<timestamp>_<operation_name>.json`:
 
 ```json
 {
@@ -308,7 +308,7 @@ Only the most recent 100 stats files are kept; older ones are pruned automatical
 
 ## Hashing
 
-MediaGit uses **BLAKE3** for all content hashing (32-byte digest, displayed as 64 hex chars; tree-parallel for large media):
+Takewhale uses **BLAKE3** for all content hashing (32-byte digest, displayed as 64 hex chars; tree-parallel for large media):
 
 - Object identity: BLAKE3 of the uncompressed object content
 - Chunk identity: BLAKE3 of the uncompressed chunk content

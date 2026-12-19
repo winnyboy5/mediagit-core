@@ -1,16 +1,16 @@
-# mediagit log
+# takewhale log
 
 Show commit history.
 
 ## Synopsis
 
 ```bash
-mediagit log [OPTIONS] [<revision>] [[--] <path>...]
+takewhale log [OPTIONS] [<revision>] [[--] <path>...]
 ```
 
 ## Description
 
-Shows the commit logs, displaying commit history with metadata, messages, and statistics. MediaGit log provides enhanced insights including compression metrics, deduplication statistics, and storage efficiency trends over time.
+Shows the commit logs, displaying commit history with metadata, messages, and statistics. Takewhale log provides enhanced insights including compression metrics, deduplication statistics, and storage efficiency trends over time.
 
 The log output shows commits in reverse chronological order by default, with the most recent commits appearing first.
 
@@ -76,7 +76,7 @@ Custom format strings support these placeholders:
 ### Basic log
 
 ```bash
-$ mediagit log
+$ takewhale log
 commit a3c8f9d2e1b4f6a8c5d7e9f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1
 Author: Alice Developer <alice@example.com>
 Date:   Mon Jan 15 14:30:22 2024 -0800
@@ -107,7 +107,7 @@ Date:   Sun Jan 14 09:15:47 2024 -0800
 ### One-line format
 
 ```bash
-$ mediagit log --oneline
+$ takewhale log --oneline
 a3c8f9d Add promotional video assets
 b4d7e1a Update brand identity assets
 c5e9f2b Quick fix: correct video resolution
@@ -117,7 +117,7 @@ d6f0a3c Initial commit with base assets
 ### Limited count
 
 ```bash
-$ mediagit log -n 3
+$ takewhale log -n 3
 commit a3c8f9d...
 ...
 
@@ -131,7 +131,7 @@ commit c5e9f2b...
 ### Graph view
 
 ```bash
-$ mediagit log --graph --oneline --all
+$ takewhale log --graph --oneline --all
 * a3c8f9d (HEAD -> main) Add promotional video assets
 * b4d7e1a Update brand identity assets
 | * c5e9f2b (feature/video-opt) Optimize video encoding
@@ -142,7 +142,7 @@ $ mediagit log --graph --oneline --all
 ### Date range filtering
 
 ```bash
-$ mediagit log --since="2 weeks ago" --until="3 days ago"
+$ takewhale log --since="2 weeks ago" --until="3 days ago"
 commit b4d7e1a...
 Author: Bob Designer <bob@example.com>
 Date:   Sun Jan 14 09:15:47 2024 -0800
@@ -154,7 +154,7 @@ Date:   Sun Jan 14 09:15:47 2024 -0800
 ### Author filtering
 
 ```bash
-$ mediagit log --author="Alice" --oneline
+$ takewhale log --author="Alice" --oneline
 a3c8f9d Add promotional video assets
 e7g1b4d Add product photography
 f8h2c5e Major redesign of homepage assets
@@ -163,7 +163,7 @@ f8h2c5e Major redesign of homepage assets
 ### Path-specific history
 
 ```bash
-$ mediagit log -- videos/
+$ takewhale log -- videos/
 commit a3c8f9d...
 Author: Alice Developer <alice@example.com>
 Date:   Mon Jan 15 14:30:22 2024 -0800
@@ -179,7 +179,7 @@ Date:   Mon Jan 15 14:30:22 2024 -0800
 ### Stat output
 
 ```bash
-$ mediagit log --stat -n 1
+$ takewhale log --stat -n 1
 commit a3c8f9d2e1b4f6a8c5d7e9f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1
 Author: Alice Developer <alice@example.com>
 Date:   2024-01-15 14:30:22
@@ -197,7 +197,7 @@ Date:   2024-01-15 14:30:22
 ### Custom format
 
 ```bash
-$ mediagit log --format="%h - %an : %s" -n 3
+$ takewhale log --format="%h - %an : %s" -n 3
 a3c8f9d - Alice Developer : Add promotional video assets
 b4d7e1a - Bob Designer : Update brand identity assets
 c5e9f2b - Alice Developer : Quick fix: correct video resolution
@@ -206,7 +206,7 @@ c5e9f2b - Alice Developer : Quick fix: correct video resolution
 ### Search commit messages
 
 ```bash
-$ mediagit log --grep="video" --oneline
+$ takewhale log --grep="video" --oneline
 a3c8f9d Add promotional video assets
 c5e9f2b Quick fix: correct video resolution
 h0j4e7g Add training video series
@@ -215,7 +215,7 @@ h0j4e7g Add training video series
 ### Branch history
 
 ```bash
-$ mediagit log feature/video-opt --oneline
+$ takewhale log feature/video-opt --oneline
 c5e9f2b Optimize video encoding parameters
 i1k5f8h Add batch processing script
 j2l6g9i Update compression profiles
@@ -235,24 +235,24 @@ j2l6g9i Update compression profiles
 
 ```bash
 # What feature adds on top of main
-$ mediagit log main..feature --oneline
+$ takewhale log main..feature --oneline
 
 # Both sides since they split
-$ mediagit log main...feature --oneline
+$ takewhale log main...feature --oneline
 ```
 
 ```bash
 # Commits reachable from a branch
-$ mediagit log feature/video-opt
+$ takewhale log feature/video-opt
 
 # Commits reachable from a tag
-$ mediagit log v1.0.0
+$ takewhale log v1.0.0
 
 # Starting N commits back
-$ mediagit log HEAD~5
+$ takewhale log HEAD~5
 
 # All branches
-$ mediagit log --all
+$ takewhale log --all
 ```
 
 ## Exit Status
@@ -267,10 +267,10 @@ $ mediagit log --all
 For very large histories:
 ```bash
 # Limit depth
-$ mediagit log -n 100
+$ takewhale log -n 100
 
 # Filter early
-$ mediagit log --since="1 month ago"
+$ takewhale log --since="1 month ago"
 ```
 
 ### Commit OIDs
@@ -293,7 +293,7 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit show](./show.md) - Show commit details
-- [mediagit diff](./diff.md) - Show changes between commits
-- [mediagit branch](./branch.md) - List, create, or delete branches
-- [mediagit reflog](./reflog.md) - Show reference log
+- [takewhale show](./show.md) - Show commit details
+- [takewhale diff](./diff.md) - Show changes between commits
+- [takewhale branch](./branch.md) - List, create, or delete branches
+- [takewhale reflog](./reflog.md) - Show reference log

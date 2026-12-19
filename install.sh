@@ -1,10 +1,10 @@
 #!/bin/sh
-# MediaGit Installation Script for Unix/macOS
+# Takewhale Installation Script for Unix/macOS
 set -e
 
 VERSION="${VERSION:-latest}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
-REPO="winnyboy5/mediagit-core"
+REPO="winnyboy5/takewhale-core"
 
 # Colors
 RED='\033[0;31m'
@@ -12,7 +12,7 @@ GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 NC='\033[0m' # No Color
 
-echo "${GREEN}MediaGit Installation Script${NC}"
+echo "${GREEN}Takewhale Installation Script${NC}"
 echo "=============================="
 
 # Detect platform
@@ -62,7 +62,7 @@ if [ "$VERSION" = "latest" ]; then
   fi
 fi
 
-ARCHIVE="mediagit-${VERSION}-${PLATFORM}.tar.gz"
+ARCHIVE="takewhale-${VERSION}-${PLATFORM}.tar.gz"
 URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ARCHIVE}"
 
 echo "Platform: ${PLATFORM}"
@@ -71,7 +71,7 @@ echo "Download URL: ${URL}"
 echo ""
 
 # Download and extract
-echo "Downloading MediaGit ${VERSION}..."
+echo "Downloading Takewhale ${VERSION}..."
 if command -v curl > /dev/null 2>&1; then
   curl -fsSL "${URL}" | tar xz -C /tmp
 elif command -v wget > /dev/null 2>&1; then
@@ -84,28 +84,28 @@ fi
 # Install binary
 echo "Installing to ${INSTALL_DIR}..."
 if [ -w "${INSTALL_DIR}" ]; then
-  mv /tmp/mediagit "${INSTALL_DIR}/"
+  mv /tmp/takewhale "${INSTALL_DIR}/"
 else
   echo "${YELLOW}Requesting sudo permissions to install to ${INSTALL_DIR}${NC}"
-  sudo mv /tmp/mediagit "${INSTALL_DIR}/"
+  sudo mv /tmp/takewhale "${INSTALL_DIR}/"
 fi
 
-chmod +x "${INSTALL_DIR}/mediagit"
+chmod +x "${INSTALL_DIR}/takewhale"
 
 # Verify installation
-if command -v mediagit > /dev/null 2>&1; then
+if command -v takewhale > /dev/null 2>&1; then
   echo ""
-  echo "${GREEN}✓ MediaGit installed successfully!${NC}"
+  echo "${GREEN}✓ Takewhale installed successfully!${NC}"
   echo ""
   echo "Installed version:"
-  mediagit --version
+  takewhale --version
   echo ""
   echo "Get started with:"
-  echo "  mediagit init          # Initialize a new repository"
-  echo "  mediagit --help        # Show all commands"
+  echo "  takewhale init          # Initialize a new repository"
+  echo "  takewhale --help        # Show all commands"
   echo ""
-  echo "Documentation: https://winnyboy5.github.io/mediagit-core"
+  echo "Documentation: https://winnyboy5.github.io/takewhale-core"
 else
-  echo "${YELLOW}Warning: mediagit command not found in PATH${NC}"
+  echo "${YELLOW}Warning: takewhale command not found in PATH${NC}"
   echo "You may need to add ${INSTALL_DIR} to your PATH"
 fi

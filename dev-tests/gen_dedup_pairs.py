@@ -2,7 +2,7 @@
 #
 # The original pairs (2026-07-07) were hand-made and lost in a cleanup; this
 # script makes the fixtures reproducible. Pairs are consumed by
-# crates/mediagit-versioning/examples/dedup_report.rs (delta-hit-rate gate).
+# crates/takewhale-versioning/examples/dedup_report.rs (delta-hit-rate gate).
 #
 # v1 = byte-identical copy of a test-files/ source.
 # v2 = v1 with a deterministic "edit": 4 KiB overwritten at 25% offset,

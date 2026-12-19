@@ -2,7 +2,7 @@ name: CLA
 
 # Gates outside pull requests on agreement to CLA.md.
 #
-# This is load-bearing, not ceremony. MediaGit is offered under BUSL-1.1 AND a
+# This is load-bearing, not ceremony. Takewhale is offered under BUSL-1.1 AND a
 # commercial licence, which is only possible while one party holds the rights to
 # all of the code. A single merged PR from someone who has not signed leaves that
 # contributor holding copyright in their patch, and the commercial licence becomes
@@ -36,17 +36,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path-to-signatures: '.github/cla-signatures.json'
-          path-to-document: 'https://github.com/winnyboy5/mediagit-core/blob/main/CLA.md'
+          path-to-document: 'https://github.com/winnyboy5/takewhale-core/blob/main/CLA.md'
           branch: 'main'
           allowlist: winnyboy5,bot*
           custom-notsigned-prcomment: |
             Thanks for the contribution.
 
             Before this can be merged we need you to agree to the
-            [Contributor License Agreement](https://github.com/winnyboy5/mediagit-core/blob/main/CLA.md).
+            [Contributor License Agreement](https://github.com/winnyboy5/takewhale-core/blob/main/CLA.md).
             It is short, and it does **not** take your copyright away — you keep it.
 
-            It exists because MediaGit is offered under both BUSL-1.1 and a
+            It exists because Takewhale is offered under both BUSL-1.1 and a
             commercial licence, and that is only legally possible while one party
             holds the rights to all the code.
 

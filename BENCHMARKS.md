@@ -1,6 +1,6 @@
 # Storage Savings Benchmarks
 
-**Run date:** August 18, 2026 | **Build:** mediagit 0.3.0-rc.3 (the untagged pre-release that ships as 0.3.0-rc.4) | **CDC Seed:** 20260716 (pinned for determinism)
+**Run date:** August 18, 2026 | **Build:** takewhale 0.3.0-rc.3 (the untagged pre-release that ships as 0.3.0-rc.4) | **CDC Seed:** 20260716 (pinned for determinism)
 **Source:** full SCALE QA campaign (220 gates, 0 failures)
 
 > Re-measured on `0.3.0-rc.3`. The previous publication was `0.2.8-beta.1` (July 16, 2026) and
@@ -11,9 +11,9 @@
 ## Clone-streaming cycle (C1-C5, measured 2026-08-27)
 
 **Build:** release at `7b632c3`, `RUSTFLAGS=-D warnings` | **Backend:** local
-filesystem over a loopback server | **Pinned:** `MEDIAGIT_CDC_SEED=20260716`,
-download/upload workers = 16, `MEDIAGIT_CHECKOUT_PARALLELISM=8`,
-`MEDIAGIT_PACK_UPLOAD_CONCURRENCY=4`
+filesystem over a loopback server | **Pinned:** `TAKEWHALE_CDC_SEED=20260716`,
+download/upload workers = 16, `TAKEWHALE_CHECKOUT_PARALLELISM=8`,
+`TAKEWHALE_PACK_UPLOAD_CONCURRENCY=4`
 
 Both results below are **A/B measurements with the arms alternated**, not
 before-and-after readings taken at different times on different machines.
@@ -45,7 +45,7 @@ exercises this fix is many SMALL files.
 
 ### C4 — working tree written while media downloads
 
-Same commit, knob flipped: `MEDIAGIT_CLONE_OVERLAP` 0 vs 1. 240 MB of media (3
+Same commit, knob flipped: `TAKEWHALE_CLONE_OVERLAP` 0 vs 1. 240 MB of media (3
 files) plus 400 x 24 KB small files, 3 reps, arm order alternated.
 
 | metric | overlap=off | overlap=on | delta |
@@ -71,7 +71,7 @@ little.
 
 ## Video revisions (frame-aligned chunking, measured 2026-10-14/15)
 
-**Build:** release, Windows, 0.5.0-rc.1 (branch `feat/v0.5.0-video`, originally `spike/video-frame-chunking`) | MP4/MOV/M4V/M4A/3GP now use a streaming, frame-aligned chunker at any file size. Video samples of 256 KiB or more become their own chunk (split at 4 MiB); audio, small frames and headers are content-defined chunked between frames. `MEDIAGIT_VIDEO_CHUNKER=cdc` restores the previous frame-blind chunking.
+**Build:** release, Windows, 0.5.0-rc.1 (branch `feat/v0.5.0-video`, originally `spike/video-frame-chunking`) | MP4/MOV/M4V/M4A/3GP now use a streaming, frame-aligned chunker at any file size. Video samples of 256 KiB or more become their own chunk (split at 4 MiB); audio, small frames and headers are content-defined chunked between frames. `TAKEWHALE_VIDEO_CHUNKER=cdc` restores the previous frame-blind chunking.
 
 **New bytes stored per revision** (real NLE ProRes 422 HQ exports and an H.264 export):
 
@@ -105,7 +105,7 @@ configuration; every checkout byte-exact. Scripts:
 `dev-tests/container-spike/scripts/{e2_breakdown,e2_realrepo,tensor_realrepo,realrepo_timing}.py`
 (local, gitignored; fixtures in `test-files/`).
 
-**Stream-boundary chunking** (`MEDIAGIT_STREAM_CUTS`, default on), stored bytes per chain:
+**Stream-boundary chunking** (`TAKEWHALE_STREAM_CUTS`, default on), stored bytes per chain:
 
 | Chain | Before | After |
 |---|---|---|
@@ -121,7 +121,7 @@ Whole mixed repository: 450–475 MB → 429 MB, `add` 77–79 s → 69–71 s, 
 0.7–0.8 s → 0.5 s; storage and `add` unchanged. Micro-benchmark, 64 × 1 MiB
 depth-1 delta chunks: XP 208 → 93 ms, dictionary delta 136 → 87 ms.
 
-**Model weights** (`MEDIAGIT_TENSOR_DELTA=1`, uncapped, with parallel reads;
+**Model weights** (`TAKEWHALE_TENSOR_DELTA=1`, uncapped, with parallel reads;
 final release build 2026-10-22, two interleaved rounds, peak working set of any
 `add` / checkout command):
 
@@ -169,7 +169,7 @@ multi-hop decoder (no real-repository gain).
 
 "Before" is the first measurement (256 MiB cache, unbounded zstd contexts); "after" is with the 128 MiB cache, size-aware zstd and the compression cap. Single runs each; the clone change is within run-to-run noise (that path was not modified). Every command now peaks under 512 MB.
 
-Before the fixes, `add` was the only command near half a gigabyte, and most of that was the delta-base cache (`MEDIAGIT_CHUNK_CACHE_BYTES`, then 256 MiB). Interleaved A/B on `add` of the 4 GB file:
+Before the fixes, `add` was the only command near half a gigabyte, and most of that was the delta-base cache (`TAKEWHALE_CHUNK_CACHE_BYTES`, then 256 MiB). Interleaved A/B on `add` of the 4 GB file:
 
 | Run | Cache | Client peak | Time |
 |---|---|---:|---:|
@@ -195,7 +195,7 @@ So the default is now **128 MiB**: the per-file in-flight budget, which covers e
 
 ### Compression memory on multi-file adds (measured 2026-10-19)
 
-The same runs exposed a larger cost the cache does not explain: one `add` of five 42 MB WAV versions peaked at **5.4–7.1 GB**, three 14 MB GLB versions at ~1.5 GB, cache on or off. Each file ran its own pool of up to 16 workers, each compressing on its own thread, so ~80 zstd level-19 contexts were live at once; and `encode_all` never told zstd the input size, so each context was sized for an unbounded stream. Two fixes: compression now passes the size (`bulk::compress` — on a 42 MB WAV across 12 threads, 1,075 → 635 MB with byte-identical output size), and large-chunk compressions share one process-wide cap of one per core (`MEDIAGIT_ADD_COMPRESS_CONCURRENCY`).
+The same runs exposed a larger cost the cache does not explain: one `add` of five 42 MB WAV versions peaked at **5.4–7.1 GB**, three 14 MB GLB versions at ~1.5 GB, cache on or off. Each file ran its own pool of up to 16 workers, each compressing on its own thread, so ~80 zstd level-19 contexts were live at once; and `encode_all` never told zstd the input size, so each context was sized for an unbounded stream. Two fixes: compression now passes the size (`bulk::compress` — on a 42 MB WAV across 12 threads, 1,075 → 635 MB with byte-identical output size), and large-chunk compressions share one process-wide cap of one per core (`TAKEWHALE_ADD_COMPRESS_CONCURRENCY`).
 
 Measured after both fixes (release build, default 128 MiB cache, 3 runs each):
 
@@ -210,7 +210,7 @@ Measured after both fixes (release build, default 128 MiB cache, 3 runs each):
 ## At-rest encryption cost (DC-7, measured 2026-08-12)
 
 **Build:** `0.3.0-rc.3` release | **Corpus:** 824,415,190 B synthetic VFX, 681 chunks |
-**Pinned:** `MEDIAGIT_CDC_SEED=424242`, pack/upload/download workers = 8 |
+**Pinned:** `TAKEWHALE_CDC_SEED=424242`, pack/upload/download workers = 8 |
 **Backend:** local filesystem over a loopback server | **5 reps, medians, alternating variant order**
 
 Encrypted vs unencrypted, same corpus, same seed. Budget was ≤5% wall.
@@ -265,12 +265,12 @@ Two notes on method, because both changed the answer:
 
 A first pass had `push` at +34%. That was not the crypto: it was a since-reverted change
 halving `PACK_VERIFY_RANGE_CONCURRENCY` from 16 to 8 on encrypted repositories. Pinning
-`MEDIAGIT_PACK_VERIFY_CONCURRENCY=16` for both variants moved `push` to +0.5%, which is
+`TAKEWHALE_PACK_VERIFY_CONCURRENCY=16` for both variants moved `push` to +0.5%, which is
 the number above.
 
 ---
 
-MediaGit applies format-aware chunking and zstd-dict deltas to achieve cross-version deduplication across media formats. This document publishes measured storage savings and methodology, with reproducibility as the primary goal.
+Takewhale applies format-aware chunking and zstd-dict deltas to achieve cross-version deduplication across media formats. This document publishes measured storage savings and methodology, with reproducibility as the primary goal.
 
 ---
 
@@ -373,7 +373,7 @@ Per-format storage economics are measured using **realistic edit chains**: seque
 ```mermaid
 flowchart LR
     A["gen_chain_fixtures.py<br/>(pinned CDC seed 20260716)"] --> B["v1..vN edit chains<br/>per format family"]
-    B --> C["mediagit add + commit<br/>each version in sequence"]
+    B --> C["takewhale add + commit<br/>each version in sequence"]
     C --> D["Measure ODB growth<br/>per version"]
     D --> E["savedPct = 1 - odbGrowthMB/fileMB"]
     E --> F["fsck --full +<br/>stats --json vs disk +<br/>compare-dedup gates"]
@@ -439,8 +439,8 @@ cd <repo root>\dev-tests\qa-suite
 
 # Credentials for the cloud backends are dot-sourced from campaign_env.ps1;
 # MinIO defaults to http://localhost:9000 (use 127.0.0.1 on Windows if an
-# IPv6 localhost proxy is stale). MG_QA_BACKENDS selects which backends run.
-$env:MG_QA_BACKENDS = "minio,aws,azure,gcs"
+# IPv6 localhost proxy is stale). TW_QA_BACKENDS selects which backends run.
+$env:TW_QA_BACKENDS = "minio,aws,azure,gcs"
 powershell -NoProfile -Command ". .\scripts\campaign_env.ps1; .\scripts\run_all.ps1 -Phases '01','06' -ContinueOnFail"
 
 # Per-backend, per-op results written to:
@@ -452,7 +452,7 @@ Backends without credentials are recorded `SKIP` and the phase still passes — 
 
 ### Prerequisites
 
-- **Binary:** `target/release/mediagit.exe` (built via `cargo build --release`)
+- **Binary:** `target/release/takewhale.exe` (built via `cargo build --release`)
 - **Test fixtures:** `dev-tests/qa-suite/fixtures-synthetic/` (chains generated deterministically by phase 01 via `gen_chain_fixtures.py`; requires Python with numpy/pyarrow) plus real assets under `test-files/` for the psd/ai/video rows
 - **PowerShell** on Windows; no server or object-storage backend is needed — the economics phase measures local repositories only
 
@@ -480,7 +480,7 @@ Video files (h.264/VP9/AV1) suffer the same fate as raster formats: recompressio
 
 ### Architectural Ceiling
 
-The current MediaGit pipeline achieves **~26.5% aggregate savings** on a mixed real-file corpus (audio + ML + design + images + video; campaign report referenced above). This is the measured architectural ceiling with format-aware chunking + zstd-dict deltas, **not** a tuning issue:
+The current Takewhale pipeline achieves **~26.5% aggregate savings** on a mixed real-file corpus (audio + ML + design + images + video; campaign report referenced above). This is the measured architectural ceiling with format-aware chunking + zstd-dict deltas, **not** a tuning issue:
 
 - Strong formats (WAV: 95%, GLB: 100%, Safetensors: 45%) establish the upper bound.
 - Pre-compressed formats (JPG/PNG/Video: 0%) dominate real corpora by byte weight and pull the aggregate down.
@@ -491,7 +491,7 @@ Two follow-up approaches were measured and rejected before deployment: whole-fil
 
 ## Comparison to Git LFS
 
-| Metric | MediaGit | Git LFS |
+| Metric | Takewhale | Git LFS |
 |--------|---|---|
 | **Cross-version dedup** | Yes (delta chunks) | No (each version = full copy) |
 | **Per-version savings, best case** | WAV: 95.3%, GLB: 100% | 0% always |
@@ -499,7 +499,7 @@ Two follow-up approaches were measured and rejected before deployment: whole-fil
 
 **Cumulative example** (the full chain fixture set above, all versions of all families, computed from `economics.tsv`):
 - Git LFS stores every version in full: **2,331.9 MB**
-- MediaGit total ODB after the same adds: **1,188.2 MB**
+- Takewhale total ODB after the same adds: **1,188.2 MB**
 - **49.0% less storage** across the version history (1,188.2 / 2,331.9 MB stored)
 
 Per-family cumulative highlights: WAV chain 201.1 → 42.3 MB (79.0% less), GLB 39.5 → 7.8 MB (80.2% less), safetensors 750.0 → 410.0 MB (45.3% less), PSD 624.4 → 197.7 MB (68.3% less). Pre-compressed formats (JPG/PNG/video) store the same bytes as LFS would.
@@ -510,7 +510,7 @@ Per-family cumulative highlights: WAV chain 201.1 → 42.3 MB (79.0% less), GLB 
 
 **Test environment:** Windows 11 Home (build 26200), local NTFS repositories (no network backend involved in this measurement).
 
-**Reproducibility:** Measurements use `MEDIAGIT_CDC_SEED=20260716` (pinned FastCDC seed) to ensure deterministic chunk boundaries across runs. Unpinned behavior spans ±2–4 pp due to boundary alignment sensitivity (documented in v11 deep-test RCA).
+**Reproducibility:** Measurements use `TAKEWHALE_CDC_SEED=20260716` (pinned FastCDC seed) to ensure deterministic chunk boundaries across runs. Unpinned behavior spans ±2–4 pp due to boundary alignment sensitivity (documented in v11 deep-test RCA).
 
 ---
 

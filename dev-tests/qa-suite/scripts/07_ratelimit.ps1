@@ -26,8 +26,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_ratelimit"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "ratelimit_results.tsv"
 $script:AllPass = $true
@@ -103,7 +103,7 @@ try {
 
   # ---- RL3 + RL4: the product's own defaults must carry real work ----
   # No -RateLimitRps/-RateLimitBurst, so the server uses its compiled-in
-  # defaults - exactly what an operator gets from `mediagit-server init`.
+  # defaults - exactly what an operator gets from `takewhale-server init`.
   $srv = Start-QaServer -Backend "minio" -Phase "$Phase-defaults"
   # Anti-vacuous: prove the limiter is configured on for THIS server too, or
   # "no 429" below repeats the A13 mistake verbatim.
@@ -114,17 +114,17 @@ try {
   for ($i = 0; $i -lt 6; $i++) {
     New-QaBinaryFixture (Join-Path $repo "part$i.bin") 8 (77100 + $i)
   }
-  Invoke-MG $repo @("add", ".") $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "rate limit defaults") $Phase | Out-Null
-  Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+  Invoke-TW $repo @("add", ".") $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "rate limit defaults") $Phase | Out-Null
+  Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
-  $push = Invoke-MG $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
+  $push = Invoke-TW $repo @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
   $pushLimited = ($push.Out -match "(?i)429|rate.?limit|too many requests")
   Rec "RL3-push-defaults" (($push.Exit -eq 0) -and (-not $pushLimited) -and $limiterOn) `
     ("exit=$($push.Exit) sec=$($push.Sec) saw-429=$pushLimited limiter-configured-on=$limiterOn")
 
   $cloneDir = Join-Path (Split-Path $repo -Parent) "rl-defaults-clone"
-  $clone = Invoke-MG $null @("clone", $srv.Url, $cloneDir) $Phase -TimeoutSec 1800
+  $clone = Invoke-TW $null @("clone", $srv.Url, $cloneDir) $Phase -TimeoutSec 1800
   $cloneLimited = ($clone.Out -match "(?i)429|rate.?limit|too many requests")
   Rec "RL4-clone-defaults" (($clone.Exit -eq 0) -and (-not $cloneLimited) -and $limiterOn) `
     ("exit=$($clone.Exit) sec=$($clone.Sec) saw-429=$cloneLimited limiter-configured-on=$limiterOn")
@@ -138,12 +138,12 @@ try {
   for ($i = 0; $i -lt 4; $i++) {
     New-QaBinaryFixture (Join-Path $repo2 "h$i.bin") 8 (77200 + $i)
   }
-  Invoke-MG $repo2 @("add", ".") $Phase | Out-Null
-  Invoke-MG $repo2 @("commit", "-m", "hardened profile") $Phase | Out-Null
-  Invoke-MG $repo2 @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-  $push2 = Invoke-MG $repo2 @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
+  Invoke-TW $repo2 @("add", ".") $Phase | Out-Null
+  Invoke-TW $repo2 @("commit", "-m", "hardened profile") $Phase | Out-Null
+  Invoke-TW $repo2 @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+  $push2 = Invoke-TW $repo2 @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
   $clone2Dir = Join-Path (Split-Path $repo2 -Parent) "rl-hardened-clone"
-  $clone2 = Invoke-MG $null @("clone", $srv.Url, $clone2Dir) $Phase -TimeoutSec 1800
+  $clone2 = Invoke-TW $null @("clone", $srv.Url, $clone2Dir) $Phase -TimeoutSec 1800
   # A 429 here is not a failure: at 20 rps a real push is SUPPOSED to hit the
   # limit. The gate is that the operation still finishes, because the client
   # honours Retry-After and retries. Gating on "never saw a 429" would have
@@ -179,12 +179,12 @@ try {
   for ($i = 0; $i -lt 6; $i++) {
     New-QaBinaryFixture (Join-Path $repo3 "r$i.bin") 8 (77300 + $i)
   }
-  Invoke-MG $repo3 @("add", ".") $Phase | Out-Null
-  Invoke-MG $repo3 @("commit", "-m", "recovery") $Phase | Out-Null
-  Invoke-MG $repo3 @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-  $push3 = Invoke-MG $repo3 @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
+  Invoke-TW $repo3 @("add", ".") $Phase | Out-Null
+  Invoke-TW $repo3 @("commit", "-m", "recovery") $Phase | Out-Null
+  Invoke-TW $repo3 @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+  $push3 = Invoke-TW $repo3 @("push", "-u", "origin", "main") $Phase -TimeoutSec 1800
   $clone3Dir = Join-Path (Split-Path $repo3 -Parent) "rl-recovery-clone"
-  $clone3 = Invoke-MG $null @("clone", $srv.Url, $clone3Dir) $Phase -TimeoutSec 1800
+  $clone3 = Invoke-TW $null @("clone", $srv.Url, $clone3Dir) $Phase -TimeoutSec 1800
 
   $throttled = ($push3.Out -match "(?i)429|too many requests") -or `
                ($clone3.Out -match "(?i)429|too many requests")

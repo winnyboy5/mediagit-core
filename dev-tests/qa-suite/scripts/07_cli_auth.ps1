@@ -1,4 +1,4 @@
-# Phase 7 (cli-auth) - the `mediagit auth *` CLI surface, end to end. ASCII-only, PS 5.1.
+# Phase 7 (cli-auth) - the `takewhale auth *` CLI surface, end to end. ASCII-only, PS 5.1.
 #
 # 07_auth.ps1 and 07_users.ps1 exercise the server's /auth/* HTTP routes directly. That
 # proves the SERVER is correct and proves nothing at all about the CLI a user actually
@@ -17,10 +17,10 @@
 #
 # Mechanics that matter here:
 #   - Every subcommand takes --server, so no repo remote is needed.
-#   - register/passwd/create-user/reset-password prompt via dialoguer; Invoke-MG -StdIn
+#   - register/passwd/create-user/reset-password prompt via dialoguer; Invoke-TW -StdIn
 #     feeds one line per prompt (password prompts ask twice: value + confirmation).
-#   - MEDIAGIT_TOKEN is read ahead of the OS keychain (crates/mediagit-cli/src/repo.rs),
-#     and MEDIAGIT_NO_KEYRING=1 keeps the dev box's real keychain out of the drill.
+#   - TAKEWHALE_TOKEN is read ahead of the OS keychain (crates/takewhale-cli/src/repo.rs),
+#     and TAKEWHALE_NO_KEYRING=1 keeps the dev box's real keychain out of the drill.
 #
 # Output: $QA.Logs\cli_auth_results.tsv (drill, pass, detail)
 
@@ -28,8 +28,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_cli_auth"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "cli_auth_results.tsv"
 $script:AllPass = $true
@@ -42,18 +42,18 @@ function Rec([string]$Drill, $Pass, [string]$Detail) {
   if ($tag -eq "FAIL") { $script:AllPass = $false }
 }
 
-# Run `mediagit auth ...` with no repo context. $StdIn drives dialoguer prompts.
+# Run `takewhale auth ...` with no repo context. $StdIn drives dialoguer prompts.
 function Invoke-Auth([string[]]$AuthArgs, [string[]]$StdIn = $null, [string]$Token = $null) {
-  $prev = $env:MEDIAGIT_TOKEN
-  $prevKey = $env:MEDIAGIT_API_KEY
-  if ($Token) { $env:MEDIAGIT_TOKEN = $Token } else { Remove-Item Env:MEDIAGIT_TOKEN -ErrorAction SilentlyContinue }
+  $prev = $env:TAKEWHALE_TOKEN
+  $prevKey = $env:TAKEWHALE_API_KEY
+  if ($Token) { $env:TAKEWHALE_TOKEN = $Token } else { Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue }
   try {
     # 60s: every one of these is a single request to a loopback server, so anything
     # slower is a hang worth failing on rather than waiting out.
-    return Invoke-MG $null (@("auth") + $AuthArgs) $Phase -TimeoutSec 60 -StdIn $StdIn
+    return Invoke-TW $null (@("auth") + $AuthArgs) $Phase -TimeoutSec 60 -StdIn $StdIn
   } finally {
-    $env:MEDIAGIT_TOKEN = $prev
-    $env:MEDIAGIT_API_KEY = $prevKey
+    $env:TAKEWHALE_TOKEN = $prev
+    $env:TAKEWHALE_API_KEY = $prevKey
   }
 }
 
@@ -68,12 +68,12 @@ function Test-OracleLogin([string]$Base, [string]$Identifier, [string]$Password)
 
 Write-QaLog $Phase "=== 07_cli_auth start ==="
 
-$prevToken = $env:MEDIAGIT_TOKEN
-$prevApiKey = $env:MEDIAGIT_API_KEY
-$prevNoKeyring = $env:MEDIAGIT_NO_KEYRING
-$env:MEDIAGIT_NO_KEYRING = "1"
-Remove-Item Env:MEDIAGIT_TOKEN -ErrorAction SilentlyContinue
-Remove-Item Env:MEDIAGIT_API_KEY -ErrorAction SilentlyContinue
+$prevToken = $env:TAKEWHALE_TOKEN
+$prevApiKey = $env:TAKEWHALE_API_KEY
+$prevNoKeyring = $env:TAKEWHALE_NO_KEYRING
+$env:TAKEWHALE_NO_KEYRING = "1"
+Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 
 $ADMIN = "cliadmin"
 $ADMIN_PW = "amber-tunnel-drift-21"
@@ -142,18 +142,18 @@ try {
   $listed = [bool]$keyId -and ($kl.Out -match [regex]::Escape($keyId))
 
   # The key must WORK before revocation, or "rejected after revoke" proves nothing.
-  $env:MEDIAGIT_API_KEY = $keyPlain
-  $beforeRevoke = Invoke-MG $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
+  $env:TAKEWHALE_API_KEY = $keyPlain
+  $beforeRevoke = Invoke-TW $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
   $keyWorked = ($beforeRevoke.Exit -eq 0)
-  Remove-Item Env:MEDIAGIT_API_KEY -ErrorAction SilentlyContinue
+  Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 
   $kr = if ($keyId) { Invoke-Auth @("key", "revoke", "--server", $base, $keyId) -Token $userTok } else { @{ Exit = 1; Out = "no key id parsed" } }
 
   # ...and must be refused on the next authenticated op once revoked.
-  $env:MEDIAGIT_API_KEY = $keyPlain
-  $afterRevoke = Invoke-MG $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
+  $env:TAKEWHALE_API_KEY = $keyPlain
+  $afterRevoke = Invoke-TW $null @("auth", "whoami", "--server", $base) $Phase -TimeoutSec 60
   $revokedRejected = ($afterRevoke.Exit -ne 0)
-  Remove-Item Env:MEDIAGIT_API_KEY -ErrorAction SilentlyContinue
+  Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 
   Rec "C4-cli-key" (($kc.Exit -eq 0) -and [bool]$keyPlain -and $listed -and $keyWorked -and ($kr.Exit -eq 0) -and $revokedRejected) `
     ("create-exit=$($kc.Exit) id-parsed=$([bool]$keyId) plaintext-shown=$([bool]$keyPlain) listed=$listed " +
@@ -212,9 +212,9 @@ try {
   }
 } finally {
   Stop-QaServer $srv
-  $env:MEDIAGIT_TOKEN = $prevToken
-  $env:MEDIAGIT_API_KEY = $prevApiKey
-  $env:MEDIAGIT_NO_KEYRING = $prevNoKeyring
+  $env:TAKEWHALE_TOKEN = $prevToken
+  $env:TAKEWHALE_API_KEY = $prevApiKey
+  $env:TAKEWHALE_NO_KEYRING = $prevNoKeyring
 }
 
 Invoke-QaTeardown $Phase @("cliauth-*")

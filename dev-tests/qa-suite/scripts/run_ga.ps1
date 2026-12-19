@@ -38,7 +38,8 @@
 param([string]$RunId = "20260820-ga1")
 
 $ErrorActionPreference = "Continue"
-Set-Location "D:\own\saas\mediagit-core\dev-tests\qa-suite\scripts"
+Set-Location $PSScriptRoot
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 
 Add-Type -Name Power -Namespace Win32 -MemberDefinition @"
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -60,21 +61,21 @@ Write-Host ("sleep blocked: OS echoed 0x{0:X8}  pid={1}" -f $second, $PID)
 # fixes under test. Stated in the log so the run's own record answers "which
 # binary was this?" without anyone reconstructing it later.
 Write-Host "`n=== binaries under test ==="
-foreach ($b in @("..\..\..\target\release\mediagit.exe", "..\..\..\target\release\mediagit-server.exe")) {
+foreach ($b in @("..\..\..\target\release\takewhale.exe", "..\..\..\target\release\takewhale-server.exe")) {
     if (Test-Path $b) {
         $f = Get-Item $b
         Write-Host ("{0}  {1:N0} bytes  built {2}" -f $f.Name, $f.Length, $f.LastWriteTime)
     } else { Write-Host "FATAL: MISSING $b"; exit 95 }
 }
-Write-Host ("HEAD = " + (git -C "D:\own\saas\mediagit-core" rev-parse --short HEAD))
+Write-Host ("HEAD = " + (git -C $repoRoot rev-parse --short HEAD))
 
 $startedAt = Get-Date
 
 # Dot-sourced, never executed: it sets cloud credentials into this process.
 . .\campaign_env.ps1
 
-$env:MG_QA_TIER   = "SCALE"
-$env:MG_QA_RUN_ID = $RunId
+$env:TW_QA_TIER   = "SCALE"
+$env:TW_QA_RUN_ID = $RunId
 
 # Measure the link for the whole run, per backend. The WLAN check below only
 # sees full disconnects: ga41 and ga42 both reported "the link held" while

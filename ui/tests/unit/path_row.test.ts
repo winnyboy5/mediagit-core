@@ -13,7 +13,7 @@ vi.mock('@/api', async (orig) => {
 import SettingsView from '@/views/SettingsView.vue'
 import { useRepoSettingsStore } from '@/stores/settings'
 
-const status = (o: object) => ({ kind: 'macos', state: 'missing', link: '/usr/local/bin/mediagit', binDirOnPath: true, pathLine: null, ...o })
+const status = (o: object) => ({ kind: 'macos', state: 'missing', link: '/usr/local/bin/takewhale', binDirOnPath: true, pathLine: null, ...o })
 
 async function open() {
   const pinia = createPinia()
@@ -32,7 +32,7 @@ const button = (w: Awaited<ReturnType<typeof open>>) => row(w).find('button')
 
 beforeEach(() => vi.resetAllMocks())
 
-describe('Settings: add mediagit to PATH', () => {
+describe('Settings: add takewhale to PATH', () => {
   it('is hidden when there is nothing to offer (Windows, deb, dev)', async () => {
     api.pathStatus.mockResolvedValue(status({ kind: 'none' }))
     expect((await open()).find('[data-testid=command-line]').exists()).toBe(false)
@@ -47,7 +47,7 @@ describe('Settings: add mediagit to PATH', () => {
     api.pathStatus.mockResolvedValue(status({}))
     api.pathInstall.mockResolvedValue(status({ state: 'linked' }))
     const w = await open()
-    expect(button(w).text()).toBe('Add mediagit to PATH')
+    expect(button(w).text()).toBe('Add takewhale to PATH')
     await button(w).trigger('click')
     await flushPromises()
     expect(api.pathInstall).toHaveBeenCalledTimes(1)
@@ -56,7 +56,7 @@ describe('Settings: add mediagit to PATH', () => {
   })
 
   it('reads Update when the copied CLI is older and Repair when the link is dead', async () => {
-    api.pathStatus.mockResolvedValue(status({ kind: 'appimage', state: 'update', link: '/h/.local/bin/mediagit' }))
+    api.pathStatus.mockResolvedValue(status({ kind: 'appimage', state: 'update', link: '/h/.local/bin/takewhale' }))
     expect(button(await open()).text()).toBe('Update')
     api.pathStatus.mockResolvedValue(status({ state: 'broken' }))
     expect(button(await open()).text()).toBe('Repair')
@@ -70,7 +70,7 @@ describe('Settings: add mediagit to PATH', () => {
   })
 
   it('AppImage with ~/.local/bin off PATH shows the line to add, and never edits anything itself', async () => {
-    api.pathStatus.mockResolvedValue(status({ kind: 'appimage', link: '/h/.local/bin/mediagit', binDirOnPath: false, pathLine: 'export PATH="$HOME/.local/bin:$PATH"' }))
+    api.pathStatus.mockResolvedValue(status({ kind: 'appimage', link: '/h/.local/bin/takewhale', binDirOnPath: false, pathLine: 'export PATH="$HOME/.local/bin:$PATH"' }))
     const w = await open()
     expect(w.find('[data-testid=path-line]').text()).toContain('export PATH="$HOME/.local/bin:$PATH"')
   })

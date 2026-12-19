@@ -1,6 +1,6 @@
 # Object Database (ODB)
 
-The Object Database (ODB) is the core storage engine for MediaGit, managing content-addressable objects with BLAKE3 hashing.
+The Object Database (ODB) is the core storage engine for Takewhale, managing content-addressable objects with BLAKE3 hashing.
 
 ## Architecture
 
@@ -87,7 +87,7 @@ Ok(content)
 - **Size**: Unlimited (automatic chunking for large files)
 
 **Large File Handling**:
-For files exceeding type-specific thresholds (5-10MB), MediaGit automatically chunks the content:
+For files exceeding type-specific thresholds (5-10MB), Takewhale automatically chunks the content:
 - **Chunk Size**: 1-8 MB adaptive based on file size (via `get_chunk_params()`)
 - **Strategy**: Content-defined chunking (FastCDC v2020) for deduplication
 - **Overhead**: Minimal (chunk index ~0.1% of file size)
@@ -148,7 +148,7 @@ Path: <repo_namespace>/objects/58/91/5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163a
 
 ### Memory Cache
 - **Implementation**: LRU cache (Least Recently Used)
-- **Default Size**: 512 MiB (`MEDIAGIT_ODB_CACHE_MB`); a separate 128 MiB delta-base cache (`MEDIAGIT_CHUNK_CACHE_BYTES`)
+- **Default Size**: 512 MiB (`TAKEWHALE_ODB_CACHE_MB`); a separate 128 MiB delta-base cache (`TAKEWHALE_CHUNK_CACHE_BYTES`)
 - **Eviction**: Oldest unused objects evicted first
 - **Hit Rate Target**: >80% for typical workflows
 
@@ -166,7 +166,7 @@ Pre-load frequently accessed objects:
 ## Compression Integration
 
 ### Algorithm Selection
-The `CompressionAlgorithm` enum itself has four members — `None`, `Zlib` (Git-compatible), `Zstd`, `Brotli` — and selection is driven by detected `ObjectType` (`CompressionStrategy::for_object_type` in `mediagit-compression`), not by file extension directly:
+The `CompressionAlgorithm` enum itself has four members — `None`, `Zlib` (Git-compatible), `Zstd`, `Brotli` — and selection is driven by detected `ObjectType` (`CompressionStrategy::for_object_type` in `takewhale-compression`), not by file extension directly:
 ```rust
 fn select_compression(obj_type: ObjectType) -> CompressionStrategy {
     match obj_type {
@@ -221,13 +221,13 @@ Chain depth: 3
   delta-compressed while the chain restarts at depth 1
 - Enforced on write for every chunk-delta path, and on read: `get_chunk`
   refuses to reconstruct a deeper chain
-- `mediagit fsck` reports an over-deep chain; `mediagit fsck --repair`
+- `takewhale fsck` reports an over-deep chain; `takewhale fsck --repair`
   flattens it by re-storing the chunk in full
-- `mediagit gc` does **not** optimize chains — it only reclaims orphaned
+- `takewhale gc` does **not** optimize chains — it only reclaims orphaned
   delta objects
 
 ### Large chunked versions as differences
-`mediagit gc --repack` can store an old chunked version as one ZP prefix
+`takewhale gc --repack` can store an old chunked version as one ZP prefix
 difference from the next newer version, instead of as its manifest and chunks.
 
 - Stored as `deltas/<oid>` (a zstd frame) with `deltas/<oid>.meta`, a line
@@ -237,14 +237,14 @@ difference from the next newer version, instead of as its manifest and chunks.
 - The chain is at most 4 deep (`CHUNKED_ZP_MAX_DEPTH`). The depth is found by
   walking the `.meta` bases, never from the stored `depth` field.
 - Each hop is checked against the BLAKE3 hash of the version it rebuilds.
-- One gc runs per repository (`.mediagit/gc.lock`, held for the whole run). Writers hold
-  `.mediagit/chunks.lock` shared, and the chunk sweep takes it exclusive, so a
+- One gc runs per repository (`.takewhale/gc.lock`, held for the whole run). Writers hold
+  `.takewhale/chunks.lock` shared, and the chunk sweep takes it exclusive, so a
   chunk a writer just reused is not deleted.
 - `push` re-chunks such a version into a temporary store under
-  `.mediagit/tmp/push-rechunk-*` (the repo's chunk strategy and CDC seed, the
+  `.takewhale/tmp/push-rechunk-*` (the repo's chunk strategy and CDC seed, the
   real file name), uploads it as manifest and chunks, and removes the store.
   A remote never stores a difference of a large file.
-- `mediagit fsck --full` lists and verifies these differences.
+- `takewhale fsck --full` lists and verifies these differences.
 
 ## Integrity Verification
 
@@ -262,23 +262,23 @@ if actual_oid != oid {
 ```
 
 ### Bulk Verification
-`mediagit verify` checks all objects:
+`takewhale verify` checks all objects:
 - Read every object
 - Verify BLAKE3 hash
 - Report corrupted objects
 
-`mediagit fsck` additionally checks connectivity and finds dangling/unreachable objects, and supports `--repair` to fix repairable issues locally.
+`takewhale fsck` additionally checks connectivity and finds dangling/unreachable objects, and supports `--repair` to fix repairable issues locally.
 
 ### Repair Operations
 ```bash
 # Verify repository (fast checksum + ref check)
-mediagit verify
+takewhale verify
 
 # Comprehensive integrity check with repair
-mediagit fsck --repair
+takewhale fsck --repair
 
 # Re-verify every chunk reachable from pushed refs and repair from remote
-mediagit push --repair
+takewhale push --repair
 ```
 
 ## Performance Optimization
@@ -310,7 +310,7 @@ odb.write_batch(&[
 
 ## Large File Chunking
 
-MediaGit implements intelligent chunking for efficient large file storage and processing.
+Takewhale implements intelligent chunking for efficient large file storage and processing.
 
 ### Chunking Strategy
 
@@ -442,7 +442,7 @@ graph LR
 ### Safety Mechanisms
 - gc aborts, deleting nothing, if a reachable chunk manifest is unreadable or vanished
 - gc keeps every base on the delta chain of every reachable chunk (cycle-guarded)
-- Grace period (`MEDIAGIT_GC_GRACE_SECS`, default 3600 s; all backends; unknown age is kept)
+- Grace period (`TAKEWHALE_GC_GRACE_SECS`, default 3600 s; all backends; unknown age is kept)
 - Reflog preservation
 - Dry-run mode
 - Backup recommendations

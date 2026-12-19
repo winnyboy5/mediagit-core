@@ -1,33 +1,33 @@
 # Performance Optimization
 
-Practical tips for maximizing MediaGit throughput and minimizing storage costs.
+Practical tips for maximizing Takewhale throughput and minimizing storage costs.
 
 ## Parallel Add
 
-The single biggest performance lever. By default, MediaGit uses all available CPU cores.
+The single biggest performance lever. By default, Takewhale uses all available CPU cores.
 
 ```bash
-# Let MediaGit choose (default: all CPUs)
-mediagit add assets/
+# Let Takewhale choose (default: all CPUs)
+takewhale add assets/
 
 # Explicit job count
-mediagit add --jobs 16 assets/
+takewhale add --jobs 16 assets/
 
 # Disable parallelism (for debugging or resource-constrained systems)
-mediagit add --no-parallel assets/
+takewhale add --no-parallel assets/
 ```
 
-Throughput depends on file type: pre-compressed media is written in store mode with no chunking, while parsers plus chunking (GLB, WAV) are CPU-bound. See [BENCHMARKS.md](https://github.com/winnyboy5/mediagit-core/blob/main/BENCHMARKS.md) for measured figures.
+Throughput depends on file type: pre-compressed media is written in store mode with no chunking, while parsers plus chunking (GLB, WAV) are CPU-bound. See [BENCHMARKS.md](https://github.com/winnyboy5/takewhale-core/blob/main/BENCHMARKS.md) for measured figures.
 
 ## Compression Strategy
 
-MediaGit automatically selects the best compression strategy per file type.
+Takewhale automatically selects the best compression strategy per file type.
 This is not tunable — there is no `[compression]` config section (one was
 accepted until v0.4.0 but never read, and was removed in that release).
 
 ### Format-Specific Behavior
 
-MediaGit never wastes CPU re-compressing already-compressed formats:
+Takewhale never wastes CPU re-compressing already-compressed formats:
 
 | Format | Strategy | Reason |
 |--------|----------|--------|
@@ -45,13 +45,13 @@ MediaGit never wastes CPU re-compressing already-compressed formats:
 
 ### Delta Encoding
 
-For versioned files that change incrementally (e.g., evolving PSD files), MediaGit uses delta encoding to store only the differences between versions:
+For versioned files that change incrementally (e.g., evolving PSD files), Takewhale uses delta encoding to store only the differences between versions:
 
 ```toml
 # Similarity thresholds — NOT yet configurable via TOML.
-# Set in crates/mediagit-versioning/src/similarity.rs (by file extension):
+# Set in crates/takewhale-versioning/src/similarity.rs (by file extension):
 #   AI/PDF/PSD: 0.15   Office docs: 0.20   Images: 0.70   Text: 0.85   Config: 0.95
-# and crates/mediagit-versioning/src/odb/mod.rs (by codec):
+# and crates/takewhale-versioning/src/odb/mod.rs (by codec):
 #   ProRes/DNxHR/J2K: 0.60   Subtitles/metadata: 0.90   Default: 0.80
 ```
 
@@ -59,7 +59,7 @@ Delta chains are capped at depth 10 to prevent slow reads on deeply-chained obje
 
 ## Chunking
 
-Large files are split into chunks for efficient deduplication and parallel transfer. MediaGit uses different chunkers per file type:
+Large files are split into chunks for efficient deduplication and parallel transfer. Takewhale uses different chunkers per file type:
 
 For formats without a dedicated parser, FastCDC's average chunk size scales
 with file size:
@@ -79,20 +79,20 @@ have a dedicated chunker — it uses generic FastCDC with small
 creative-container params (1 MB avg / 512 KB–4 MB) for faster re-sync after
 an embedded-stream shift. PDF, AI, Figma, Sketch, XD and IDML files also get
 forced cuts at embedded-stream boundaries (on by default since v0.6.0-rc.1;
-`MEDIAGIT_STREAM_CUTS=0` disables it).
+`TAKEWHALE_STREAM_CUTS=0` disables it).
 
 **Deduplication**: Identical chunks across files or versions are stored only once. For a 6 GB CSV dataset, this yielded 83% storage savings in testing.
 
 ## Storage Backend Performance
 
-Cloud backend speed depends on your network and region, not MediaGit. See [BENCHMARKS.md](https://github.com/winnyboy5/mediagit-core/blob/main/BENCHMARKS.md) for measured WAN-bound results.
+Cloud backend speed depends on your network and region, not Takewhale. See [BENCHMARKS.md](https://github.com/winnyboy5/takewhale-core/blob/main/BENCHMARKS.md) for measured WAN-bound results.
 
 ### S3 Transfer Optimization
 
 ```bash
-MEDIAGIT_UPLOAD_CONCURRENCY=32    # parallel chunk uploads (default 32)
-MEDIAGIT_DOWNLOAD_CONCURRENCY=32  # parallel chunk downloads (default 32; 24 on the pack range-GET path)
-MEDIAGIT_HTTP_POOL_MAX=64         # idle connections kept per host (default 64)
+TAKEWHALE_UPLOAD_CONCURRENCY=32    # parallel chunk uploads (default 32)
+TAKEWHALE_DOWNLOAD_CONCURRENCY=32  # parallel chunk downloads (default 32; 24 on the pack range-GET path)
+TAKEWHALE_HTTP_POOL_MAX=64         # idle connections kept per host (default 64)
 ```
 
 Equivalent `config.toml` keys exist for the first two
@@ -107,14 +107,14 @@ Cache size is controlled by **environment variables, not config keys**. The
 and validated, and no cache ever read it:
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=1024             # 1 GiB, for large repos
-export MEDIAGIT_CHUNK_CACHE_BYTES=536870912   # 512 MiB delta-base cache (used by add)
+export TAKEWHALE_ODB_CACHE_MB=1024             # 1 GiB, for large repos
+export TAKEWHALE_CHUNK_CACHE_BYTES=536870912   # 512 MiB delta-base cache (used by add)
 ```
 
 For workstations with < 8 GB RAM:
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=256
+export TAKEWHALE_ODB_CACHE_MB=256
 ```
 
 Defaults: 512 MiB and 128 MiB respectively. There is no TTL setting — neither
@@ -127,7 +127,7 @@ things about that are worth knowing.
 
 ### The working tree is written while media is still downloading
 
-Small files are complete as soon as the initial transfer finishes, so MediaGit
+Small files are complete as soon as the initial transfer finishes, so Takewhale
 writes them immediately instead of waiting for large media to finish arriving.
 Only files backed by chunked media wait for their own chunks.
 
@@ -135,7 +135,7 @@ This is on by default. To turn it off — to compare timings, or to rule it out
 while diagnosing something:
 
 ```bash
-MEDIAGIT_CLONE_OVERLAP=0 mediagit clone http://server:3000/my-project
+TAKEWHALE_CLONE_OVERLAP=0 takewhale clone http://server:3000/my-project
 ```
 
 Both settings produce an identical working tree; only the order of writes
@@ -148,8 +148,8 @@ directory is **kept**. Re-run the same `clone` command against the same URL and
 branch, and it skips everything already downloaded:
 
 ```bash
-mediagit clone http://server:3000/my-project    # interrupted at 90%
-mediagit clone http://server:3000/my-project    # resumes; re-downloads only what is missing
+takewhale clone http://server:3000/my-project    # interrupted at 90%
+takewhale clone http://server:3000/my-project    # resumes; re-downloads only what is missing
 ```
 
 Details worth knowing:
@@ -159,7 +159,7 @@ Details worth knowing:
 - A clone that fails during *setup* — bad URL, bad credentials, no such
   repository — still cleans up after itself. There is nothing to resume, and
   leaving a stub directory behind would just make the next attempt fail.
-- MediaGit will only resume into a directory it can prove it created, and only
+- Takewhale will only resume into a directory it can prove it created, and only
   for the same URL and branch. Any other existing directory is refused, as
   before. To start over, delete the directory.
 
@@ -174,7 +174,7 @@ Since v0.6.0-rc.1, delta apply and chunk hash checks during checkout run in para
 Run after many branch deletions or partial operations:
 
 ```bash
-mediagit gc
+takewhale gc
 ```
 
 GC removes unreferenced objects and repacks data. Safe to run any time.
@@ -183,16 +183,16 @@ GC removes unreferenced objects and repacks data. Safe to run any time.
 
 ```bash
 # Quick check (metadata only)
-mediagit fsck
+takewhale fsck
 
 # Full cryptographic verification
-mediagit verify
+takewhale verify
 ```
 
 ### Statistics
 
 ```bash
-mediagit stats
+takewhale stats
 ```
 
 Shows compression ratio, deduplication rate, object count, and chunk distribution by file category.
@@ -203,17 +203,17 @@ For investigating performance bottlenecks in development:
 
 ```bash
 # Enable trace-level logging
-RUST_LOG=mediagit_versioning=trace mediagit add large-file.psd
+RUST_LOG=takewhale_versioning=trace takewhale add large-file.psd
 
 # Benchmark specific operations
-cargo bench --workspace -p mediagit-compression
+cargo bench --workspace -p takewhale-compression
 ```
 
 ## CI/CD Performance Tips
 
 - **Cache the binary**: Download once, cache with `actions/cache`, skip re-download on subsequent runs
 - **Parallel jobs**: Match `--jobs` to the CI runner's CPU count (`nproc` on Linux)
-- **Avoid re-verifying in CI**: `mediagit fsck` is fast; `mediagit verify` does full BLAKE3 re-reads and is slower
+- **Avoid re-verifying in CI**: `takewhale fsck` is fast; `takewhale verify` does full BLAKE3 re-reads and is slower
 - **Use regional buckets**: Place S3 buckets in the same region as your CI runners
 
 ## See Also

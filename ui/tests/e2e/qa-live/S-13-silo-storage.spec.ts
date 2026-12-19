@@ -10,10 +10,10 @@ import { copyCorpus, hashCompare, intCheck } from './integrity'
 // S-13: server storage on S3-compatible Silo at :9000, set from the app's "New local server" dialog.
 // Uses an existing bucket and a fresh folder (prefix) inside it. Creates no bucket.
 const SRV = join(WORK, 'app-server')
-const S3 = { endpoint: 'http://127.0.0.1:9000', bucket: 'mediagit-qa-suite', region: 'us-east-1', key: 'minioadmin', secret: 'minioadmin' }
+const S3 = { endpoint: 'http://127.0.0.1:9000', bucket: 'takewhale-qa-suite', region: 'us-east-1', key: 'minioadmin', secret: 'minioadmin' }
 const PREFIX = `qa-live-s13-${Date.now()}`
 const ADMIN = { user: 'qaadmin', email: 'qaadmin@example.test', pass: 'Qa-Live!2026-admin' }
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const BIG = 'video-implementation/DW0001C004_251020_113048_p1I7H.mxf'
 const RAW = /os error|panicked|exit code|stderr|\bErr\(|dispatch failure|SdkError|status code|HTTP \d{3}|\b40[0-9]\b|\b50[0-9]\b/i
 
@@ -31,7 +31,7 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
   const rec = await Recorder.start('S-13', 'silo-storage', { gui: true })
   const page = rec.page!
   if (!MCLI || !existsSync(MCLI)) {
-    rec.skip(`MG_QA_MCLI not set or missing (${MCLI ?? 'unset'}): the Silo mcli client is needed to list buckets`)
+    rec.skip(`TW_QA_MCLI not set or missing (${MCLI ?? 'unset'}): the Silo mcli client is needed to list buckets`)
     await rec.finish(); await closeTerm(); return
   }
   const health = await fetch(`${S3.endpoint}/minio/health/live`).then((r) => r.status).catch(() => 0)
@@ -126,7 +126,7 @@ test('S-13 Server storage on Silo (S3) from the app', async () => {
     rec.note(`login ok but no token found; keys: ${text.slice(0, 200).replace(/"[A-Za-z0-9._-]{40,}"/g, '"<hidden>"')}`)
   }
   rec.check(!!tok, 'setup: admin can sign in over HTTP')
-  const env = { ...NOKEY, MEDIAGIT_TOKEN: tok ?? '' }
+  const env = { ...NOKEY, TAKEWHALE_TOKEN: tok ?? '' }
   const root = join(WORK, 'S-13'); rmSync(root, { recursive: true, force: true }); mkdirSync(root, { recursive: true })
   const a = join(root, 'a'); mkdirSync(a)
   const mk = await rec.cli(root, ['remote', 'repos', 'create', 'film', '--server', b], { env })

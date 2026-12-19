@@ -4,14 +4,14 @@ param()
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 $Phase = "04_economics"
 
-# Pin the CDC seed for economics measurement: every `mediagit init` otherwise
+# Pin the CDC seed for economics measurement: every `takewhale init` otherwise
 # draws a random seed, and v3+ dedup on shifted-content chains (wav fade/append/
 # trim) swings 2-4pp on boundary alignment alone (I11 RCA 2026-07-16: same
 # release binary spanned 94.6-99.5 across three seed draws). A regression gate
 # must be deterministic; real-world unpinned behavior is covered by every other
 # phase. Value is arbitrary but MUST stay fixed - changing it re-anchors every
 # threshold below.
-$env:MEDIAGIT_CDC_SEED = "20260716"
+$env:TAKEWHALE_CDC_SEED = "20260716"
 
 $OUT = Join-Path $QA.Logs "economics.tsv"
 $HEADER = @("family", "version", "fileMB", "odbGrowthMB", "savedPct", "addSec", "commitSec")
@@ -108,7 +108,7 @@ foreach ($fam in $families.Keys) {
   }
 
   $rp = Join-Path $EC $fam
-  $init = Invoke-MG $null @("init", $rp) $Phase
+  $init = Invoke-TW $null @("init", $rp) $Phase
   if ($init.Exit -ne 0) { Write-QaLog $Phase "init failed for $fam : $($init.Out)"; continue }
 
   $ext = [IO.Path]::GetExtension($files[0])
@@ -122,9 +122,9 @@ foreach ($fam in $families.Keys) {
     # the number the addSec column and the report both claim to show. This used to
     # discard the add result and record the COMMIT time under the addSec heading -
     # a near-zero figure that made the expensive half of the pipeline look free.
-    $a = Invoke-MG $rp @("add", "asset$ext") $Phase
-    $c = Invoke-MG $rp @("commit", "-m", "v$i") $Phase
-    $odb = Get-DirMB (Join-Path $rp ".mediagit")
+    $a = Invoke-TW $rp @("add", "asset$ext") $Phase
+    $c = Invoke-TW $rp @("commit", "-m", "v$i") $Phase
+    $odb = Get-DirMB (Join-Path $rp ".takewhale")
     $fmb = [math]::Round((Get-Item $f).Length / 1MB, 2)
     $growth = [math]::Round($odb - $prev, 2)
     $saved = if ($fmb -gt 0) { [math]::Round((1 - $growth / $fmb) * 100, 1) } else { 0 }
@@ -140,15 +140,15 @@ foreach ($fam in $families.Keys) {
   }
 
   # repack + fsck invariant
-  Invoke-MG $rp @("gc", "--repack", "-y") $Phase | Out-Null
-  $fsck = Invoke-MG $rp @("fsck", "--full") $Phase
+  Invoke-TW $rp @("gc", "--repack", "-y") $Phase | Out-Null
+  $fsck = Invoke-TW $rp @("fsck", "--full") $Phase
   $fsckClean = ($fsck.Exit -eq 0) -and ($fsck.Out -notmatch "corrupt|missing|failed")
   Write-QaGate $Phase "fsck-clean-$fam" $fsckClean "exit=$($fsck.Exit)"
   if (-not $fsckClean) { $gateFailCount++ }
 
   # stats --json totals vs measured ODB dir size, within 2%
-  $statsRes = Invoke-MG $rp @("stats", "--json") $Phase
-  $odbActualMB = Get-DirMB (Join-Path $rp ".mediagit")
+  $statsRes = Invoke-TW $rp @("stats", "--json") $Phase
+  $odbActualMB = Get-DirMB (Join-Path $rp ".takewhale")
   try {
     $statsJson = $statsRes.Out | ConvertFrom-Json
     $reportedMB = $null
@@ -203,7 +203,7 @@ if ($statsGated.Count -eq 0) {
 
 # ---- container-savings gates (stream-boundary cuts, .ai zstd) ----
 #
-# MEDIAGIT_STREAM_CUTS (default ON for pdf/ai/fig/sketch/xd/idml; =0 turns it off):
+# TAKEWHALE_STREAM_CUTS (default ON for pdf/ai/fig/sketch/xd/idml; =0 turns it off):
 # the product claim is that cutting at stream boundaries never COSTS storage and
 # never changes content. Checked on a real .fig chain (default vs knob off) and on
 # PSD, which stream cuts do not touch, so its store must not move. Fixtures:
@@ -228,25 +228,25 @@ function Edit-QaBytes([string]$Path, [int]$Seed, [int]$SliceLen = 4096) {
 # "" leaves the knob unset (product default). Returns Repo, Ext, Oids, Bytes (store size).
 function New-QaChainRepo([string]$Name, [string[]]$Files, [string]$StreamCuts) {
   $rp = Join-Path $EC $Name
-  $init = Invoke-MG $null @("init", $rp) $Phase
+  $init = Invoke-TW $null @("init", $rp) $Phase
   if ($init.Exit -ne 0) { throw "init failed for $Name : $($init.Out)" }
   $ext = [IO.Path]::GetExtension($Files[0])
   $oids = @()
-  $saved = $env:MEDIAGIT_STREAM_CUTS
+  $saved = $env:TAKEWHALE_STREAM_CUTS
   try {
-    if ($StreamCuts) { $env:MEDIAGIT_STREAM_CUTS = $StreamCuts } else { Remove-Item Env:\MEDIAGIT_STREAM_CUTS -EA SilentlyContinue }
+    if ($StreamCuts) { $env:TAKEWHALE_STREAM_CUTS = $StreamCuts } else { Remove-Item Env:\TAKEWHALE_STREAM_CUTS -EA SilentlyContinue }
     $i = 0
     foreach ($f in $Files) {
       $i++
       Copy-Item $f (Join-Path $rp "asset$ext") -Force
-      Invoke-MG $rp @("add", "asset$ext") $Phase -TimeoutSec 3600 | Out-Null
-      $c = Invoke-MG $rp @("commit", "-m", "v$i") $Phase -TimeoutSec 3600
+      Invoke-TW $rp @("add", "asset$ext") $Phase -TimeoutSec 3600 | Out-Null
+      $c = Invoke-TW $rp @("commit", "-m", "v$i") $Phase -TimeoutSec 3600
       $oids += $(if ($c.Out -match "Created commit ([0-9a-fA-F]{8,})") { $Matches[1] } else { $null })
     }
   } finally {
-    if ($null -ne $saved) { $env:MEDIAGIT_STREAM_CUTS = $saved } else { Remove-Item Env:\MEDIAGIT_STREAM_CUTS -EA SilentlyContinue }
+    if ($null -ne $saved) { $env:TAKEWHALE_STREAM_CUTS = $saved } else { Remove-Item Env:\TAKEWHALE_STREAM_CUTS -EA SilentlyContinue }
   }
-  return @{ Repo = $rp; Ext = $ext; Oids = $oids; Bytes = (Get-QaDirBytes (Join-Path $rp ".mediagit")) }
+  return @{ Repo = $rp; Ext = $ext; Oids = $oids; Bytes = (Get-QaDirBytes (Join-Path $rp ".takewhale")) }
 }
 
 # reset --hard to each oid and compare the materialized asset to the source file.
@@ -258,7 +258,7 @@ function Test-QaChainExact($Chain, [string[]]$Sources) {
     # Delete first: checkout skips a file that already matches, so without this the
     # last (or only) version would be hashed against itself and never read from the store.
     Remove-Item -LiteralPath $asset -Force -EA SilentlyContinue
-    $rs = Invoke-MG $Chain.Repo @("reset", "--hard", $Chain.Oids[$v]) $Phase -TimeoutSec 3600
+    $rs = Invoke-TW $Chain.Repo @("reset", "--hard", $Chain.Oids[$v]) $Phase -TimeoutSec 3600
     $ok = ($rs.Exit -eq 0) -and (Test-Path $asset) -and ((Get-QaHash $asset) -eq (Get-QaHash $Sources[$v]))
     if (-not $ok) { $bad += "v$($v + 1):exit=$($rs.Exit)" }
   }
@@ -282,7 +282,7 @@ if ($figFiles.Count -lt 3) {
   $le = $figOn.Bytes -lt $figOff.Bytes
   Write-QaGate $Phase "stream-cuts-fig-store-not-larger" $le "default=$($figOn.Bytes) off=$($figOff.Bytes) (default must be < off)"
   if (-not $le) { $gateFailCount++ }
-  $ff = Invoke-MG $figOn.Repo @("fsck", "--full") $Phase -TimeoutSec 3600
+  $ff = Invoke-TW $figOn.Repo @("fsck", "--full") $Phase -TimeoutSec 3600
   $ffOk = ($ff.Exit -eq 0) -and ($ff.Out -notmatch "corrupt|missing|failed")
   Write-QaGate $Phase "stream-cuts-fig-fsck" $ffOk "exit=$($ff.Exit)"
   if (-not $ffOk) { $gateFailCount++ }
@@ -336,10 +336,10 @@ if ((Test-Path $compareScript) -and (Test-Path $baseline) -and (Test-Path $dedup
   # dedup_report.exe prints JSON to stdout and a PEAK_RSS_MB diagnostic line to stderr - drop stderr so it can't corrupt the JSON.
   # dedup_report has no repo config (seed 0 = deterministic) and its baseline
   # was locked under that regime - shield it from this phase's pinned seed.
-  $savedSeed = $env:MEDIAGIT_CDC_SEED
-  Remove-Item Env:MEDIAGIT_CDC_SEED -ErrorAction SilentlyContinue
+  $savedSeed = $env:TAKEWHALE_CDC_SEED
+  Remove-Item Env:TAKEWHALE_CDC_SEED -ErrorAction SilentlyContinue
   $reportOut = & $dedupExe 2>$null
-  $env:MEDIAGIT_CDC_SEED = $savedSeed
+  $env:TAKEWHALE_CDC_SEED = $savedSeed
   $reportOut | Set-Content $currentJson
   $global:LASTEXITCODE = 0
   & powershell -NoProfile -File $compareScript -Baseline $baseline -Current $currentJson 2>&1 | Add-Content (Join-Path $QA.Logs "$Phase-cmds.log")
@@ -347,7 +347,7 @@ if ((Test-Path $compareScript) -and (Test-Path $baseline) -and (Test-Path $dedup
   Write-QaGate $Phase "compare-dedup" $dedupPass "exit=$LASTEXITCODE"
   if (-not $dedupPass) { $gateFailCount++ }
 } else {
-  Write-QaLog $Phase "compare-dedup skipped: prebuilt dedup_report.exe not found at $dedupExe (build with: cargo build --release -p mediagit-versioning --example dedup_report)"
+  Write-QaLog $Phase "compare-dedup skipped: prebuilt dedup_report.exe not found at $dedupExe (build with: cargo build --release -p takewhale-versioning --example dedup_report)"
 }
 
 Write-QaLog $Phase "done: families=$($families.Count) gateFailures=$gateFailCount"

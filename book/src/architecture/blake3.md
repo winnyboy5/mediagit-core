@@ -1,6 +1,6 @@
 # BLAKE3 Hashing
 
-MediaGit identifies every object — blobs, trees, commits, tags, and chunks — by its **BLAKE3** content hash. BLAKE3 replaced SHA-256 as the object hash during the beta cycle and is now the sole hashing primitive for content addressing.
+Takewhale identifies every object — blobs, trees, commits, tags, and chunks — by its **BLAKE3** content hash. BLAKE3 replaced SHA-256 as the object hash during the beta cycle and is now the sole hashing primitive for content addressing.
 
 ## Why BLAKE3 over SHA-256
 
@@ -12,7 +12,7 @@ MediaGit identifies every object — blobs, trees, commits, tags, and chunks —
 | Large-input parallelism | None | Tree-structured (`update_rayon`) |
 | Security margin | 128-bit collision | 128-bit collision |
 
-BLAKE3 keeps the same 256-bit security level and the same 64-hex on-screen representation, so OIDs look identical to users. What changes is speed: for the large media files MediaGit targets (multi-hundred-MB PSDs, 3D scenes, video), hashing was a measurable share of `add`/`commit` time. BLAKE3's internal Merkle-tree structure lets it split a large input into chunks and hash them in parallel across cores, then combine the subtree roots — turning a serial bottleneck into a parallel one.
+BLAKE3 keeps the same 256-bit security level and the same 64-hex on-screen representation, so OIDs look identical to users. What changes is speed: for the large media files Takewhale targets (multi-hundred-MB PSDs, 3D scenes, video), hashing was a measurable share of `add`/`commit` time. BLAKE3's internal Merkle-tree structure lets it split a large input into chunks and hash them in parallel across cores, then combine the subtree roots — turning a serial bottleneck into a parallel one.
 
 ## Digest and OID
 
@@ -38,7 +38,7 @@ graph TD
     style OID fill:#e8f5e9
 ```
 
-For inputs above roughly 128 KiB, MediaGit hashes through the tree-parallel path (`Hasher::update_rayon`, gated behind the `rayon` feature). Smaller inputs use the plain incremental path. Both produce bit-identical digests.
+For inputs above roughly 128 KiB, Takewhale hashes through the tree-parallel path (`Hasher::update_rayon`, gated behind the `rayon` feature). Smaller inputs use the plain incremental path. Both produce bit-identical digests.
 
 ## Single Entry Point
 
@@ -64,7 +64,7 @@ let oid = hasher.finalize();
 
 Routing every call through `hash.rs` guarantees that the OID definition stays consistent across the ODB, chunking, delta verification, and pack integrity checks. No call site constructs a hasher directly.
 
-> **Note on `sha2`**: SHA-256/SHA-512 are still present in `mediagit-security`, used only for key derivation and API-key handling. They are **not** used for object hashing.
+> **Note on `sha2`**: SHA-256/SHA-512 are still present in `takewhale-security`, used only for key derivation and API-key handling. They are **not** used for object hashing.
 
 ## Migration Note
 

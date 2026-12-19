@@ -29,7 +29,7 @@ onMounted(check)
 <template>
   <RouterView v-if="route.meta.bare" />
   <ErrorState v-else-if="state === 'blocked'" class="block" :code="blocker.code" :message="blocker.message" :details="blocker.details" @retry="check" />
-  <p v-else-if="state === 'checking'" class="boot" role="status">Starting MediaGit…</p>
+  <p v-else-if="state === 'checking'" class="boot" role="status">Starting Takewhale…</p>
   <App v-else />
 </template>
 

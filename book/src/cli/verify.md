@@ -1,11 +1,11 @@
-# mediagit verify
+# takewhale verify
 
 Verify integrity of specific objects or files.
 
 ## Synopsis
 
 ```bash
-mediagit verify [OPTIONS] [COMMIT]
+takewhale verify [OPTIONS] [COMMIT]
 ```
 
 ## Description
@@ -48,24 +48,24 @@ Suppress output except errors.
 
 #### `--color <WHEN>`
 Colored output: `always`, `auto`, or `never`. Default: `auto`. Global option, shared by every
-`mediagit` subcommand.
+`takewhale` subcommand.
 
 #### `-C`, `--repository <PATH>`
 Run as if `verify` was started in `<PATH>` instead of the current directory. Global option,
-shared by every `mediagit` subcommand.
+shared by every `takewhale` subcommand.
 
 #### `-h`, `--help`
 Print help for `verify` and exit.
 
 #### `-V`, `--version`
-Print the `mediagit` version and exit.
+Print the `takewhale` version and exit.
 
 ## Examples
 
 ### Verify specific object
 
 ```bash
-$ mediagit verify a3c8f9d
+$ takewhale verify a3c8f9d
 ✔ Verifying repository integrity...
   Range: (root) → a3c8f9d
   Commits to verify: 1
@@ -76,7 +76,7 @@ $ mediagit verify a3c8f9d
 ### Verify the whole repository (default)
 
 ```bash
-$ mediagit verify
+$ takewhale verify
 ✔ Verifying repository integrity...
 ✅ All verifications passed
 ```
@@ -84,7 +84,7 @@ $ mediagit verify
 ### Verify a commit range
 
 ```bash
-$ mediagit verify --start abc1234 --end def5678
+$ takewhale verify --start abc1234 --end def5678
 ✔ Verifying repository integrity...
   Range: abc1234 → def5678
   Commits to verify: 5
@@ -94,7 +94,7 @@ $ mediagit verify --start abc1234 --end def5678
 ### Verbose output
 
 ```bash
-$ mediagit verify -v HEAD
+$ takewhale verify -v HEAD
 ✔ Verifying repository integrity...
 
 📊 Verification Statistics:
@@ -107,7 +107,7 @@ $ mediagit verify -v HEAD
 ### Detailed report
 
 ```bash
-$ mediagit verify --detailed
+$ takewhale verify --detailed
 ✔ Verifying repository integrity...
 
 📊 Verification Statistics:
@@ -120,7 +120,7 @@ $ mediagit verify --detailed
 ### Quick mode (minimal checks)
 
 ```bash
-$ mediagit verify --quick
+$ takewhale verify --quick
 ✔ Verifying repository integrity...
 ✅ All verifications passed
 ```
@@ -128,7 +128,7 @@ $ mediagit verify --quick
 ### Quiet mode (exit code only)
 
 ```bash
-$ mediagit verify --quiet
+$ takewhale verify --quiet
 $ echo $?
 0  # 0 = all valid, 1 = errors found
 ```
@@ -138,7 +138,7 @@ $ echo $?
 ### Corrupt Object
 
 ```bash
-$ mediagit verify --detailed
+$ takewhale verify --detailed
 ✔ Verifying repository integrity...
 
 ❌ Verification Errors:
@@ -153,21 +153,21 @@ error: Verification failed with 1 error(s)
 ### After pull or clone
 
 ```bash
-$ mediagit pull
-$ mediagit verify HEAD
+$ takewhale pull
+$ takewhale verify HEAD
 ```
 
 ### Before push
 
 ```bash
-$ mediagit verify --detailed
-$ mediagit push
+$ takewhale verify --detailed
+$ takewhale push
 ```
 
 ### CI pipeline (fast)
 
 ```bash
-$ mediagit verify --quick --quiet || exit 1
+$ takewhale verify --quick --quiet || exit 1
 ```
 
 ## Exit Status
@@ -188,7 +188,7 @@ Use `verify` for spot-checks; `fsck` for complete validation.
 
 ## See Also
 
-- [mediagit fsck](./fsck.md) - Full repository verification
-- [mediagit gc](./gc.md) - Garbage collection with verification
-- [mediagit stats](./stats.md) - Repository statistics
-- [mediagit show](./show.md) - Show object contents
+- [takewhale fsck](./fsck.md) - Full repository verification
+- [takewhale gc](./gc.md) - Garbage collection with verification
+- [takewhale stats](./stats.md) - Repository statistics
+- [takewhale show](./show.md) - Show object contents

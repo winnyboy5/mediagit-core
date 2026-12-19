@@ -1,12 +1,12 @@
 # Frequently Asked Questions
 
-## How is MediaGit different from Git-LFS?
+## How is Takewhale different from Git-LFS?
 
 Git-LFS is an extension to Git that replaces large files with text pointers and stores the actual content on a separate LFS server. It requires a Git repository and a Git-LFS-compatible server.
 
-MediaGit is a standalone version control system purpose-built for large media files. Key differences:
+Takewhale is a standalone version control system purpose-built for large media files. Key differences:
 
-| | MediaGit | Git-LFS |
+| | Takewhale | Git-LFS |
 |---|---|---|
 | **Git required** | No — fully standalone | Yes — wraps Git |
 | **Chunking** | Content-aware chunking (FastCDC, StreamCDC) | No chunking |
@@ -16,13 +16,13 @@ MediaGit is a standalone version control system purpose-built for large media fi
 | **Cloud backends** | S3, Azure, GCS, MinIO, B2 | Server-specific |
 | **File size limit** | No practical limit | Depends on server |
 
-For a detailed comparison, see [MediaGit vs Git-LFS](./vs-git-lfs.md).
+For a detailed comparison, see [Takewhale vs Git-LFS](./vs-git-lfs.md).
 
 ---
 
 ## What file sizes are supported?
 
-MediaGit has no hard file size limit. Content-defined chunking (FastCDC)
+Takewhale has no hard file size limit. Content-defined chunking (FastCDC)
 scales its average chunk size with the file size so chunk *count* stays
 manageable for very large files:
 
@@ -33,14 +33,14 @@ manageable for very large files:
 
 Format-aware chunkers (MP4/MOV, MKV, GLB, STL, PLY, FBX, Blender, ...) use their
 own structure-based split instead of these generic tiers, up to a size cap
-(`MEDIAGIT_CONTAINER_CHUNK_CAP_MB`, default 100 MB) above which they fall
+(`TAKEWHALE_CONTAINER_CHUNK_CAP_MB`, default 100 MB) above which they fall
 back to plain content-defined chunking. The MP4/MOV family is exempt: it uses
 frame-aligned chunking at any file size.
 
 Performance for large files benefits from the `--jobs` flag:
 
 ```bash
-mediagit add --jobs 16 huge-video.mp4
+takewhale add --jobs 16 huge-video.mp4
 ```
 
 ---
@@ -63,7 +63,7 @@ For CI/CD environments, use the same region as your runners to minimize latency 
 
 ## How does delta encoding work?
 
-When you add a new version of a file that already exists in the repository, MediaGit computes a similarity score between the new file's chunks and the stored chunks. If the chunks are sufficiently similar, it stores only the difference (delta) rather than a full copy.
+When you add a new version of a file that already exists in the repository, Takewhale computes a similarity score between the new file's chunks and the stored chunks. If the chunks are sufficiently similar, it stores only the difference (delta) rather than a full copy.
 
 Similarity thresholds vary by file type:
 - AI/PDF/PSD files: 15% similarity required
@@ -71,19 +71,19 @@ Similarity thresholds vary by file type:
 - Text/code files (txt, py, rs, js, ...): 85% similarity required
 - Unknown/general files: 30% similarity required
 
-For `.safetensors` checkpoints there is an experimental opt-in mode, `MEDIAGIT_TENSOR_DELTA=1` (v0.6.0-rc.1): each 1 MiB chunk is stored as the XOR of its float byte-planes against the previous version. Measured -12% to -49% stored; checkout of the newest version can be up to about 1 s slower on deep chains. Older binaries cannot read these deltas.
+For `.safetensors` checkpoints there is an experimental opt-in mode, `TAKEWHALE_TENSOR_DELTA=1` (v0.6.0-rc.1): each 1 MiB chunk is stored as the XOR of its float byte-planes against the previous version. Measured -12% to -49% stored; checkout of the newest version can be up to about 1 s slower on deep chains. Older binaries cannot read these deltas.
 
 Delta chains are capped at depth 10 to prevent slow reads.
 
-`mediagit gc --repack` adds one more step. It stores older versions of a file as differences from the next newer version, and keeps the newest version whole. This runs only when you ask for it, never on `add`. Every read of such a version is checked against its hash. `push` and `clone` send whole objects.
+`takewhale gc --repack` adds one more step. It stores older versions of a file as differences from the next newer version, and keeps the newest version whole. This runs only when you ask for it, never on `add`. Every read of such a version is checked against its hash. `push` and `clone` send whole objects.
 
 ---
 
-## Does MediaGit work with Git?
+## Does Takewhale work with Git?
 
-No. MediaGit is an independent version control system, not a Git extension or plugin. It uses its own object database, ref format, and wire protocol. You cannot push a MediaGit repository to GitHub/GitLab.
+No. Takewhale is an independent version control system, not a Git extension or plugin. It uses its own object database, ref format, and wire protocol. You cannot push a Takewhale repository to GitHub/GitLab.
 
-Use MediaGit alongside Git: keep source code in Git, keep large media assets in MediaGit.
+Use Takewhale alongside Git: keep source code in Git, keep large media assets in Takewhale.
 
 ---
 
@@ -92,38 +92,38 @@ Use MediaGit alongside Git: keep source code in Git, keep large media assets in 
 The migration process:
 
 1. Export your Git-LFS files: `git lfs pull`
-2. Initialize a MediaGit repository: `mediagit init`
-3. Add the exported files: `mediagit add --all`
-4. Commit: `mediagit commit -m "Initial import from Git-LFS"`
+2. Initialize a Takewhale repository: `takewhale init`
+3. Add the exported files: `takewhale add --all`
+4. Commit: `takewhale commit -m "Initial import from Git-LFS"`
 
 For large repositories, use the parallel add flag to speed up ingestion:
 
 ```bash
-mediagit add --jobs $(nproc) --all
+takewhale add --jobs $(nproc) --all
 ```
 
 ---
 
 ## How do I undo a commit?
 
-MediaGit provides two commands for undoing commits:
+Takewhale provides two commands for undoing commits:
 
 **Revert** — creates a new commit that undoes a previous commit (preserves history):
 ```bash
-mediagit revert <commit-hash>   # undo a specific commit
+takewhale revert <commit-hash>   # undo a specific commit
 ```
 
 **Reset** — moves the current branch pointer backward (rewrites history):
 ```bash
-mediagit reset --soft HEAD~1    # undo commit but keep changes staged
-mediagit reset --mixed HEAD~1   # undo commit and unstage changes (default)
-mediagit reset --hard HEAD~1    # undo commit and discard changes
+takewhale reset --soft HEAD~1    # undo commit but keep changes staged
+takewhale reset --mixed HEAD~1   # undo commit and unstage changes (default)
+takewhale reset --hard HEAD~1    # undo commit and discard changes
 ```
 
-For recovering specific files from an earlier commit, use `mediagit show`:
+For recovering specific files from an earlier commit, use `takewhale show`:
 ```bash
-mediagit log --oneline          # find the target commit hash
-mediagit show <hash>:<path>     # inspect a file from that commit
+takewhale log --oneline          # find the target commit hash
+takewhale show <hash>:<path>     # inspect a file from that commit
 ```
 
 ---
@@ -133,22 +133,22 @@ mediagit show <hash>:<path>     # inspect a file from that commit
 Yes. Push your changes to a shared remote:
 
 ```bash
-mediagit push origin main
+takewhale push origin main
 ```
 
 Others pull updates:
 
 ```bash
-mediagit pull origin main
+takewhale pull origin main
 ```
 
 Concurrent writes to the same branch follow a push/pull model similar to Git.
 
 ---
 
-## What compression algorithm does MediaGit use?
+## What compression algorithm does Takewhale use?
 
-MediaGit's `SmartCompressor` picks one of four strategies automatically per file type — you don't choose an algorithm yourself:
+Takewhale's `SmartCompressor` picks one of four strategies automatically per file type — you don't choose an algorithm yourself:
 
 - **Store** (no recompression) for already-compressed formats: JPEG, PNG, MP4, ZIP, InDesign, Office documents
 - **Zstd** (Best or Default level, depending on format) for uncompressed images (TIFF, RAW, EXR), PSD/3D models/creative project files, PDF/SVG/AI, and as the safe fallback for unknown binary data
@@ -167,8 +167,8 @@ removed in v0.4.0.
 Priority (highest to lowest):
 
 1. `--author "Name <email>"` CLI flag
-2. `MEDIAGIT_AUTHOR_NAME` / `MEDIAGIT_AUTHOR_EMAIL` environment variables
-3. `[author]` section in `.mediagit/config.toml`
+2. `TAKEWHALE_AUTHOR_NAME` / `TAKEWHALE_AUTHOR_EMAIL` environment variables
+3. `[author]` section in `.takewhale/config.toml`
 4. `$USER` environment variable (name only)
 
 ```toml
@@ -187,7 +187,7 @@ Windows ARM64 pre-built binaries are not included in official releases because t
 
 ## See Also
 
-- [MediaGit vs Git-LFS](./vs-git-lfs.md)
+- [Takewhale vs Git-LFS](./vs-git-lfs.md)
 - [Configuration Reference](./config.md)
 - [Environment Variables](./environment.md)
 - [Performance Guide](../guides/performance.md)

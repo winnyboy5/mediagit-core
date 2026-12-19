@@ -1,21 +1,21 @@
-# mediagit tag
+# takewhale tag
 
 Create and manage tags.
 
 ## Synopsis
 
 ```bash
-mediagit tag create <NAME> [<COMMIT>] [-m <MESSAGE>]
-mediagit tag list
-mediagit tag delete <NAME>
-mediagit tag show <NAME>
+takewhale tag create <NAME> [<COMMIT>] [-m <MESSAGE>]
+takewhale tag list
+takewhale tag delete <NAME>
+takewhale tag show <NAME>
 ```
 
 ## Description
 
 Tags mark specific commits with meaningful names (e.g., release versions,
-approved milestone snapshots). MediaGit stores tags as refs under
-`.mediagit/refs/tags/`.
+approved milestone snapshots). Takewhale stores tags as refs under
+`.takewhale/refs/tags/`.
 
 There are two kinds of tag:
 
@@ -26,19 +26,19 @@ There are two kinds of tag:
   `{tag_ref}.meta` sidecar file — annotated tags are now first-class objects
   that push/clone/fsck/gc all understand, not a ref plus a side file.
 
-## Signing (`MEDIAGIT_SIGN`)
+## Signing (`TAKEWHALE_SIGN`)
 
 Annotated tags can be signed with your **existing OpenSSH ed25519 key**
-(`~/.ssh/id_ed25519` — override with `MEDIAGIT_SIGN_KEY`). This is opt-in
+(`~/.ssh/id_ed25519` — override with `TAKEWHALE_SIGN_KEY`). This is opt-in
 (off by default) and reuses the SSH key you already manage for familiar
-key-handling UX — but the signature itself is **MediaGit-native**: an
+key-handling UX — but the signature itself is **Takewhale-native**: an
 OpenSSH-armored `SshSig` blob stored inside the Tag object. It is not git's
 tag-signing format, and git interoperability is not a design goal —
-MediaGit is a standalone VCS.
+Takewhale is a standalone VCS.
 
 ```bash
-MEDIAGIT_SIGN=1 mediagit tag create v1.0 -m "Q3 release"
-mediagit tag verify v1.0
+TAKEWHALE_SIGN=1 takewhale tag create v1.0 -m "Q3 release"
+takewhale tag verify v1.0
 ```
 
 `tag verify` reports one of: `valid signature, signed by <fingerprint>`,
@@ -47,11 +47,11 @@ mediagit tag verify v1.0
 key **embedded in the signature itself**, so it works on any clone with no
 local key configured. This is a trust-on-first-use model: "valid" proves
 the tag contents are exactly what the reported key signed — whether you
-trust the person holding that key is your call (MediaGit keeps no trust
+trust the person holding that key is your call (Takewhale keeps no trust
 store; compare the fingerprint out of band). Passphrase-protected keys are
 detected and rejected with a clear error message; passphrase prompting is
-not implemented yet — use an unencrypted key or point `MEDIAGIT_SIGN_KEY`
-at one. MediaGit does not warn about lax key-file permissions the way ssh
+not implemented yet — use an unencrypted key or point `TAKEWHALE_SIGN_KEY`
+at one. Takewhale does not warn about lax key-file permissions the way ssh
 does — protect your key with filesystem permissions.
 
 ## Subcommands
@@ -61,7 +61,7 @@ does — protect your key with filesystem permissions.
 Create a new tag pointing to a commit.
 
 ```bash
-mediagit tag create <NAME> [<COMMIT>] [-m <MESSAGE>]
+takewhale tag create <NAME> [<COMMIT>] [-m <MESSAGE>]
 ```
 
 Arguments:
@@ -80,7 +80,7 @@ Options:
 List all tags.
 
 ```bash
-mediagit tag list
+takewhale tag list
 ```
 
 Options:
@@ -94,7 +94,7 @@ Options:
 Delete a tag.
 
 ```bash
-mediagit tag delete <NAME>
+takewhale tag delete <NAME>
 ```
 
 Options:
@@ -105,7 +105,7 @@ Options:
 Show tag details.
 
 ```bash
-mediagit tag show <NAME>
+takewhale tag show <NAME>
 ```
 
 Options:
@@ -118,7 +118,7 @@ the signer key embedded in the signature (no local key needed; see the
 trust-model note above). An INVALID signature exits non-zero.
 
 ```bash
-mediagit tag verify <NAME>
+takewhale tag verify <NAME>
 ```
 
 ## Examples
@@ -126,27 +126,27 @@ mediagit tag verify <NAME>
 ### Create a lightweight tag at HEAD
 
 ```bash
-$ mediagit tag create v1.0
+$ takewhale tag create v1.0
 Created lightweight tag 'v1.0' at <64-hex oid>
 ```
 
 ### Create an annotated tag with a message
 
 ```bash
-$ mediagit tag create v2.0 -m "Q2 2025 approved asset set"
+$ takewhale tag create v2.0 -m "Q2 2025 approved asset set"
 Created annotated tag 'v2.0' at <64-hex oid>
 ```
 
 ### Tag a specific commit
 
 ```bash
-$ mediagit tag create approved-2025-06 def5678
+$ takewhale tag create approved-2025-06 def5678
 ```
 
 ### List all tags
 
 ```bash
-$ mediagit tag list
+$ takewhale tag list
 v1.0
 v1.1
 v2.0
@@ -156,7 +156,7 @@ approved-2025-06
 ### Show tag details
 
 ```bash
-$ mediagit tag show v2.0
+$ takewhale tag show v2.0
 Tag:     v2.0
 Commit:  def5678...
 Type:    annotated
@@ -172,14 +172,14 @@ Signature: none (unsigned)
 ### Verify a signed tag
 
 ```bash
-$ mediagit tag verify v2.0
+$ takewhale tag verify v2.0
 Tag 'v2.0': valid signature, signed by SHA256:mVXBazcXfPRnLnDLNXkycrLLLQtu6efGZzMg9C6JAZI (contents intact; key ownership not verified)
 ```
 
 ### Delete a tag
 
 ```bash
-$ mediagit tag delete v1.0
+$ takewhale tag delete v1.0
 Deleted tag 'v1.0'
 ```
 
@@ -211,6 +211,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit log](./log.md) - View commit history with tag decorations
-- [mediagit show](./show.md) - Show tag or commit details
-- [mediagit branch](./branch.md) - Manage branches
+- [takewhale log](./log.md) - View commit history with tag decorations
+- [takewhale show](./show.md) - Show tag or commit details
+- [takewhale branch](./branch.md) - Manage branches

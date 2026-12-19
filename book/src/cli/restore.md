@@ -1,11 +1,11 @@
-# mediagit restore
+# takewhale restore
 
 Put chosen files back to a saved version, throwing away their unsaved changes.
 
 ## Synopsis
 
 ```bash
-mediagit restore [--source <REV>] [--delete-new] [--yes] [--] <PATHS>...
+takewhale restore [--source <REV>] [--delete-new] [--yes] [--] <PATHS>...
 ```
 
 ## Description
@@ -14,7 +14,7 @@ Each named file is written back exactly as it is in the source version (the
 latest version by default), and any staged change to it is dropped. A file
 deleted from the working folder comes back.
 
-**Unsaved changes are lost for good.** MediaGit has no copy of work that was
+**Unsaved changes are lost for good.** Takewhale has no copy of work that was
 never saved in a version, so `restore` never acts without your confirmation:
 
 - In a terminal it lists every file that loses its changes, with sizes, and
@@ -33,7 +33,7 @@ the others still are; the failures are listed and the command exits non-zero.
 
 #### `<PATHS>...`
 Files to restore. Folders are refused: name the files. Paths outside the
-repository and MediaGit's own `.mediagit` folder are refused.
+repository and Takewhale's own `.takewhale` folder are refused.
 
 ## Options
 
@@ -55,13 +55,13 @@ Print nothing on success.
 
 ```bash
 # Throw away the edits to one file (asks first)
-$ mediagit restore -- art/hero.psd
+$ takewhale restore -- art/hero.psd
 
 # Take a file from two versions ago
-$ mediagit restore --source HEAD~2 -- art/hero.psd
+$ takewhale restore --source HEAD~2 -- art/hero.psd
 
 # Delete a scratch render that was never saved (asks first)
-$ mediagit restore --delete-new -- render/tmp.exr
+$ takewhale restore --delete-new -- render/tmp.exr
 ```
 
 ## Exit status
@@ -73,6 +73,6 @@ named without `--delete-new` (`would_delete`), for a refused path
 
 ## See also
 
-- [mediagit reset](./reset.md): move the branch, or unstage files without
+- [takewhale reset](./reset.md): move the branch, or unstage files without
   touching them
-- [mediagit stash](./stash.md): set changes aside instead of throwing them away
+- [takewhale stash](./stash.md): set changes aside instead of throwing them away

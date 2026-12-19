@@ -1,18 +1,18 @@
 // Synthesize every demo caption once into OUT/tts-cache/<sha1(engine|voice|text)>.wav and write manifest.json
 // ({ text: { wav, durationMs } }). demo.ts only reads the manifest; it never synthesizes.
-// MG_DEMO_TTS = kitten (default; local KittenTTS HTTP, MG_DEMO_VOICE=expr-voice-3-m, MG_DEMO_SPEED=1.1) | sapi (fallback) | none
+// TW_DEMO_TTS = kitten (default; local KittenTTS HTTP, TW_DEMO_VOICE=expr-voice-3-m, TW_DEMO_SPEED=1.1) | sapi (fallback) | none
 // Usage: node narrate.mjs [OUT]
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-const OUT = process.argv[2] ?? process.env.MG_DEMO_OUT ?? 'D:\\own\\saas\\qa-live\\demo'
-const engine = process.env.MG_DEMO_TTS ?? 'kitten'
+const OUT = process.argv[2] ?? process.env.TW_DEMO_OUT ?? resolve(import.meta.dirname, '..', '..', '..', '..', '..', 'qa-live', 'demo')
+const engine = process.env.TW_DEMO_TTS ?? 'kitten'
 if (engine === 'none') process.exit(0)
-if (!['sapi', 'kitten'].includes(engine)) { console.error(`narrate: unknown MG_DEMO_TTS=${engine}`); process.exit(2) }
-const speed = Number(process.env.MG_DEMO_SPEED ?? 1.1)
-const voice = engine === 'sapi' ? 'Microsoft Zira Desktop' : (process.env.MG_DEMO_VOICE ?? 'expr-voice-3-m')
+if (!['sapi', 'kitten'].includes(engine)) { console.error(`narrate: unknown TW_DEMO_TTS=${engine}`); process.exit(2) }
+const speed = Number(process.env.TW_DEMO_SPEED ?? 1.1)
+const voice = engine === 'sapi' ? 'Microsoft Zira Desktop' : (process.env.TW_DEMO_VOICE ?? 'expr-voice-3-m')
 const voiceKey = engine === 'kitten' ? `${voice}@${speed}` : voice
 
 const dir = import.meta.dirname

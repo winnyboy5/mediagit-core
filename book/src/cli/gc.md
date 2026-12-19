@@ -1,11 +1,11 @@
-# mediagit gc
+# takewhale gc
 
 Clean up repository and optimize storage.
 
 ## Synopsis
 
 ```bash
-mediagit gc [OPTIONS]
+takewhale gc [OPTIONS]
 ```
 
 ## Description
@@ -26,7 +26,7 @@ Runs garbage collection to reclaim space in the repository:
 By default gc prunes (deletes) everything unreachable it finds; pass
 `--no-prune` to only report what's unreachable without deleting it.
 
-Only one gc runs on a repository at a time (`.mediagit/gc.lock`). A second `gc`
+Only one gc runs on a repository at a time (`.takewhale/gc.lock`). A second `gc`
 waits up to 10 seconds, then fails with the error code `gc_running`; `gc --auto`
 skips at once and tries again at the next trigger.
 
@@ -40,7 +40,7 @@ writer: push deduplicates without re-verifying, so nothing notices until a later
 clone hits a 404 that cannot be satisfied.
 
 So gc refuses to delete anything unreachable that was written within the last
-`MEDIAGIT_GC_GRACE_SECS` seconds (default `3600`): loose objects, chunks, chunk
+`TAKEWHALE_GC_GRACE_SECS` seconds (default `3600`): loose objects, chunks, chunk
 manifests, and blob and chunk deltas. A recent manifest also keeps alive every
 chunk it names, so a push that reuses an old unreferenced chunk instead of
 re-uploading it is safe. In the same way, a recent commit or tree keeps
@@ -76,7 +76,7 @@ later run.
 ### Basic garbage collection
 
 ```bash
-$ mediagit gc
+$ takewhale gc
 → Building reachability graph from refs + index...
 → Scanning object database...
 → Identifying unreachable objects...
@@ -105,7 +105,7 @@ Time taken:              1.24s
 ### Dry run
 
 ```bash
-$ mediagit gc --dry-run
+$ takewhale gc --dry-run
 ℹ Running in dry-run mode (no changes will be made)
 → Building reachability graph from refs + index...
 → Scanning object database...
@@ -131,7 +131,7 @@ Time taken:              0.31s
 anything, and it does not run the chunk/manifest/delta scans:
 
 ```bash
-$ mediagit gc --no-prune
+$ takewhale gc --no-prune
 → Building reachability graph from refs + index...
 → Scanning object database...
 → Identifying unreachable objects...
@@ -152,7 +152,7 @@ Deleting more than 100 unreachable objects normally prompts for confirmation;
 `-y`/`--yes` (or `--auto`) skips it:
 
 ```bash
-$ mediagit gc -y
+$ takewhale gc -y
 → Building reachability graph from refs + index...
 → Scanning object database...
 → Identifying unreachable objects...
@@ -167,12 +167,12 @@ $ mediagit gc -y
 50 MiB or 100 orphaned objects, and never prompts for confirmation:
 
 ```bash
-$ mediagit gc --auto -v
+$ takewhale gc --auto -v
 ℹ auto-gc: 12 orphans / 3.20 MB below thresholds (>= 50.00 MB or >= 100 objects); skipping
 ```
 
 ```bash
-$ mediagit gc --auto
+$ takewhale gc --auto
 → auto-gc: reclaiming 247 orphans (12.30 MB)
 → Building reachability graph from refs + index...
 ...
@@ -181,7 +181,7 @@ $ mediagit gc --auto
 ### Auto-gc after a save
 
 `add`, `commit`, `pull` and `clone` count as triggers. A full scan runs once
-every 100 triggers. Set `MEDIAGIT_AUTO_GC_INTERVAL` to change the number.
+every 100 triggers. Set `TAKEWHALE_AUTO_GC_INTERVAL` to change the number.
 
 In the terminal, the scan runs inside the command and prints
 "Cleaning up unused data..." when stderr is a terminal.
@@ -196,7 +196,7 @@ otherwise.
 ### Repack loose objects into pack files
 
 ```bash
-$ mediagit gc --repack
+$ takewhale gc --repack
 → Building reachability graph from refs + index...
 ...
 → Repacking loose objects...
@@ -210,7 +210,7 @@ A `--dry-run` with `--repack` writes nothing and says so.
 With a pack-size limit:
 
 ```bash
-$ mediagit gc --repack --max-pack-size=500
+$ takewhale gc --repack --max-pack-size=500
 ```
 
 ### What `--repack` does
@@ -224,7 +224,7 @@ $ mediagit gc --repack --max-pack-size=500
   whole, and a new chain starts from it.
 - A difference is kept only when it is smaller than the object stored whole.
 - Every read of such a version is checked against its BLAKE3 hash. A mismatch
-  is an error. MediaGit never returns unchecked bytes.
+  is an error. Takewhale never returns unchecked bytes.
 - The loose copy is deleted only after the packed copy has been read back and
   matches.
 - Each run also rewrites an old pack file that an earlier `--repack` made, but
@@ -275,7 +275,7 @@ steps below apply to it only.
 
 The space is not freed in the same run. The chunks that a conversion leaves
 unused are young, and `gc` keeps anything written in the last
-`MEDIAGIT_GC_GRACE_SECS` seconds (default `3600`, see
+`TAKEWHALE_GC_GRACE_SECS` seconds (default `3600`, see
 [Prune grace period](#prune-grace-period)). They are not packed, so a later
 `gc` deletes them once they are old enough and reports the bytes as
 "Freed from large files". That run need not use `--repack`.
@@ -306,7 +306,7 @@ figure (medians), CDC seed `20260716`, grace period set to `0` so the space is
 freed in the same run. Each chain is the successive versions of one file, added
 and committed in order, pushed to a local server, then `gc --repack`. "Before"
 is the build without this feature. Every version was restored from the repository
-and from a clone and matched its original byte for byte, and `fsck --full` and
+and from a clone and matched its original byte for byte, and a full `fsck` and
 `verify` passed.
 
 | Chain | Versions | Store, before | Store, after | Saved |
@@ -339,7 +339,7 @@ hours back, left 15.0 MB, the same as the grace-period-`0` run.
 ### Quiet mode
 
 ```bash
-$ mediagit gc --quiet
+$ takewhale gc --quiet
 $ echo $?
 0
 ```
@@ -374,5 +374,5 @@ Accepted by this command in addition to the options above.
 | `-h`, `--help` | Print help |
 ## See Also
 
-- [mediagit fsck](./fsck.md) - Verify repository integrity
-- [mediagit stats](./stats.md) - Show repository statistics
+- [takewhale fsck](./fsck.md) - Verify repository integrity
+- [takewhale stats](./stats.md) - Show repository statistics

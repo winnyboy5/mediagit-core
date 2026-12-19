@@ -1,13 +1,13 @@
-# mediagit lock
+# takewhale lock
 
 Manage server-enforced file locks.
 
 ## Synopsis
 
 ```bash
-mediagit lock create <PATH> [--owner <NAME>] [--remote <REMOTE>]
-mediagit lock unlock [<PATH>] [--id <LOCK_ID>] [--force] [--remote <REMOTE>]
-mediagit lock list [--json] [--remote <REMOTE>]
+takewhale lock create <PATH> [--owner <NAME>] [--remote <REMOTE>]
+takewhale lock unlock [<PATH>] [--id <LOCK_ID>] [--force] [--remote <REMOTE>]
+takewhale lock list [--json] [--remote <REMOTE>]
 ```
 
 ## Description
@@ -28,10 +28,10 @@ have to be thrown away.
 Whether locks are actually enforced against pushes is a server-side
 decision, controlled by two environment variables on the **server**:
 
-- `MEDIAGIT_LOCKS_ENFORCE=0` — disables push-time lock checking entirely.
+- `TAKEWHALE_LOCKS_ENFORCE=0` — disables push-time lock checking entirely.
   Locks can still be created/listed/released, but pushes are never
   rejected for touching a locked path. Enabled (enforced) by default.
-- `MEDIAGIT_LOCKS_MAX_COMMITS` (default `1000`) — caps how many commits a
+- `TAKEWHALE_LOCKS_MAX_COMMITS` (default `1000`) — caps how many commits a
   push's lock check will walk. A push whose range exceeds this fails open
   (the walk is abandoned, a warning is logged, and the push proceeds
   unchecked) rather than stalling on an expensive walk.
@@ -47,7 +47,7 @@ client's push from another's.
 
 There is no local lock state. Every subcommand is an HTTP call, and the
 server holds the answer in two places at once: an in-memory map that every
-check reads, and `<repo>/.mediagit/locks.jsonl` that exists only so locks
+check reads, and `<repo>/.takewhale/locks.jsonl` that exists only so locks
 survive a restart. Mutations rewrite the whole file (tmp + rename) rather
 than appending, because lock sets are small — they are human-scale "I'm
 working on this asset" claims, not a log.
@@ -55,8 +55,8 @@ working on this asset" claims, not a log.
 ```mermaid
 sequenceDiagram
     participant A as alice (CLI)
-    participant S as mediagit-server
-    participant F as .mediagit/locks.jsonl
+    participant S as takewhale-server
+    participant F as .takewhale/locks.jsonl
     participant B as bob (CLI)
 
     A->>S: POST /{repo}/locks  {path}
@@ -88,12 +88,12 @@ off". Only the last branch rejects:
 
 ```mermaid
 flowchart TD
-    P[push arrives] --> E{MEDIAGIT_LOCKS_ENFORCE=0?}
+    P[push arrives] --> E{TAKEWHALE_LOCKS_ENFORCE=0?}
     E -->|yes| OK1[allow - enforcement disabled]
     E -->|no| Z{repo has any locks?}
     Z -->|no| OK2[allow - nothing to check]
     Z -->|yes| W[walk commits old_oid..new_oid<br/>collecting touched paths]
-    W --> C{range &gt; MEDIAGIT_LOCKS_MAX_COMMITS?}
+    W --> C{range &gt; TAKEWHALE_LOCKS_MAX_COMMITS?}
     C -->|yes| OK3[allow - FAIL-OPEN, logs a warning]
     C -->|no| T{a touched path is locked?}
     T -->|no| OK4[allow]
@@ -120,7 +120,7 @@ unauthenticated server cannot give one client push access past its own locks.
 Acquire a lock on a file.
 
 ```bash
-mediagit lock create <PATH> [--owner <NAME>] [--remote <REMOTE>]
+takewhale lock create <PATH> [--owner <NAME>] [--remote <REMOTE>]
 ```
 
 Arguments:
@@ -140,7 +140,7 @@ Fails with a conflict if the path is already locked by someone else.
 Release a lock, by path or by lock id.
 
 ```bash
-mediagit lock unlock [<PATH>] [--id <LOCK_ID>] [--force] [--remote <REMOTE>]
+takewhale lock unlock [<PATH>] [--id <LOCK_ID>] [--force] [--remote <REMOTE>]
 ```
 
 Arguments:
@@ -163,7 +163,7 @@ One of `PATH` or `--id` is required.
 List active locks.
 
 ```bash
-mediagit lock list [--json] [--remote <REMOTE>]
+takewhale lock list [--json] [--remote <REMOTE>]
 ```
 
 Options:
@@ -175,7 +175,7 @@ Options:
 When `--owner` isn't given to `lock create`, and always for `lock unlock`,
 the owner is resolved in this order:
 
-1. `MEDIAGIT_AUTHOR_NAME` environment variable
+1. `TAKEWHALE_AUTHOR_NAME` environment variable
 2. `[author].name` in `config.toml`
 3. `$USER` environment variable
 4. `"unknown"` if none of the above are set
@@ -190,21 +190,21 @@ identity can only be released with `--force`.
 ### Lock a file before editing it
 
 ```bash
-$ mediagit lock create textures/hero_diffuse.psd
+$ takewhale lock create textures/hero_diffuse.psd
 Locked 'textures/hero_diffuse.psd' as alice (id 3f2a9c1b)
 ```
 
 ### Lock with an explicit owner (no-auth server)
 
 ```bash
-$ mediagit lock create scene.blend --owner alice
+$ takewhale lock create scene.blend --owner alice
 Locked 'scene.blend' as alice (id 7d0e441a)
 ```
 
 ### List active locks
 
 ```bash
-$ mediagit lock list
+$ takewhale lock list
 textures/hero_diffuse.psd	alice	3f2a9c1b	1731600000
 scene.blend	alice	7d0e441a	1731600120
 ```
@@ -212,7 +212,7 @@ scene.blend	alice	7d0e441a	1731600120
 ### List as JSON
 
 ```bash
-$ mediagit lock list --json
+$ takewhale lock list --json
 [
   {
     "lock_id": "3f2a9c1b",
@@ -226,14 +226,14 @@ $ mediagit lock list --json
 ### Release a lock by path
 
 ```bash
-$ mediagit lock unlock textures/hero_diffuse.psd
+$ takewhale lock unlock textures/hero_diffuse.psd
 Unlocked 3f2a9c1b
 ```
 
 ### Force-release someone else's lock (requires repo:admin)
 
 ```bash
-$ mediagit lock unlock --id 7d0e441a --force
+$ takewhale lock unlock --id 7d0e441a --force
 Unlocked 7d0e441a
 ```
 
@@ -257,5 +257,5 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit push](./push.md) - Push changes to remote (rejected if it touches a locked path someone else owns)
+- [takewhale push](./push.md) - Push changes to remote (rejected if it touches a locked path someone else owns)
 - [Authentication](../reference/authentication.md) - Server auth, credentials, and per-repo grants

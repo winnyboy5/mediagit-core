@@ -1,15 +1,15 @@
 # Linux ARM64 Installation
 
-MediaGit-Core supports ARM64 Linux systems including Raspberry Pi, ARM servers, and cloud ARM instances.
+Takewhale-Core supports ARM64 Linux systems including Raspberry Pi, ARM servers, and cloud ARM instances.
 
 ## Quick Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 The script auto-detects ARM64 architecture and downloads the correct binary from
-[GitHub Releases](https://github.com/winnyboy5/mediagit-core/releases).
+[GitHub Releases](https://github.com/winnyboy5/takewhale-core/releases).
 
 ## Raspberry Pi Setup
 
@@ -19,20 +19,20 @@ The script auto-detects ARM64 architecture and downloads the correct binary from
 # Update system
 sudo apt update && sudo apt upgrade
 
-# Install MediaGit
-wget https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-linux.tar.gz
-tar -xzf mediagit-0.8.0-rc.1-aarch64-linux.tar.gz
-sudo mv mediagit /usr/local/bin/
-sudo chmod +x /usr/local/bin/mediagit
+# Install Takewhale
+wget https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-aarch64-linux.tar.gz
+tar -xzf takewhale-0.8.0-rc.1-aarch64-linux.tar.gz
+sudo mv takewhale /usr/local/bin/
+sudo chmod +x /usr/local/bin/takewhale
 
 # Verify
-mediagit --version
+takewhale --version
 ```
 
 ### Raspberry Pi 4/5 Optimization
 
 ```toml
-# .mediagit/config.toml
+# .takewhale/config.toml
 [performance]
 upload_concurrency = 4
 download_concurrency = 4
@@ -42,19 +42,19 @@ download_concurrency = 4
 
 ### Ubuntu Server ARM64
 
-> **Not published.** There is no APT repository at `apt.mediagit.dev`. On ARM64,
+> **Not published.** There is no APT repository at `apt.takewhale.com`. On ARM64,
 > use the install script or the `aarch64-linux` tarball shown above.
 
 ### Amazon Linux 2 (Graviton)
 
 ```bash
 # Download ARM64 build
-wget https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-linux.tar.gz
+wget https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-aarch64-linux.tar.gz
 
 # Install
-tar -xzf mediagit-0.8.0-rc.1-aarch64-linux.tar.gz
-sudo mv mediagit /usr/local/bin/
-sudo chmod +x /usr/local/bin/mediagit
+tar -xzf takewhale-0.8.0-rc.1-aarch64-linux.tar.gz
+sudo mv takewhale /usr/local/bin/
+sudo chmod +x /usr/local/bin/takewhale
 ```
 
 ## Cloud ARM Instances
@@ -65,42 +65,42 @@ Optimized for AWS Graviton processors:
 
 ```bash
 # Install
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 
 # Configure for Graviton. `config set` accepts only author.name, author.email,
 # performance.upload_concurrency and performance.download_concurrency —
-# everything else is edited in .mediagit/config.toml directly.
-mediagit config set performance.upload_concurrency $(nproc)
+# everything else is edited in .takewhale/config.toml directly.
+takewhale config set performance.upload_concurrency $(nproc)
 ```
 
 ### Oracle Cloud Ampere
 
 ```bash
-# Install on Oracle Cloud ARM instances. There is no rpm.mediagit.dev
+# Install on Oracle Cloud ARM instances. There is no rpm.takewhale.com
 # repository, so use the install script.
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 ### Azure ARM VMs
 
 ```bash
 # Ubuntu 22.04 ARM64
-curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 ```
 
 ## Manual Binary Installation
 
 ```bash
 # Download ARM64 binary
-wget https://github.com/winnyboy5/mediagit-core/releases/download/v0.8.0-rc.1/mediagit-0.8.0-rc.1-aarch64-linux.tar.gz
+wget https://github.com/winnyboy5/takewhale-core/releases/download/v0.8.0-rc.1/takewhale-0.8.0-rc.1-aarch64-linux.tar.gz
 
 # Extract and install
-tar -xzf mediagit-0.8.0-rc.1-aarch64-linux.tar.gz
-sudo mv mediagit /usr/local/bin/
-sudo chmod +x /usr/local/bin/mediagit
+tar -xzf takewhale-0.8.0-rc.1-aarch64-linux.tar.gz
+sudo mv takewhale /usr/local/bin/
+sudo chmod +x /usr/local/bin/takewhale
 
 # Verify
-mediagit --version
+takewhale --version
 ```
 
 ## Performance Tuning for ARM
@@ -108,21 +108,21 @@ mediagit --version
 ### Memory-Constrained Devices (1-2GB RAM)
 
 ```toml
-# .mediagit/config.toml
+# .takewhale/config.toml
 [performance]
 upload_concurrency = 4
 download_concurrency = 4
 ```
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=256
-export MEDIAGIT_CHUNK_CACHE_BYTES=134217728   # 128 MiB
+export TAKEWHALE_ODB_CACHE_MB=256
+export TAKEWHALE_CHUNK_CACHE_BYTES=134217728   # 128 MiB
 ```
 
 ### High-Performance ARM Servers (Graviton 3, Ampere Altra)
 
 ```toml
-# .mediagit/config.toml
+# .takewhale/config.toml
 [performance]
 upload_concurrency = 32
 download_concurrency = 24
@@ -130,8 +130,8 @@ pack_workers = 8
 ```
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=4096             # 4 GiB
-export MEDIAGIT_CHUNK_CACHE_BYTES=1073741824  # 1 GiB
+export TAKEWHALE_ODB_CACHE_MB=4096             # 4 GiB
+export TAKEWHALE_CHUNK_CACHE_BYTES=1073741824  # 1 GiB
 ```
 
 Those three keys are the whole of `[performance]`. Cache sizing is an
@@ -176,15 +176,15 @@ uname -m  # Should output: aarch64
 ### Out of Memory on Raspberry Pi
 
 ```toml
-# Reduce memory usage — .mediagit/config.toml
+# Reduce memory usage — .takewhale/config.toml
 [performance]
 upload_concurrency = 2
 download_concurrency = 2
 ```
 
 ```bash
-export MEDIAGIT_ODB_CACHE_MB=128
-export MEDIAGIT_CHUNK_CACHE_BYTES=67108864    # 64 MiB
+export TAKEWHALE_ODB_CACHE_MB=128
+export TAKEWHALE_CHUNK_CACHE_BYTES=67108864    # 64 MiB
 ```
 
 ### Slow Performance
@@ -207,12 +207,12 @@ If pre-built binaries don't work:
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 # Clone and build
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 cargo build --release --target aarch64-unknown-linux-gnu
 
 # Install
-sudo mv target/aarch64-unknown-linux-gnu/release/mediagit /usr/local/bin/
+sudo mv target/aarch64-unknown-linux-gnu/release/takewhale /usr/local/bin/
 ```
 
 ## Cross-Compilation (Advanced)

@@ -1,14 +1,14 @@
-# mediagit cherry-pick
+# takewhale cherry-pick
 
 Apply commits from another branch onto the current branch.
 
 ## Synopsis
 
 ```bash
-mediagit cherry-pick [OPTIONS] <COMMITS>...
-mediagit cherry-pick --onto <BRANCH> [-x] <COMMITS>...
-mediagit cherry-pick --abort
-mediagit cherry-pick --skip
+takewhale cherry-pick [OPTIONS] <COMMITS>...
+takewhale cherry-pick --onto <BRANCH> [-x] <COMMITS>...
+takewhale cherry-pick --abort
+takewhale cherry-pick --skip
 ```
 
 ## Description
@@ -17,7 +17,7 @@ Applies the changes introduced by the specified commits to the current branch,
 creating new commits. Useful for porting specific fixes or features from one
 branch to another without merging the full branch.
 
-Short commit hashes (e.g., from `mediagit log`) are supported.
+Short commit hashes (e.g., from `takewhale log`) are supported.
 
 ## Arguments
 
@@ -51,7 +51,7 @@ when the branch moved while copying, and cannot be combined with `--no-commit`.
 
 ```bash
 # Copy a fix from main to the release branch, staying on main
-$ mediagit cherry-pick --onto release/1.2 a1b2c3d
+$ takewhale cherry-pick --onto release/1.2 a1b2c3d
 ```
 
 #### `--abort`
@@ -66,7 +66,7 @@ the cause, then run `--continue` again, or `--skip` to drop the next one.
 
 After a conflict, finish with `--continue`; a plain `commit` refuses while the cherry-pick is stopped.
 
-`cherry-pick` refuses to start while any change is staged. Commit it, or unstage it with `mediagit reset <path>`.
+`cherry-pick` refuses to start while any change is staged. Commit it, or unstage it with `takewhale reset <path>`.
 
 #### `-q`, `--quiet`
 Suppress output.
@@ -76,17 +76,17 @@ Enable verbose output.
 
 #### `--color <WHEN>`
 Colored output: `always`, `auto`, or `never`. Default: `auto`. Global option, shared by every
-`mediagit` subcommand.
+`takewhale` subcommand.
 
 #### `-C`, `--repository <PATH>`
 Run as if `cherry-pick` was started in `<PATH>` instead of the current directory. Global option,
-shared by every `mediagit` subcommand.
+shared by every `takewhale` subcommand.
 
 #### `-h`, `--help`
 Print help for `cherry-pick` and exit.
 
 #### `-V`, `--version`
-Print the `mediagit` version and exit.
+Print the `takewhale` version and exit.
 
 ## Examples
 
@@ -94,11 +94,11 @@ Print the `mediagit` version and exit.
 
 ```bash
 # Find the commit to pick
-$ mediagit log feature/hotfix
+$ takewhale log feature/hotfix
 abc1234 Fix audio sync regression
 
 # Apply it to current branch
-$ mediagit cherry-pick abc1234
+$ takewhale cherry-pick abc1234
 [main ghi9012] Fix audio sync regression
  1 file changed, 2.3 MB modified
 ```
@@ -106,7 +106,7 @@ $ mediagit cherry-pick abc1234
 ### Cherry-pick multiple commits
 
 ```bash
-$ mediagit cherry-pick abc1234 def5678 ghi9012
+$ takewhale cherry-pick abc1234 def5678 ghi9012
 Applying: Fix audio sync regression
 Applying: Update hero texture pack
 Applying: Adjust lighting parameters
@@ -116,7 +116,7 @@ Applying: Adjust lighting parameters
 ### Cherry-pick with traceability
 
 ```bash
-$ mediagit cherry-pick --append-message abc1234
+$ takewhale cherry-pick --append-message abc1234
 [main xyz5678] Fix audio sync regression
 
 (cherry picked from commit abc1234def5678...)
@@ -125,7 +125,7 @@ $ mediagit cherry-pick --append-message abc1234
 ### Handle conflicts
 
 ```bash
-$ mediagit cherry-pick abc1234
+$ takewhale cherry-pick abc1234
 CONFLICT: Apply commit abc1234 to current HEAD
 Automatic merge failed in: audio/master.wav
 
@@ -133,18 +133,18 @@ Automatic merge failed in: audio/master.wav
 # by the error message above
 
 # Or skip this commit:
-$ mediagit cherry-pick --skip
+$ takewhale cherry-pick --skip
 
 # Or abort:
-$ mediagit cherry-pick --abort
+$ takewhale cherry-pick --abort
 ```
 
 ### Apply without auto-committing
 
 ```bash
-$ mediagit cherry-pick --no-commit abc1234
+$ takewhale cherry-pick --no-commit abc1234
 Changes applied but not committed. Review and then commit:
-  mediagit commit -m "Apply hotfixes from v1.1 branch"
+  takewhale commit -m "Apply hotfixes from v1.1 branch"
 ```
 
 ## Cherry-Pick vs Merge vs Rebase
@@ -164,7 +164,7 @@ Changes applied but not committed. Review and then commit:
 
 ## See Also
 
-- [mediagit revert](./revert.md) - Undo a commit with an inverse commit
-- [mediagit rebase](./rebase.md) - Reapply a series of commits
-- [mediagit merge](./merge.md) - Merge a full branch
-- [mediagit log](./log.md) - Find commits to cherry-pick
+- [takewhale revert](./revert.md) - Undo a commit with an inverse commit
+- [takewhale rebase](./rebase.md) - Reapply a series of commits
+- [takewhale merge](./merge.md) - Merge a full branch
+- [takewhale log](./log.md) - Find commits to cherry-pick

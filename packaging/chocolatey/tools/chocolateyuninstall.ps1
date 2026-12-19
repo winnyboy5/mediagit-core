@@ -1,8 +1,8 @@
-# MediaGit Chocolatey Uninstallation Script
+# Takewhale Chocolatey Uninstallation Script
 
 $ErrorActionPreference = 'Stop'
 
-$packageName = 'mediagit'
+$packageName = 'takewhale'
 
 # Remove shim
-Uninstall-BinFile -Name "mediagit"
+Uninstall-BinFile -Name "takewhale"

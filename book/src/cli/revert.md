@@ -1,20 +1,20 @@
-# mediagit revert
+# takewhale revert
 
 Revert a commit by creating a new inverse commit.
 
 ## Synopsis
 
 ```bash
-mediagit revert [OPTIONS] <COMMITS>...
-mediagit revert --continue
-mediagit revert --abort
-mediagit revert --skip
+takewhale revert [OPTIONS] <COMMITS>...
+takewhale revert --continue
+takewhale revert --abort
+takewhale revert --skip
 ```
 
 ## Description
 
 Creates new commits that undo the changes introduced by the specified commits.
-Unlike `mediagit reset`, `revert` **preserves history** — the original commits
+Unlike `takewhale reset`, `revert` **preserves history** — the original commits
 remain, and new "revert" commits are added. Safe to use on pushed commits.
 The working directory is automatically updated to reflect the reverted state.
 
@@ -54,7 +54,7 @@ the cause, then run `--continue` again, or `--skip` to drop the next one.
 
 After a conflict, finish with `--continue`; a plain `commit` refuses while the revert is stopped.
 
-`revert` refuses to start while any change is staged. Commit it, or unstage it with `mediagit reset <path>`.
+`revert` refuses to start while any change is staged. Commit it, or unstage it with `takewhale reset <path>`.
 
 #### `-q`, `--quiet`
 Suppress output.
@@ -64,24 +64,24 @@ Enable verbose output.
 
 #### `--color <WHEN>`
 Colored output: `always`, `auto`, or `never`. Default: `auto`. Global option, shared by every
-`mediagit` subcommand.
+`takewhale` subcommand.
 
 #### `-C`, `--repository <PATH>`
 Run as if `revert` was started in `<PATH>` instead of the current directory. Global option, shared
-by every `mediagit` subcommand.
+by every `takewhale` subcommand.
 
 #### `-h`, `--help`
 Print help for `revert` and exit.
 
 #### `-V`, `--version`
-Print the `mediagit` version and exit.
+Print the `takewhale` version and exit.
 
 ## Examples
 
 ### Revert the most recent commit
 
 ```bash
-$ mediagit revert HEAD
+$ takewhale revert HEAD
 [main abc1234] Revert "Add experimental render pass"
 1 file changed, 145 MB removed
 ```
@@ -89,14 +89,14 @@ $ mediagit revert HEAD
 ### Revert a specific commit
 
 ```bash
-$ mediagit revert def5678
+$ takewhale revert def5678
 [main ghi9012] Revert "Update hero texture"
 ```
 
 ### Revert multiple commits (listed explicitly)
 
 ```bash
-$ mediagit revert HEAD HEAD~1 HEAD~2
+$ takewhale revert HEAD HEAD~1 HEAD~2
 Reverting: Update audio mix (3/3)
 Reverting: Add V2 render assets (2/3)
 Reverting: Adjust lighting rig (1/3)
@@ -106,27 +106,27 @@ Reverting: Adjust lighting rig (1/3)
 ### Revert without committing (inspect first)
 
 ```bash
-$ mediagit revert --no-commit HEAD
+$ takewhale revert --no-commit HEAD
 Changes staged but not committed. Review and then:
-  mediagit commit -m "Revert recent changes"
+  takewhale commit -m "Revert recent changes"
 ```
 
 ### Handle conflicts during revert
 
 ```bash
-$ mediagit revert abc1234
+$ takewhale revert abc1234
 CONFLICT (content): Merge conflict in scene.psd
 error: could not revert abc1234 -- resolve conflicts manually
 
 # Resolve conflicts, then:
-$ mediagit add scene.psd
-$ mediagit revert --continue
+$ takewhale add scene.psd
+$ takewhale revert --continue
 
 # Or skip this commit:
-$ mediagit revert --skip
+$ takewhale revert --skip
 
 # Or abort entirely:
-$ mediagit revert --abort
+$ takewhale revert --abort
 ```
 
 ## When to Use Revert vs Reset
@@ -146,6 +146,6 @@ $ mediagit revert --abort
 
 ## See Also
 
-- [mediagit reset](./reset.md) - Reset branch pointer (rewrites history)
-- [mediagit cherry-pick](./cherry-pick.md) - Apply commits from another branch
-- [mediagit log](./log.md) - Find commits to revert
+- [takewhale reset](./reset.md) - Reset branch pointer (rewrites history)
+- [takewhale cherry-pick](./cherry-pick.md) - Apply commits from another branch
+- [takewhale log](./log.md) - Find commits to revert

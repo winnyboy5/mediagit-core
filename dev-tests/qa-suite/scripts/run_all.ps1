@@ -17,8 +17,8 @@ param(
   [switch]$ContinueOnFail
 )
 
-if (-not $env:MG_QA_RUN_ID) {
-  $env:MG_QA_RUN_ID = Get-Date -Format "yyyyMMdd-HHmmss"
+if (-not $env:TW_QA_RUN_ID) {
+  $env:TW_QA_RUN_ID = Get-Date -Format "yyyyMMdd-HHmmss"
 }
 
 . (Join-Path $PSScriptRoot "lib\common.ps1")
@@ -61,7 +61,7 @@ Write-QaLog $Phase ("run id = {0}; phases = {1}" -f $QA.RunId, ($Phases -join ",
 $perfBaseline = Join-Path $QA.Root "baselines\perf.tsv"
 
 # 01_preflight regenerates fixtures when the tier changed since the last run: fixture
-# SIZES are tier-dependent (MG_QA_SCALE), so a STANDARD-sized corpus left over from a
+# SIZES are tier-dependent (TW_QA_SCALE), so a STANDARD-sized corpus left over from a
 # previous run would silently make a SCALE campaign test the wrong thing.
 $tierMarker = Join-Path $QA.Work ".last-tier"
 $lastTier = if (Test-Path $tierMarker) { ((Get-Content $tierMarker -Raw) + "").Trim() } else { "" }

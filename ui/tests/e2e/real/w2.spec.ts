@@ -18,7 +18,7 @@ let st: E2EState
 let browser: Browser
 let page: Page
 
-const env = () => ({ ...process.env, ...st.env, MEDIAGIT_CDC_SEED: '20260716' })
+const env = () => ({ ...process.env, ...st.env, TAKEWHALE_CDC_SEED: '20260716' })
 const cli = (cwd: string, ...args: string[]) => execFileSync(st.cli, args, { cwd, env: env(), encoding: 'utf8' })
 const shot = (name: string) => page.screenshot({ path: join(shots, `${name}.png`) })
 const go = (view: string, heading?: string) => goTo(page, view, heading)
@@ -169,7 +169,7 @@ test('m. Undo: move the branch back one version via the menu, then return', asyn
     // A soft reset to a descendant leaves unrelated, unchanged files staged as modified.
     test.info().annotations.push({
       type: 'APP-FINDING',
-      description: `mediagit reset --soft <oid> (HEAD one ahead): status --porcelain lists files untouched by the reset as staged-modified: ${dirty.replace(/\n/g, ' | ')}`,
+      description: `takewhale reset --soft <oid> (HEAD one ahead): status --porcelain lists files untouched by the reset as staged-modified: ${dirty.replace(/\n/g, ' | ')}`,
     })
     cli(st.repo, 'reset', '--hard', oid) // work around: same tree, clean index
   }
@@ -212,7 +212,7 @@ test('n. Merge: conflicting branch, keep mine, finish; log shows the merge and f
   if (dirty) {
     test.info().annotations.push({
       type: 'APP-FINDING',
-      description: `after "Finish merge" (mediagit merge --continue) status --porcelain lists unchanged files as staged-modified: ${dirty.replace(/\n/g, ' | ')}`,
+      description: `after "Finish merge" (takewhale merge --continue) status --porcelain lists unchanged files as staged-modified: ${dirty.replace(/\n/g, ' | ')}`,
     })
     cli(st.repo, 'reset', '--hard', 'HEAD') // work around: same tree, clean index
   }

@@ -4,7 +4,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT, showHandler } from './ipc-
 
 // Every option of the History, Branches, Merge, Compare and Advanced views reaches its
 // command with the right arguments; risky ones ask first and have a safe default.
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const OID = '0001000100010001000100010001000100010001'
 
 const REMOTE = { current: null, branches: [{ name: 'origin/feat-a', oid: OID, remote: true, upstream: null, ahead: null, behind: null, protected: false }] }

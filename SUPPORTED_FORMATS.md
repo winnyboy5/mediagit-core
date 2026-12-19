@@ -1,6 +1,6 @@
 # Supported Formats
 
-> Complete reference for every file format MediaGit recognizes,
+> Complete reference for every file format Takewhale recognizes,
 > including the compression, chunking, delta, and merge pipelines applied to each.
 
 ---
@@ -95,7 +95,7 @@ graph TD
 
 ## FastCDC Details
 
-MediaGit uses the **`fastcdc` crate v4.0** (`fastcdc::v2020`) for all content-defined chunking.
+Takewhale uses the **`fastcdc` crate v4.0** (`fastcdc::v2020`) for all content-defined chunking.
 
 > [!NOTE]
 > FastCDC uses a **gear table-based hash** that achieves **O(1) boundary detection per byte**,
@@ -187,7 +187,7 @@ unchanged portions.
 |--------|-----------|-------------|----------|-------|-------|
 | Photoshop | `.psd`, `.psb` | 🗜️ Zstd Default | ✂️ FastCDC (≥5MB) | ✅ Always | 🧩 PSD (layer-based) |
 
-> **PSD merge**: MediaGit can tell whether layer edits overlap, but cannot write a merged PSD. A merge of a file changed on both sides is a conflict; one side is checked out.
+> **PSD merge**: Takewhale can tell whether layer edits overlap, but cannot write a merged PSD. A merge of a file changed on both sides is a conflict; one side is checked out.
 
 ---
 
@@ -215,7 +215,7 @@ unchanged portions.
 | Blackmagic | `.braw` | Video (via MediaType) | 🧩 Video |
 | ARRI | `.ari` | Video (via MediaType) | 🧩 Video |
 
-> **Video merge**: MediaGit can tell whether timeline segment edits overlap, but cannot write a merged video. A merge of a file changed on both sides is a conflict; one side is checked out.
+> **Video merge**: Takewhale can tell whether timeline segment edits overlap, but cannot write a merged video. A merge of a file changed on both sides is a conflict; one side is checked out.
 
 ---
 
@@ -247,7 +247,7 @@ unchanged portions.
 | APE | `.ape` | 🧩 Audio |
 | MIDI | `.mid`, `.midi` | 🧩 Audio |
 
-> **Audio merge**: MediaGit can tell whether track edits overlap, but cannot write a merged audio file. A merge of a file changed on both sides is a conflict; one side is checked out.
+> **Audio merge**: Takewhale can tell whether track edits overlap, but cannot write a merged audio file. A merge of a file changed on both sides is a conflict; one side is checked out.
 
 ---
 
@@ -299,7 +299,7 @@ unchanged portions.
 > `.ai` files shrink 13–35% and large ones ~0.3% (incompressible data is still stored raw
 > by the expansion guard). EPS and PDF receive Zstd Default.
 >
-> **Stream-boundary cuts** (`MEDIAGIT_STREAM_CUTS`, default on): PDF/Illustrator files are
+> **Stream-boundary cuts** (`TAKEWHALE_STREAM_CUTS`, default on): PDF/Illustrator files are
 > cut at embedded-stream boundaries and Figma/Sketch/XD/IDML at ZIP entries before
 > FastCDC runs inside each segment, so an edited stream no longer shifts its neighbours'
 > chunks. Real repo: Figma chain −19%, 30 MB PDF −4%. Files under 5 MiB are stored whole
@@ -435,7 +435,7 @@ unchanged portions.
 
 | Format | Extensions | Compression | Chunking | Delta |
 |--------|-----------|-------------|----------|-------|
-| SafeTensors | `.safetensors` | 🗜️ Zstd Fast | ✂️ FastCDC (≥5MB); header + fixed 1 MiB with `MEDIAGIT_TENSOR_DELTA=1` | ✅ XOR byte-plane, opt-in |
+| SafeTensors | `.safetensors` | 🗜️ Zstd Fast | ✂️ FastCDC (≥5MB); header + fixed 1 MiB with `TAKEWHALE_TENSOR_DELTA=1` | ✅ XOR byte-plane, opt-in |
 | ProtoBuf | `.pb` | 🗜️ Zstd Fast | ✂️ FastCDC (≥5MB) | ❌ |
 | Pickle | `.pkl` | 🗜️ Zstd Fast | ✂️ FastCDC (≥5MB) | ❌ |
 | Joblib | `.joblib` | 🗜️ Zstd Fast | ✂️ FastCDC (≥5MB) | ❌ |
@@ -527,7 +527,7 @@ graph LR
 
 | Parser | Formats | How It Works |
 |--------|---------|--------------|
-| **MP4/MOV** | `.mp4`, `.mov`, `.m4v`, `.m4a`, `.3gp` | Streaming, frame-aligned at any file size: video samples of 256 KiB or more become their own chunk (split at 4 MiB); audio, small frames and headers are content-defined chunked (256 KiB / 1 MiB / 4 MiB) between frames. Malformed or fragmented (`moof`) files fall back to the previous path; `MEDIAGIT_VIDEO_CHUNKER=cdc` restores the old behaviour |
+| **MP4/MOV** | `.mp4`, `.mov`, `.m4v`, `.m4a`, `.3gp` | Streaming, frame-aligned at any file size: video samples of 256 KiB or more become their own chunk (split at 4 MiB); audio, small frames and headers are content-defined chunked (256 KiB / 1 MiB / 4 MiB) between frames. Malformed or fragmented (`moof`) files fall back to the previous path; `TAKEWHALE_VIDEO_CHUNKER=cdc` restores the old behaviour |
 | **AVI/RIFF** | `.avi`, `.riff` | Parses RIFF container chunks (`LIST`, `hdrl`, `movi`, `idx1`) |
 | **MKV/WebM** | `.mkv`, `.webm`, `.mka`, `.mk3d` | Parses EBML element tree (Segment, Cluster, Tracks) |
 | **GLB** | `.glb`, `.gltf` | Header + JSON chunk + BIN chunk; BIN >4MB CDC-subdivided (1MB avg) |

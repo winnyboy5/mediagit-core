@@ -7,7 +7,7 @@ export const NARROW_PX = 1200
 
 /** Shell layout state: inspector, activity drawer, viewport class. */
 export const useShellStore = defineStore('shell', () => {
-  const inspectorOpen = ref<boolean>(load('mg.inspector', true))
+  const inspectorOpen = ref<boolean>(load('tw.inspector', true))
   /** Narrow viewports show the inspector as an overlay, closed until asked for. */
   const overlayOpen = ref(false)
   const activityOpen = ref(false)
@@ -21,7 +21,7 @@ export const useShellStore = defineStore('shell', () => {
       return
     }
     inspectorOpen.value = !inspectorOpen.value
-    save('mg.inspector', inspectorOpen.value)
+    save('tw.inspector', inspectorOpen.value)
   }
 
   /** Track the viewport; call once from the shell. */

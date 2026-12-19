@@ -3,7 +3,7 @@
 
 set -e
 
-echo "🛑 Stopping MediaGit test services..."
+echo "🛑 Stopping Takewhale test services..."
 
 docker-compose down
 

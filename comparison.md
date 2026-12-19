@@ -1,20 +1,20 @@
-# MediaGit vs. Competitors — Technical Comparison
+# Takewhale vs. Competitors — Technical Comparison
 
 **Date:** May 2026  
-**MediaGit Version:** 0.2.8-beta.1 (evidence basis below; current release is `0.3.0-rc.5`)  
+**Takewhale Version:** 0.2.8-beta.1 (evidence basis below; current release is `0.3.0-rc.5`)  
 **Evidence basis:** 459 automated deep-tests run 2026-05-25 across AWS S3 (ap-south-1), Azure Blob Storage (South India), and Google Cloud Storage; competitor data from public docs, GitHub issues, and vendor pricing pages as of May 2026.
 
 ---
 
 ## TL;DR
 
-MediaGit is the only source-available, self-hosted VCS that combines content-defined chunking, per-chunk delta encoding, and a type-aware smart compressor into a single binary. The closest technical peer is Hugging Face Xet (cloud-only). The dominant market incumbent, Perforce Helix Core, has no chunking or deduplication at all.
+Takewhale is the only source-available, self-hosted VCS that combines content-defined chunking, per-chunk delta encoding, and a type-aware smart compressor into a single binary. The closest technical peer is Hugging Face Xet (cloud-only). The dominant market incumbent, Perforce Helix Core, has no chunking or deduplication at all.
 
 ---
 
 ## Feature Matrix
 
-| Feature | MediaGit | Git LFS | Perforce | HF Xet | DVC | Diversion | Anchorpoint |
+| Feature | Takewhale | Git LFS | Perforce | HF Xet | DVC | Diversion | Anchorpoint |
 |---------|:--------:|:-------:|:--------:|:------:|:---:|:---------:|:-----------:|
 | **Content-Defined Chunking (CDC)** | ✅ FastCDC | ❌ | ❌ | ✅ Gearhash ~64 KB | ❌ (open issue) | ❌ LFS-based | ❌ Git-based |
 | **Chunk-level deduplication** | ✅ BLAKE3 CAS | ❌ | ✅ file-level | ✅ BLAKE3 | ❌ | Partial | Git pack only |
@@ -35,7 +35,7 @@ MediaGit is the only source-available, self-hosted VCS that combines content-def
 
 ## Storage Efficiency — Measured vs. Claimed
 
-### MediaGit (measured, 2026-05-22)
+### Takewhale (measured, 2026-05-22)
 
 Test corpus: 459 automated tests, 23–26 media files per backend, ~252–261 MB working tree, ~1,440 MB total content across all versions committed.
 
@@ -64,7 +64,7 @@ Test corpus: 459 automated tests, 23–26 media files per backend, ~252–261 MB
 
 Git LFS stores one full copy per file version. There is no chunking, deduplication, or compression beyond what the file already contains.
 
-| Scenario | Storage Used | MediaGit Equivalent |
+| Scenario | Storage Used | Takewhale Equivalent |
 |---|---|---|
 | 100 MB file × 2 versions | **200 MB** (both stored in full) | ~75–80 MB (with chunk delta) |
 | Same file referenced from 10 branches | **100 MB** (LFS pointer + 1 object) | **100 MB** (identical — CAS hit) |
@@ -75,7 +75,7 @@ Git LFS stores one full copy per file version. There is no chunking, deduplicati
 
 Perforce uses per-file RCS-variant delta compression for text files, but binary files are typically stored as full copies or with proprietary binary deltas applied at the file level (not chunk level).
 
-| Scenario | Perforce Storage | MediaGit Storage |
+| Scenario | Perforce Storage | Takewhale Storage |
 |---|---|---|
 | 100 MB binary × 2 versions | ~110–120 MB (file-level RCS) | ~75–80 MB (chunk-level delta) |
 | Identical binary duplicated | ~100 MB (no chunk-level CAS) | ~0.7 KB (CAS hit) |
@@ -85,7 +85,7 @@ Perforce uses per-file RCS-variant delta compression for text files, but binary 
 
 ## Throughput Comparison
 
-### MediaGit — Measured (2026-05-25)
+### Takewhale — Measured (2026-05-25)
 
 **Local add (staging, CPU-bound — BLAKE3 hash + SmartCompressor):**
 
@@ -136,18 +136,18 @@ Perforce is synchronous and server-centric. Client staging ("checkout") moves th
 
 ### Self-Hosting
 
-| Aspect | MediaGit | Git LFS | Perforce |
+| Aspect | Takewhale | Git LFS | Perforce |
 |--------|---------|---------|---------|
-| **Server binary** | Single `mediagit-server` binary | Any LFS-compatible server (e.g., LFS-test-server, Gitea) | Proprietary `p4d` daemon |
+| **Server binary** | Single `takewhale-server` binary | Any LFS-compatible server (e.g., LFS-test-server, Gitea) | Proprietary `p4d` daemon |
 | **Database required** | None (pure filesystem + object store) | None (filesystem) | Proprietary metadata DB |
-| **Setup complexity** | `mediagit-server --config server.toml` | Medium (Git + LFS extension + server + storage) | High (license, server, depot setup) |
+| **Setup complexity** | `takewhale-server --config server.toml` | Medium (Git + LFS extension + server + storage) | High (license, server, depot setup) |
 | **OS** | Linux, macOS, Windows | Any (Node.js / Go server) | Linux, Windows (no ARM) |
 | **License cost** | Free (BUSL-1.1) | Free (MIT) | Free ≤5 seats; $39/user/mo cloud; enterprise pricing |
 | **IAM / Auth** | JWT + API key (built-in) | Configurable per server | Per-connection tickets, auth triggers |
 
 ### Cloud Integration
 
-| Backend | MediaGit | Git LFS | Perforce |
+| Backend | Takewhale | Git LFS | Perforce |
 |---------|---------|---------|---------|
 | AWS S3 | ✅ Native (presigned MPU) | Via s3-proxy or Gitea | ❌ |
 | Azure Blob | ✅ Native (SAS presigned) | Via custom storage | ❌ |
@@ -161,10 +161,10 @@ Perforce is synchronous and server-centric. Client staging ("checkout") moves th
 
 ### Branching and Merging
 
-| Workflow | MediaGit | Git LFS | Perforce |
+| Workflow | Takewhale | Git LFS | Perforce |
 |---------|---------|---------|---------|
 | Branch creation | Instant (ref only) | Instant (Git) | Copy-based (slow for large depots) |
-| Merge large binary | Whole-file conflict (one side checked out); media files can be inspected with `mediagit media` | Whole-file conflict | File-level merge (binary conflict = manual) |
+| Merge large binary | Whole-file conflict (one side checked out); media files can be inspected with `takewhale media` | Whole-file conflict | File-level merge (binary conflict = manual) |
 | Cherry-pick | ✅ | ✅ (Git) | ❌ (no cherry-pick concept) |
 | Rebase | ✅ | ✅ (Git) | ❌ |
 | Stash | ✅ | ✅ (Git) | ❌ (shelve equivalent) |
@@ -173,7 +173,7 @@ Perforce is synchronous and server-centric. Client staging ("checkout") moves th
 
 ### Validated CLI Commands (2026-05-25 test run)
 
-MediaGit tested 28+ commands across all 3 cloud backends with 459 passing tests:
+Takewhale tested 28+ commands across all 3 cloud backends with 459 passing tests:
 
 `init` · `add` (12 flags) · `commit` · `status` (3 modes) · `log` (6 flags) · `diff` · `show` · `branch` · `merge` (3 modes) · `cherry-pick` · `rebase` · `stash` (5 operations) · `reset` (3 modes) · `revert` · `tag` · `push` (6 variants) · `pull` (2 modes) · `clone` (2 variants) · `fetch` · `remote` (4 operations) · `gc` (3 modes) · `fsck` (2 modes) · `verify` · `stats` · `bisect` · `reflog` · `completions`
 
@@ -183,12 +183,12 @@ MediaGit tested 28+ commands across all 3 cloud backends with 459 passing tests:
 
 | Segment | Best Fit | Why |
 |---------|---------|-----|
-| **AAA game studio (10–50 TB assets)** | MediaGit or Perforce | Perforce: 30-year ecosystem, DCC integrations. MediaGit: source-available, lower TCO, better storage efficiency. |
-| **Indie / mid-size game studio** | MediaGit or Anchorpoint | Anchorpoint: polished UX. MediaGit: no per-seat cost, full DVCS. |
-| **VFX / post-production** | MediaGit or Perforce | Same tradeoff as AAA. MediaGit superior on storage efficiency; Perforce superior on Maya/Nuke/Resolve integrations. |
-| **ML / AI model repos** | HF Xet or DVC | Xet: HF Hub native. DVC: pipeline lineage. MediaGit: viable but not optimized for tensor-format awareness. |
-| **Open-source media project** | MediaGit | Git LFS is the default but MediaGit offers 26.5%+ storage savings and true dedup. |
-| **Individual designer / creative** | Adobe CC Libraries or Anchorpoint | MediaGit: a desktop app exists (preview) but the workflow is still Git-like and needs a server for sharing. |
+| **AAA game studio (10–50 TB assets)** | Takewhale or Perforce | Perforce: 30-year ecosystem, DCC integrations. Takewhale: source-available, lower TCO, better storage efficiency. |
+| **Indie / mid-size game studio** | Takewhale or Anchorpoint | Anchorpoint: polished UX. Takewhale: no per-seat cost, full DVCS. |
+| **VFX / post-production** | Takewhale or Perforce | Same tradeoff as AAA. Takewhale superior on storage efficiency; Perforce superior on Maya/Nuke/Resolve integrations. |
+| **ML / AI model repos** | HF Xet or DVC | Xet: HF Hub native. DVC: pipeline lineage. Takewhale: viable but not optimized for tensor-format awareness. |
+| **Open-source media project** | Takewhale | Git LFS is the default but Takewhale offers 26.5%+ storage savings and true dedup. |
+| **Individual designer / creative** | Adobe CC Libraries or Anchorpoint | Takewhale: a desktop app exists (preview) but the workflow is still Git-like and needs a server for sharing. |
 
 ---
 
@@ -196,25 +196,25 @@ MediaGit tested 28+ commands across all 3 cloud backends with 459 passing tests:
 
 | Product | Per-user cost | Storage cost | Est. annual total |
 |---------|--------------|-------------|------------------|
-| **MediaGit** | $0 | S3/Azure/GCS at market rate (~$230/TB/yr) | **~$2,300/yr** (storage only) |
+| **Takewhale** | $0 | S3/Azure/GCS at market rate (~$230/TB/yr) | **~$2,300/yr** (storage only) |
 | Git LFS (GitHub Enterprise) | $21/user/mo | Included (50 GB base + $5/50 GB) | **~$26,200/yr** |
 | Perforce Helix Core Cloud | $39/user/mo | Included | **~$46,800/yr** |
 | Unity Version Control (Pro) | Custom | Custom | Custom (typically $10–$25/user/mo) |
 | Anchorpoint | $25/user/mo | Via user's Git remote | **~$30,000/yr** |
 | HF Xet (Enterprise Hub) | Enterprise pricing | Included | Custom |
 
-> MediaGit storage cost is cloud object storage at list price. With 26.5% compression savings, effective storage is ~7.4 TB stored for 10 TB of content.
+> Takewhale storage cost is cloud object storage at list price. With 26.5% compression savings, effective storage is ~7.4 TB stored for 10 TB of content.
 
 ---
 
 ## Roadmap Gap Analysis
 
-| Capability | MediaGit Today | Status |
+| Capability | Takewhale Today | Status |
 |-----------|---------------|--------|
 | BLAKE3 hashing (10–20× faster than SHA-256 on non-SHA-NI) | ✅ BLAKE3 | Phase-2 Track A complete |
 | Pipelined push/pull (manifest+chunk overlap) | ✅ B2/B4/B7 pipeline (default ON) | Phase-2 Track B complete |
 | Cloud-side pack objects (chunk bundling) | ✅ Cloud packs (≤64 MiB / ≤1024-chunk bundles, F8 integrity) | Phase-3 Track F complete |
-| File locking (exclusive checkout) | ✅ Server-enforced (`mediagit lock`) | Shipped |
+| File locking (exclusive checkout) | ✅ Server-enforced (`takewhale lock`) | Shipped |
 | DCC plugin integrations (Maya, Nuke, Houdini) | Not implemented | Future milestone |
 | GUI client | ✅ Desktop app (preview, unsigned release candidates) | Preview |
 | Cross-repo deduplication | Repo-local only | Future milestone |
@@ -223,8 +223,8 @@ MediaGit tested 28+ commands across all 3 cloud backends with 459 passing tests:
 
 ## Summary Verdict
 
-**MediaGit is technically superior to Git LFS and Perforce on every storage-efficiency axis.** The gap to Perforce is ecosystem and integrations, not architecture. The gap to Git LFS is purely ecosystem maturity — MediaGit's storage engine is a generation ahead.
+**Takewhale is technically superior to Git LFS and Perforce on every storage-efficiency axis.** The gap to Perforce is ecosystem and integrations, not architecture. The gap to Git LFS is purely ecosystem maturity — Takewhale's storage engine is a generation ahead.
 
-**The closest technical peer is Hugging Face Xet.** Both use BLAKE3/SHA-256 + CDC + chunk-level identity. Xet is optimized for ML (64 KB chunks, multi-tenant hub dedup); MediaGit is optimized for media (1–8 MB chunks, self-hosted, built-in compression). Neither can replace the other's use case.
+**The closest technical peer is Hugging Face Xet.** Both use BLAKE3/SHA-256 + CDC + chunk-level identity. Xet is optimized for ML (64 KB chunks, multi-tenant hub dedup); Takewhale is optimized for media (1–8 MB chunks, self-hosted, built-in compression). Neither can replace the other's use case.
 
-**MediaGit's unique position:** the only source-available, self-hosted VCS with a Git-like workflow, CDC chunking + per-chunk delta + per-format SmartCompressor + multi-cloud presigned upload — validated across **459 automated tests on 3 cloud backends** with a **26.5%+ storage savings** measurement.
+**Takewhale's unique position:** the only source-available, self-hosted VCS with a Git-like workflow, CDC chunking + per-chunk delta + per-format SmartCompressor + multi-cloud presigned upload — validated across **459 automated tests on 3 cloud backends** with a **26.5%+ storage savings** measurement.

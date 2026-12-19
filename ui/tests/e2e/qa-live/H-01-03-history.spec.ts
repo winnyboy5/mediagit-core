@@ -254,7 +254,7 @@ test('H-01 Versions list: paging, search and every filter', async () => {
 test('H-02 Graph lanes across five branches', async () => {
   const rec = await Recorder.start('H-02', 'history-graph', { gui: true })
   const page = rec.page!
-  if (!existsSync(join(repo, '.mediagit'))) throw new Error('H-02 needs the repository made by H-01')
+  if (!existsSync(join(repo, '.takewhale'))) throw new Error('H-02 needs the repository made by H-01')
   await rec.cli(repo, ['branch', 'switch', 'main'], { quietFrame: true })
   const all = await log(rec, '--all')
   const byOid = new Map(all.map((c) => [c.oid, c]))
@@ -341,7 +341,7 @@ test('H-02 Graph lanes across five branches', async () => {
 test('H-03 Version detail: a version with 20 mixed files', async () => {
   const rec = await Recorder.start('H-03', 'version-detail', { gui: true })
   const page = rec.page!
-  if (!existsSync(join(repo, '.mediagit'))) throw new Error('H-03 needs the repository made by H-01')
+  if (!existsSync(join(repo, '.takewhale'))) throw new Error('H-03 needs the repository made by H-01')
   const mine = await log(rec)
   const mixed = mine.find((c) => c.summary === 'Twenty mixed files')!
   const banner = mine.find((c) => c.summary === 'grade pass 40: final banner')!

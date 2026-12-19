@@ -51,4 +51,4 @@ server-proxy fallback when signing is unavailable.
 
 Cloud-based storage with network latency. Use for distributed teams and
 backup. The 4 MiB staged-block upload concurrency is tunable via
-`MEDIAGIT_AZURE_PUT_BLOCK_CONCURRENCY` (default 8).
+`TAKEWHALE_AZURE_PUT_BLOCK_CONCURRENCY` (default 8).

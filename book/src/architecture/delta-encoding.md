@@ -22,10 +22,10 @@ Total: 108 MB (64% reduction!)
 
 ## Delta Algorithm
 
-MediaGit uses **zstd dictionary compression** for chunk-level delta encoding:
+Takewhale uses **zstd dictionary compression** for chunk-level delta encoding:
 
 ### Zstd Dictionary Mode (Chunk-Level Delta)
-- **Crate**: `mediagit-versioning` — `DeltaEncoder` using zstd dictionary compression
+- **Crate**: `takewhale-versioning` — `DeltaEncoder` using zstd dictionary compression
 - **When**: Applied by the ODB at chunk level for similar chunks
 - **Algorithm**: Base chunk serves as a raw zstd dictionary (level 19) to compress target chunk
 
@@ -39,7 +39,7 @@ The base chunk is hash-checked before a delta is encoded against it.
 
 ### Tensor XOR-Planes Mode (experimental)
 
-With `MEDIAGIT_TENSOR_DELTA=1` (off by default, since v0.6.0-rc.1), `.safetensors` files are split into a header chunk plus fixed 1 MiB data chunks. Each data chunk is stored as the XOR of its float byte-planes against the previous version's chunk at the same offset (magic `[0x58, 0x50]`, "XP"). If XP does not win, the chunk falls back to the zstd-dictionary delta above, then to a full chunk.
+With `TAKEWHALE_TENSOR_DELTA=1` (off by default, since v0.6.0-rc.1), `.safetensors` files are split into a header chunk plus fixed 1 MiB data chunks. Each data chunk is stored as the XOR of its float byte-planes against the previous version's chunk at the same offset (magic `[0x58, 0x50]`, "XP"). If XP does not win, the chunk falls back to the zstd-dictionary delta above, then to a full chunk.
 
 Measured: -12% to -49% stored, add 4-10x faster, add peak RSS about 35% lower. Checkout of the newest version can be up to about 1 s slower on deep chains. Binaries older than v0.6.0-rc.1 stop with an error on an XP delta; they never misread it.
 
@@ -50,7 +50,7 @@ Measured: -12% to -49% stored, add 4-10x faster, add peak RSS about 35% lower. C
 Base → Delta 1 → Delta 2 → Delta 3 → ... → Delta N
 ```
 
-- **Default Max Depth**: 10 (`MAX_DELTA_DEPTH` in `crates/mediagit-versioning/src/odb/mod.rs`)
+- **Default Max Depth**: 10 (`MAX_DELTA_DEPTH` in `crates/takewhale-versioning/src/odb/mod.rs`)
 - **Reason**: Deeper chains = slower reconstruction
 - **Solution**: After depth 10, the next version is stored as a new full base
 
@@ -100,7 +100,7 @@ fn should_use_delta(filename: &str, data: &[u8]) -> bool {
 
 ## Similarity Detection
 
-MediaGit automatically determines whether to apply delta compression based on file similarity:
+Takewhale automatically determines whether to apply delta compression based on file similarity:
 
 ### How It Works
 
@@ -121,7 +121,7 @@ if file_size > minimum_threshold {
 
 ### Configuration by File Type
 
-MediaGit uses intelligent thresholds based on file characteristics:
+Takewhale uses intelligent thresholds based on file characteristics:
 
 | File Type | Example | Threshold | Rationale |
 |-----------|---------|-----------|-----------|
@@ -143,7 +143,7 @@ MediaGit uses intelligent thresholds based on file characteristics:
 
 ### Similarity Configuration
 
-Per-file-type similarity thresholds are compiled-in constants in `get_similarity_threshold()` (`mediagit-versioning/src/similarity.rs`), keyed off file extension. There is no `mediagit config` CLI subcommand and no `[compression.delta.thresholds]` config section — thresholds are not currently user-configurable; changing aggressiveness requires editing `similarity.rs` and rebuilding.
+Per-file-type similarity thresholds are compiled-in constants in `get_similarity_threshold()` (`takewhale-versioning/src/similarity.rs`), keyed off file extension. There is no `takewhale config` CLI subcommand and no `[compression.delta.thresholds]` config section — thresholds are not currently user-configurable; changing aggressiveness requires editing `similarity.rs` and rebuilding.
 
 ### Similarity Detection Performance
 
@@ -167,7 +167,7 @@ The similarity checking process:
 5. Otherwise store the full object (no benefit)
 
 The threshold is codec-dependent, not a flat 80%
-(`delta_ratio_threshold`, `crates/mediagit-versioning/src/odb/mod.rs:100-114`):
+(`delta_ratio_threshold`, `crates/takewhale-versioning/src/odb/mod.rs:100-114`):
 **0.60** for intra-only video (ProRes, DNxHR, JPEG 2000, raw), where delta is
 very effective and a weak result is not worth the read amplification; **0.90**
 for subtitle and metadata streams, which are small and highly similar; **0.80**
@@ -175,7 +175,7 @@ for everything else, including PCM, FLAC and unknown.
 
 ### Example (Chunk-Level Delta in ODB)
 ```rust
-// From crates/mediagit-versioning/src/odb/mod.rs — chunk-level delta using zstd dictionary
+// From crates/takewhale-versioning/src/odb/mod.rs — chunk-level delta using zstd dictionary
 let delta = DeltaEncoder::encode(&base_data, &chunk.data)?;
 let delta_bytes = delta.to_bytes();
 let delta_ratio = delta_bytes.len() as f64 / chunk.data.len() as f64;
@@ -199,7 +199,7 @@ if delta_ratio < 0.80 {
 
 ### Example (Chunk-Level Reconstruction)
 ```rust
-// From crates/mediagit-versioning/src/odb/mod.rs — reconstruct from zstd dictionary delta
+// From crates/takewhale-versioning/src/odb/mod.rs — reconstruct from zstd dictionary delta
 let delta = Delta::from_bytes(&delta_bytes)?;
 let reconstructed = DeltaDecoder::apply(&base_data, &delta)?;
 
@@ -234,7 +234,7 @@ Choose base to minimize average reconstruction time:
 ## Garbage Collection Integration
 
 ### Safety
-`mediagit gc` aborts without deleting anything if a reachable chunk manifest is unreadable or has vanished. It keeps every base on the delta chain of every reachable chunk (cycle-guarded).
+`takewhale gc` aborts without deleting anything if a reachable chunk manifest is unreadable or has vanished. It keeps every base on the delta chain of every reachable chunk (cycle-guarded).
 
 gc does not rebuild delta chains. The depth limit is applied when a chunk is written, so no chain grows past 10.
 

@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 import { join, resolve } from 'node:path'
 import { WORK } from './env'
 
@@ -28,6 +28,14 @@ export async function answerPicker(page: Page, dir: string | null) {
 
 export const pickerHits = (page: Page) => page.evaluate(() => (window as unknown as { __qaPickHits: number }).__qaPickHits)
 
+/** Dismiss every open toast and wait until none is left (reka pauses a hovered toast's timer, so it would cover the toolbar forever). Never throws. */
+export async function dismissToasts(page: Page) {
+  const toasts = page.locator('.tw-toast')
+  await page.mouse.move(0, 0).catch(() => {})
+  for (const b of await toasts.getByRole('button', { name: 'Dismiss' }).all()) await b.click({ timeout: 1000 }).catch(() => {})
+  await expect(toasts).toHaveCount(0, { timeout: 3000 }).catch(() => {})
+}
+
 /** Navigate by hash route (`welcome`, `files/changes`, `settings/maintenance`...). */
 export async function go(page: Page, path: string) {
   await page.evaluate((p) => { window.location.hash = `#/${p}` }, path)
@@ -39,8 +47,8 @@ export async function toWelcome(page: Page, clearRecent = false) {
   await page.evaluate(async (clear) => {
     // R-03: the app prefers the desktop side's last-repo record on reload.
     await (window as unknown as { __TAURI_INTERNALS__: { invoke(c: string, a: unknown): Promise<unknown> } }).__TAURI_INTERNALS__.invoke('last_repo_set', { repo: null })
-    localStorage.removeItem('mg.repo')
-    if (clear) localStorage.removeItem('mg.recent')
+    localStorage.removeItem('tw.repo')
+    if (clear) localStorage.removeItem('tw.recent')
     window.location.hash = '#/welcome'
   }, clearRecent)
   await page.reload()
@@ -64,9 +72,9 @@ export async function openRepo(page: Page, path: string) {
   const name = path.split(/[\\/]/).pop()!
   await page.evaluate(async ([p, n]) => {
     await (window as unknown as { __TAURI_INTERNALS__: { invoke(c: string, a: unknown): Promise<unknown> } }).__TAURI_INTERNALS__.invoke('last_repo_set', { repo: null })
-    localStorage.removeItem('mg.repo')
-    const list = JSON.parse(localStorage.getItem('mg.recent') ?? '[]') as { path: string }[]
-    localStorage.setItem('mg.recent', JSON.stringify([{ path: p, name: n, openedAt: Date.now() }, ...list.filter((r) => r.path !== p)]))
+    localStorage.removeItem('tw.repo')
+    const list = JSON.parse(localStorage.getItem('tw.recent') ?? '[]') as { path: string }[]
+    localStorage.setItem('tw.recent', JSON.stringify([{ path: p, name: n, openedAt: Date.now() }, ...list.filter((r) => r.path !== p)]))
     window.location.hash = '#/welcome'
   }, [path, name] as const)
   await page.reload()
@@ -139,6 +147,7 @@ export async function serverDir(page: Page, fallback: string, name = QA_SERVER) 
 
 /** Open the "New local server" dialog: the page button when no server is listed, else Add server… > New local server…. */
 export async function openNewServerDialog(page: Page) {
+  await dismissToasts(page)
   const empty = page.getByRole('button', { name: 'New local server…' }).first()
   if (await empty.isVisible().catch(() => false)) await empty.click()
   else { await page.getByRole('button', { name: /^Add server/ }).click(); await page.getByRole('menuitem', { name: /^New local server/ }).click() }
@@ -171,7 +180,7 @@ export async function clearLocalServers(page: Page): Promise<number> {
       cur = await store<{ name: string; state: string } | null>(page, 'server', 's.local')
     }
     if (!cur) throw new Error('clearLocalServers: no local server could be selected')
-    // Only ever delete what the harness owns: the app runs with MEDIAGIT_DESKTOP_SERVER_DIR=work/app-server.
+    // Only ever delete what the harness owns: the app runs with TAKEWHALE_DESKTOP_SERVER_DIR=work/app-server.
     const dir = await serverDir(page, '', cur.name)
     const root = resolve(join(WORK, 'app-server')).toLowerCase() + '\\'
     if (!dir || !resolve(dir).toLowerCase().startsWith(root)) throw new Error(`clearLocalServers: "${cur.name}" lives in "${dir}", outside ${root}; not removing it`)

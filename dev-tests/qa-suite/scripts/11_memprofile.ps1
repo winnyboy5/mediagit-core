@@ -1,7 +1,7 @@
 # Phase 11: per-operation memory profile + bench-counter validation (ST5 tail).
 #
 # Standalone by design - NOT in run_all's default phase list. Peak-RSS sampling reads
-# `Get-Process mediagit,mediagit-server` process-wide, so ANY concurrent campaign pollutes
+# `Get-Process takewhale,takewhale-server` process-wide, so ANY concurrent campaign pollutes
 # every number here. Run it on a quiet machine, by itself:
 #
 #   powershell -NoProfile -File .\11_memprofile.ps1
@@ -25,9 +25,9 @@ $HDR = @("op", "payloadMB", "clientPeakWsMB", "clientPrivMB", "serverPeakWsMB", 
 # Private-bytes ceiling per op. Deliberately generous: this is a leak detector, not a
 # budget. Anything that streams should sit far below its payload; a whole-file read shows
 # up as private tracking payload size.
-$PRIV_CEIL_MB = [int](_Env "MG_QA_PRIV_CEIL_MB" "1536")
+$PRIV_CEIL_MB = [int](_Env "TW_QA_PRIV_CEIL_MB" "1536")
 
-$payloadMB = [int](_Env "MG_QA_MEMPROF_MB" "512")
+$payloadMB = [int](_Env "TW_QA_MEMPROF_MB" "512")
 
 $root = Join-Path $QA.Work "memprof"
 $src = Join-Path $root "src"
@@ -44,10 +44,10 @@ function New-Blob([string]$Path, [int]$SizeMB, [int]$Seed) {
 }
 
 # Run one op under the RSS sampler and record a row. Returns the measurement.
-function Profile-Op([string]$Name, [string]$Repo, [string[]]$MgArgs, [int]$PayloadMB) {
+function Profile-Op([string]$Name, [string]$Repo, [string[]]$TwArgs, [int]$PayloadMB) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $m = Measure-PeakRSS -Phase $Phase -Label $Name -Action {
-    Invoke-MG $Repo $MgArgs $Phase -TimeoutSec 3600
+    Invoke-TW $Repo $TwArgs $Phase -TimeoutSec 3600
   }
   $sw.Stop()
   $r = $m.Result
@@ -60,7 +60,7 @@ function Profile-Op([string]$Name, [string]$Repo, [string[]]$MgArgs, [int]$Paylo
 }
 
 function Parse-BenchLines([string]$Text) {
-  # [bench] goes to stderr; Invoke-MG's 2>&1 wraps it in PS NativeCommandError rendering.
+  # [bench] goes to stderr; Invoke-TW's 2>&1 wraps it in PS NativeCommandError rendering.
   # Same slicing as 08_perf.ps1.
   $records = @()
   $chunks = $Text -split '\[bench\]'
@@ -88,24 +88,24 @@ try {
     Set-Content (Join-Path $src ("f{0:d4}.txt" -f $i)) ("line " * 200) -Encoding Ascii
   }
 
-  Invoke-MG $null @("init", $src) $Phase | Out-Null
+  Invoke-TW $null @("init", $src) $Phase | Out-Null
 
-  $env:MEDIAGIT_BENCH = "1"
+  $env:TAKEWHALE_BENCH = "1"
   try {
     $add = Profile-Op "add"    $src @("add", ".") $payloadMB
     $ci = Profile-Op "commit" $src @("commit", "-m", "memprofile") $payloadMB
 
     $srv = Start-QaServer -Backend "local" -Phase $Phase
-    Invoke-MG $src @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $src @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
     $push = Profile-Op "push"  $src @("push", "origin") $payloadMB
     $cl = Profile-Op "clone" $null @("clone", $srv.Url, $clone) $payloadMB
 
     # Give pull something to do, so it is not a no-op measurement.
     Set-Content (Join-Path $src "delta.txt") "second revision" -Encoding Ascii
-    Invoke-MG $src @("add", "delta.txt") $Phase | Out-Null
-    Invoke-MG $src @("commit", "-m", "r2") $Phase | Out-Null
-    Invoke-MG $src @("push", "origin") $Phase | Out-Null
+    Invoke-TW $src @("add", "delta.txt") $Phase | Out-Null
+    Invoke-TW $src @("commit", "-m", "r2") $Phase | Out-Null
+    Invoke-TW $src @("push", "origin") $Phase | Out-Null
 
     $pull = Profile-Op "pull"  $clone @("pull") $payloadMB
     $gc = Profile-Op "gc"    $src @("gc", "-y") $payloadMB
@@ -142,7 +142,7 @@ try {
       $(if ($over.Count) { "OVER: " + ($over -join " ") } else { "all ops within ceiling" }))
   }
   finally {
-    Remove-Item Env:\MEDIAGIT_BENCH -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_BENCH -ErrorAction SilentlyContinue
   }
 }
 finally {

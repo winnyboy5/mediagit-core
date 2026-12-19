@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "generated": "2026-07-29T14:46:34.398474300+00:00",
-  "corpus": "D:\\own\\saas\\mediagit-core\\test-files",
+  "corpus": "test-files",
   "totals": {
     "file_count": 62,
     "total_bytes": 1092534676,

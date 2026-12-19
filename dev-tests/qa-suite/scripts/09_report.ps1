@@ -34,10 +34,10 @@ $credsRes  = Read-Tsv (Join-Path $QA.Logs "creds_results.tsv")
 $setupRes  = Read-Tsv (Join-Path $QA.Logs "setup_results.tsv")
 $usersRes  = Read-Tsv (Join-Path $QA.Logs "users_results.tsv")
 
-# ---- mediagit version ----
-$mgVersion = ""
-if (Test-Path $QA.MG) {
-  $mgVersion = ((& $QA.MG version 2>&1 | Out-String) -replace "`r?`n", " ").Trim()
+# ---- takewhale version ----
+$twVersion = ""
+if (Test-Path $QA.TW) {
+  $twVersion = ((& $QA.TW version 2>&1 | Out-String) -replace "`r?`n", " ").Trim()
 }
 
 # ---- phases: gate verdict counts ----
@@ -57,7 +57,7 @@ $totalFail = @($gates | Where-Object { $_.pass -eq "False" }).Count
 $totalSkip = @($gates | Where-Object { $_.pass -eq "SKIP" }).Count
 $totalWarn = @($gates | Where-Object { $_.pass -eq "WARN" }).Count
 # ERROR = the drill blew up before it could measure anything (harness/infra fault,
-# e.g. a stream fault - see common.ps1 Invoke-MG). Counted apart from totalFail so a
+# e.g. a stream fault - see common.ps1 Invoke-TW). Counted apart from totalFail so a
 # voided drill is never read as a measured product defect (2026-08-04 postmortem).
 $totalError = @($gates | Where-Object { $_.pass -eq "ERROR" }).Count
 
@@ -94,7 +94,7 @@ foreach ($m in ($matrix | Where-Object { $_.class -in @("PANIC", "ERRTEXT-EXIT0"
 $summary = [ordered]@{
   runId     = $QA.RunId
   tier      = $QA.Tier
-  mgVersion = $mgVersion
+  twVersion = $twVersion
   timestamp = (Get-Date -Format "yyyy-MM-ddTHH:mm:ss")
   phases    = $phases
   gateTotals = @{ pass = $totalPass; fail = $totalFail; skip = $totalSkip; warn = $totalWarn; error = $totalError }
@@ -116,9 +116,9 @@ if (Test-Path $templatePath) {
 } else {
   # self-contained fallback with the same sections as templates/REPORT.template.md
   $tpl = @"
-# MediaGit QA Suite - Report
+# Takewhale QA Suite - Report
 
-**Run:** {{RUN_ID}} | **Date:** {{RUN_DATE}} | **Tier:** {{TIER}} | **Build:** {{MG_VERSION}} | **Backends:** {{BACKENDS}}
+**Run:** {{RUN_ID}} | **Date:** {{RUN_DATE}} | **Tier:** {{TIER}} | **Build:** {{TW_VERSION}} | **Backends:** {{BACKENDS}}
 
 ## 1. Verdict
 
@@ -272,7 +272,7 @@ $report = $tpl `
   -replace '\{\{RUN_ID\}\}', $QA.RunId `
   -replace '\{\{RUN_DATE\}\}', (Get-Date -Format "yyyy-MM-dd HH:mm") `
   -replace '\{\{TIER\}\}', $QA.Tier `
-  -replace '\{\{MG_VERSION\}\}', $mgVersion `
+  -replace '\{\{TW_VERSION\}\}', $twVersion `
   -replace '\{\{BACKENDS\}\}', $backends `
   -replace '\{\{VERDICT\}\}', $verdict `
   -replace '\{\{GATE_TABLE_ROWS\}\}', ($gateRows -join "`n") `
@@ -317,7 +317,7 @@ if ($totalError -gt 0) {
 
 # ---- harness faults: surface the diagnostic, do not just count the symptom ----
 #
-# `Invoke-MG` writes a full record (stage, exception type, inner exception,
+# `Invoke-TW` writes a full record (stage, exception type, inner exception,
 # flattened AggregateException, child state, handle count, stack) to
 # logs\harness-faults.log whenever a spawn or a stream read blows up. The gate
 # above counts the CONSEQUENCE - N gates errored - and says nothing about where
@@ -332,12 +332,12 @@ if ($totalError -gt 0) {
 $faultLog = Join-Path $QA.Logs "harness-faults.log"
 if (Test-Path $faultLog) {
   $faultText = Get-Content $faultLog -Raw -EA SilentlyContinue
-  # Two tags land here: [INVOKE-MG-ERROR] from the subprocess wrapper itself, and
+  # Two tags land here: [INVOKE-TW-ERROR] from the subprocess wrapper itself, and
   # [QA-FAULT] from drill-body catches (Write-QaFault in lib\common.ps1) - a fault that
-  # never went through Invoke-MG at all, e.g. the S1-S5 "unexpected error" catches in
+  # never went through Invoke-TW at all, e.g. the S1-S5 "unexpected error" catches in
   # 10_scale.ps1. Both must count here or this gate is blind to half its sources, which
   # is exactly what let three drills die with a PASS on this gate (2026-08-04/06).
-  $stages = [regex]::Matches(("" + $faultText), '\[(?:INVOKE-MG-ERROR|QA-FAULT)\] stage=(\S+) type=(\S+)')
+  $stages = [regex]::Matches(("" + $faultText), '\[(?:INVOKE-TW-ERROR|QA-FAULT)\] stage=(\S+) type=(\S+)')
   $summary = @{}
   foreach ($m in $stages) {
     $k = "stage=$($m.Groups[1].Value) type=$($m.Groups[2].Value)"

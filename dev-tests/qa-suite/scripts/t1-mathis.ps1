@@ -57,12 +57,12 @@ $MSS_BYTES = 1460
 # this probe's transfer AND feed the same machine-wide netstat counters
 # this script reads, so either direction of interference is possible. This
 # can only catch a campaign running in a way that leaves a local trace
-# (the linkprobe background job, a live mediagit process) -- it cannot see
+# (the linkprobe background job, a live takewhale process) -- it cannot see
 # one running on another machine or as a detached process. Absence of a
 # warning here is not proof the machine is quiet.
 $campaignSigns = @()
 if (Get-Job -Name "qa-linkprobe" -ErrorAction SilentlyContinue) { $campaignSigns += "a qa-linkprobe background job is running" }
-if (Get-Process -Name "mediagit" -ErrorAction SilentlyContinue) { $campaignSigns += "a mediagit.exe process is running" }
+if (Get-Process -Name "takewhale" -ErrorAction SilentlyContinue) { $campaignSigns += "a takewhale.exe process is running" }
 if ($campaignSigns.Count -gt 0) {
   Write-Host "WARNING: this looks like it might be sharing the machine with a live QA campaign:"
   foreach ($s in $campaignSigns) { Write-Host "  - $s" }

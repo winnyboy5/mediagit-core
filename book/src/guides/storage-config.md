@@ -1,6 +1,6 @@
 # Storage Backend Configuration
 
-MediaGit supports multiple storage backends. The backend is configured in `.mediagit/config.toml` under the `[storage]` section.
+Takewhale supports multiple storage backends. The backend is configured in `.takewhale/config.toml` under the `[storage]` section.
 
 For a complete reference of every option, see [Configuration Reference — Storage](../reference/config.md#storage--storage-backend).
 
@@ -8,7 +8,7 @@ For a complete reference of every option, see [Configuration Reference — Stora
 
 ## Local Filesystem (Default)
 
-No configuration required. MediaGit uses `./data` relative to the repo root:
+No configuration required. Takewhale uses `./data` relative to the repo root:
 
 ```toml
 [storage]
@@ -20,7 +20,7 @@ sync = false
 
 `create_dirs` and `sync` are accepted by the schema but not consulted by the
 filesystem backend — `LocalBackend::new` takes only the resolved path, no
-config (`crates/mediagit-storage/src/local.rs:153`). In practice, parent
+config (`crates/takewhale-storage/src/local.rs:153`). In practice, parent
 directories are always created (`ensure_parent_dir`, local.rs:337) and every
 write is always `fsync`'d before the atomic rename (`file.sync_all()`,
 local.rs:596) regardless of what `sync` is set to — there is no faster,
@@ -40,9 +40,9 @@ access_key_id = "AKIAIOSFODNN7EXAMPLE"
 secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 ```
 
-> **Credentials come from this file** (or, for `mediagit-server`, from
-> `MEDIAGIT_S3_ACCESS_KEY_ID` / `MEDIAGIT_S3_SECRET_ACCESS_KEY`, which win and keep
-> the secret out of the file). MediaGit does not read
+> **Credentials come from this file** (or, for `takewhale-server`, from
+> `TAKEWHALE_S3_ACCESS_KEY_ID` / `TAKEWHALE_S3_SECRET_ACCESS_KEY`, which win and keep
+> the secret out of the file). Takewhale does not read
 > `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` or `AWS_SESSION_TOKEN`, and has
 > no IAM-role or instance-profile path — the S3 family is built through
 > `MinIOBackend`, whose key and secret come from `[storage]`. Exporting those variables
@@ -51,8 +51,8 @@ secret_access_key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 > and restrict its permissions.
 >
 >
-> **Server exception.** `mediagit-server` also reads `MEDIAGIT_S3_ACCESS_KEY_ID`
-> and `MEDIAGIT_S3_SECRET_ACCESS_KEY` from its environment. They win over the
+> **Server exception.** `takewhale-server` also reads `TAKEWHALE_S3_ACCESS_KEY_ID`
+> and `TAKEWHALE_S3_SECRET_ACCESS_KEY` from its environment. They win over the
 > file and keep the secret out of it, so prefer them for services and containers.
 > `AWS_*` variables are still ignored.
 >
@@ -121,17 +121,17 @@ prefix = ""
 ```
 
 GCS is the **only** backend with a genuine environment-variable path: leave
-`credentials_path` unset in the config and MediaGit falls back to Application
+`credentials_path` unset in the config and Takewhale falls back to Application
 Default Credentials, which honours `GOOGLE_APPLICATION_CREDENTIALS`:
 
 ```bash
 export GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json
 ```
 
-There is no supported environment variable for pointing MediaGit at a local GCS
+There is no supported environment variable for pointing Takewhale at a local GCS
 emulator. `GCS_EMULATOR_HOST` was documented here previously and is read by
 nothing — the name does not appear anywhere in the codebase. The emulator tests
-in `crates/mediagit-storage/tests/gcs_emulator_tests.rs` set
+in `crates/takewhale-storage/tests/gcs_emulator_tests.rs` set
 `STORAGE_EMULATOR_HOST` themselves, for the Google SDK's benefit, and it is not
 a user-facing knob.
 
@@ -141,7 +141,7 @@ a user-facing knob.
 
 `max_concurrency`, `[performance.connection_pool]` and `[performance.timeouts]`
 were **removed in v0.4.0**. They had parsed into the config struct and
-round-tripped faithfully, but nothing outside `mediagit-config` ever read them
+round-tripped faithfully, but nothing outside `takewhale-config` ever read them
 back out, so setting them changed no behavior. They are now unknown keys and are
 ignored with a warning. The knobs that do gate concurrency are the other
 `[performance]` fields:
@@ -154,9 +154,9 @@ pack_workers = 8            # server-side concurrent pack-write workers
 ```
 
 `upload_concurrency`, `download_concurrency` and `pack_workers` can all be set
-with `mediagit config set performance.<name> <n>`. Each has an env var —
-`MEDIAGIT_UPLOAD_CONCURRENCY`, `MEDIAGIT_DOWNLOAD_CONCURRENCY`,
-`MEDIAGIT_PACK_WORKERS` — and the env var wins if both are set; only when
+with `takewhale config set performance.<name> <n>`. Each has an env var —
+`TAKEWHALE_UPLOAD_CONCURRENCY`, `TAKEWHALE_DOWNLOAD_CONCURRENCY`,
+`TAKEWHALE_PACK_WORKERS` — and the env var wins if both are set; only when
 neither is set does the internal default apply (upload 32, download 32 on the
 per-chunk path and 24 on the pack range-GET path, pack workers 8).
 

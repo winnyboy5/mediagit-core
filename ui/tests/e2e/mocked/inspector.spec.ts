@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('flat') }
 const status = fixture<{ modified: string[] }>('status_populated')
 const withImage = { ...status, modified: [...status.modified, 'art/hero_preview.png'] }
 
@@ -84,7 +84,7 @@ test.describe('Inspector', () => {
   test('lock owned by another person (identity known) has no unlock, only a pointer to Locks', async ({ page }) => {
     await mockIpc(page, {
       commands: healthy({ repo_status: withImage, lock_list: fixture('locks') }),
-      storage: { ...REPO, 'mg.lock.owner': JSON.stringify('Someone Else') },
+      storage: { ...REPO, 'tw.lock.owner': JSON.stringify('Someone Else') },
     })
     await page.goto('/#/changes', { waitUntil: 'domcontentloaded' })
     await staged(page).getByRole('treeitem', { name: /hero\.psd/ }).click()

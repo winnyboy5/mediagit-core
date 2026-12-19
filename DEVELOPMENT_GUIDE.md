@@ -1,8 +1,8 @@
-# MediaGit-Core Development Guide
+# Takewhale-Core Development Guide
 **Version**: 0.3.0-rc.5
 **Last Updated**: July 18, 2026
 
-A guide for people building MediaGit itself: repo layout, local build/test loop,
+A guide for people building Takewhale itself: repo layout, local build/test loop,
 debugging client-server flows, and where to look when something breaks in dev.
 
 **Looking for install/deploy or the config reference instead?**
@@ -13,7 +13,7 @@ debugging client-server flows, and where to look when something breaks in dev.
 
 ## 📋 Table of Contents
 
-1. [Understanding MediaGit Architecture](#understanding-mediagit-architecture)
+1. [Understanding Takewhale Architecture](#understanding-takewhale-architecture)
 2. [Prerequisites](#prerequisites)
 3. [Quick Start](#quick-start)
 4. [Local Development Setup](#local-development-setup)
@@ -30,25 +30,25 @@ debugging client-server flows, and where to look when something breaks in dev.
 
 ---
 
-## Understanding MediaGit Architecture
+## Understanding Takewhale Architecture
 
 ### Two Usage Modes
 
-MediaGit can be used in **two different modes** depending on your needs:
+Takewhale can be used in **two different modes** depending on your needs:
 
 #### Mode 1: Standalone (Local-Only)
 **Perfect for**: Single developer, local versioning, experimenting
 
 ```mermaid
 flowchart TD
-    CLI["mediagit CLI"]
-    META[".mediagit/<br/>refs, HEAD, index, config"]
-    OBJ[".mediagit/objects/(namespace)/<br/>chunks, manifests, packs"]
+    CLI["takewhale CLI"]
+    META[".takewhale/<br/>refs, HEAD, index, config"]
+    OBJ[".takewhale/objects/(namespace)/<br/>chunks, manifests, packs"]
     CLI --> META
     CLI --> OBJ
 ```
 
-**What you need**: `mediagit` binary only — no server, no network.
+**What you need**: `takewhale` binary only — no server, no network.
 
 **What you can do**: `init`, `add`, `commit`, `status`, `log`, and all other
 local-only commands.
@@ -58,8 +58,8 @@ local-only commands.
 
 ```mermaid
 flowchart LR
-    CLI["mediagit CLI"]
-    SRV["mediagit-server<br/>refs, auth, presigning"]
+    CLI["takewhale CLI"]
+    SRV["takewhale-server<br/>refs, auth, presigning"]
     BUCKET[("Object store<br/>S3 · Azure · GCS · MinIO")]
 
     CLI -->|"control plane:<br/>refs, negotiation,<br/>ask for presigned URLs"| SRV
@@ -73,15 +73,15 @@ The client asks the server for a presigned URL and then transfers straight to
 the bucket, so the server stays a small control plane rather than a bandwidth
 bottleneck. It only proxies the data when a backend cannot sign a URL.
 
-**What you need**: `mediagit` (client) + a running `mediagit-server` + network.
+**What you need**: `takewhale` (client) + a running `takewhale-server` + network.
 
 **What you can do**: Everything from Mode 1, plus `push`, `pull`, `clone`, `fetch`.
 
 ### Storage Architecture
 
-MediaGit uses **two separate storage locations**:
+Takewhale uses **two separate storage locations**:
 
-1. **Repository metadata** (`.mediagit/`) — commits, branches, refs, config.
+1. **Repository metadata** (`.takewhale/`) — commits, branches, refs, config.
    Always local to the machine running the CLI.
 2. **Object storage backend** (configurable) — the actual chunked/compressed/
    deduplicated file content. Local filesystem by default; can be S3, Azure
@@ -89,10 +89,10 @@ MediaGit uses **two separate storage locations**:
 
 ### Key Differences from Git
 
-| Aspect | Git | MediaGit |
+| Aspect | Git | Takewhale |
 |--------|-----|----------|
 | **Optimized for** | Text/code | Large media files |
-| **Metadata** | `.git/` directory | `.mediagit/` directory |
+| **Metadata** | `.git/` directory | `.takewhale/` directory |
 | **Object storage** | Inside `.git/objects/` | Separate backend (configurable) |
 | **Deduplication** | File-level | Chunk-level (CDC) |
 | **Compression** | zlib | zstd/brotli/zlib (content-aware) |
@@ -142,19 +142,19 @@ against a specific cloud backend — see **SETUP.md**.
 **New to the codebase?** Get a working build and a local commit in a few minutes:
 
 ```bash
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 cargo build   # debug build, 5-10 minutes on first build
 
 # Verify both binaries exist
-ls -lh target/debug/mediagit
-ls -lh target/debug/mediagit-server
+ls -lh target/debug/takewhale
+ls -lh target/debug/takewhale-server
 
 # Local-only workflow (no server needed)
 cd /path/to/your/project
-../mediagit-core/target/debug/mediagit init
-../mediagit-core/target/debug/mediagit add your-file.psd
-../mediagit-core/target/debug/mediagit commit -m "First commit"
+../takewhale-core/target/debug/takewhale init
+../takewhale-core/target/debug/takewhale add your-file.psd
+../takewhale-core/target/debug/takewhale commit -m "First commit"
 ```
 
 For a client-server loop against a local server, see [Client-Server
@@ -168,20 +168,20 @@ Workflows](#client-server-workflows) below. For provisioning a real backend
 ### 1. Clone and Build
 
 ```bash
-git clone https://github.com/winnyboy5/mediagit-core.git
-cd mediagit-core
+git clone https://github.com/winnyboy5/takewhale-core.git
+cd takewhale-core
 
 # Development build (recommended for day-to-day work)
 cargo build
-# Creates target/debug/mediagit and target/debug/mediagit-server
+# Creates target/debug/takewhale and target/debug/takewhale-server
 
 # Release build (optimized, for perf work or production)
 cargo build --release
 ```
 
 **TLS feature flag**: TLS support is enabled by default via the
-`mediagit-server` crate's `tls` feature (`default = ["tls"]` in
-`crates/mediagit-server/Cargo.toml`, which pulls in `mediagit-security/tls`).
+`takewhale-server` crate's `tls` feature (`default = ["tls"]` in
+`crates/takewhale-server/Cargo.toml`, which pulls in `takewhale-security/tls`).
 To build without it:
 
 ```bash
@@ -191,10 +191,10 @@ cargo build --no-default-features
 ### 2. Verify Build
 
 ```bash
-./target/debug/mediagit --version
-# Should output: mediagit 0.3.0-rc.5
+./target/debug/takewhale --version
+# Should output: takewhale 0.3.0-rc.5
 
-./target/debug/mediagit-server --help
+./target/debug/takewhale-server --help
 ```
 
 ### 3. Run Tests
@@ -217,7 +217,7 @@ cargo nextest run
 ```
 
 > **Memory note**: `cargo test` defaults to one thread per logical CPU. Each
-> thread spawns a full mediagit process with its own Moka cache, parallel
+> thread spawns a full takewhale process with its own Moka cache, parallel
 > chunk workers, and file buffers — on 8-core machines this can peak at
 > **8–16 GB RAM**. Use `RUST_TEST_THREADS=2` to stay under 4 GB. See
 > [Troubleshooting → Tests consuming too much RAM](#tests-consuming-too-much-ram).
@@ -229,8 +229,8 @@ export CARGO_BUILD_JOBS=1   # One linker at a time — safest
 export RUST_TEST_THREADS=1  # Or =2 for a middle ground
 
 # Build/test only the crate you're touching
-cargo build -p mediagit-cli
-cargo test  -p mediagit-config
+cargo build -p takewhale-cli
+cargo test  -p takewhale-config
 ```
 
 On Windows, `.cargo/config.toml` already sets `/INCREMENTAL:NO`, which halves
@@ -269,7 +269,7 @@ directories a maintainer accumulates locally; nothing about their layout is
 guaranteed, and any port or filename this guide quoted for them would be one
 machine's setup rather than a fact about the project. Build your own instead —
 **SETUP.md → Run the dev harness** has the steps, and the checked-in
-`crates/mediagit-server/mediagit-server.example.toml` plus the five per-backend
+`crates/takewhale-server/takewhale-server.example.toml` plus the five per-backend
 `[storage]` configs under `dev-tests/qa-suite/config/backends/` are the
 references that do ship.
 
@@ -293,13 +293,13 @@ If hooks fail to execute at all (`cannot exec '.husky/pre-commit'`), see
 ## Project Structure
 
 ```
-mediagit-core/
+takewhale-core/
 ├── crates/                    # 13 workspace members (see below)
 ├── dev-tests/                 # Manual/integration test harnesses (qa-suite, dev-server, deep-tests, compat-fixture)
 ├── docs/                      # gitignored, local-only working notes (not in a fresh clone)
 ├── book/                      # mdBook documentation source
 ├── target/                    # Build artifacts
-│   ├── debug/                 # mediagit, mediagit-server (dev builds)
+│   ├── debug/                 # takewhale, takewhale-server (dev builds)
 │   └── release/               # Optimized binaries
 └── Cargo.toml                 # Root workspace config
 ```
@@ -312,19 +312,19 @@ and manual test harnesses live under `dev-tests/`, and each crate has its own
 
 | Crate | Purpose |
 |-------|---------|
-| `mediagit-cli` | Version control CLI purpose-built for media files (the `mediagit` binary) |
-| `mediagit-server` | Axum REST API server for MediaGit repositories (the `mediagit-server` binary) |
-| `mediagit-versioning` | Core VCS engine: ODB, refs, commits, trees, and packs |
-| `mediagit-storage` | Unified async storage backend trait and implementations (filesystem/S3/Azure/GCS) |
-| `mediagit-protocol` | Network push/pull/clone protocol implementation |
-| `mediagit-security` | Authentication, encryption, and audit trail |
-| `mediagit-compression` | Content-aware compression engine for media objects |
-| `mediagit-media` | Media metadata extraction and merge strategies |
-| `mediagit-config` | Configuration management system for MediaGit Core |
-| `mediagit-observability` | Structured logging and observability for MediaGit |
-| `mediagit-metrics` | Prometheus metrics and performance monitoring for MediaGit |
-| `mediagit-test-utils` | Shared test utilities for MediaGit crates |
-| `mediagit-desktop` | Tauri 2 desktop app shell that runs the `mediagit` CLI with `--machine` (frontend in `ui/`) |
+| `takewhale-cli` | Version control CLI purpose-built for media files (the `takewhale` binary) |
+| `takewhale-server` | Axum REST API server for Takewhale repositories (the `takewhale-server` binary) |
+| `takewhale-versioning` | Core VCS engine: ODB, refs, commits, trees, and packs |
+| `takewhale-storage` | Unified async storage backend trait and implementations (filesystem/S3/Azure/GCS) |
+| `takewhale-protocol` | Network push/pull/clone protocol implementation |
+| `takewhale-security` | Authentication, encryption, and audit trail |
+| `takewhale-compression` | Content-aware compression engine for media objects |
+| `takewhale-media` | Media metadata extraction and merge strategies |
+| `takewhale-config` | Configuration management system for Takewhale Core |
+| `takewhale-observability` | Structured logging and observability for Takewhale |
+| `takewhale-metrics` | Prometheus metrics and performance monitoring for Takewhale |
+| `takewhale-test-utils` | Shared test utilities for Takewhale crates |
+| `takewhale-desktop` | Tauri 2 desktop app shell that runs the `takewhale` CLI with `--machine` (frontend in `ui/`) |
 
 ---
 
@@ -338,12 +338,12 @@ reference, see **CONFIGURATION.md**.
 
 ```bash
 # Terminal 1
-cd mediagit-core
-./target/debug/mediagit-server
+cd takewhale-core
+./target/debug/takewhale-server
 # Wait for "Server listening on http://127.0.0.1:3000"
 
 # Or against the dev-server harness (port 5000, pre-wired repos/auth dirs):
-./target/debug/mediagit-server --config dev-tests/dev-server/mediagit-server.toml
+./target/debug/takewhale-server --config dev-tests/dev-server/takewhale-server.toml
 ```
 
 ### Basic Push/Pull/Clone Loop
@@ -351,17 +351,17 @@ cd mediagit-core
 ```bash
 # Terminal 2
 cd /path/to/your/project
-../mediagit-core/target/debug/mediagit init
-../mediagit-core/target/debug/mediagit remote add origin http://localhost:3000/my-project
-../mediagit-core/target/debug/mediagit add your-file.psd
-../mediagit-core/target/debug/mediagit commit -m "First commit"
-../mediagit-core/target/debug/mediagit push origin main
+../takewhale-core/target/debug/takewhale init
+../takewhale-core/target/debug/takewhale remote add origin http://localhost:3000/my-project
+../takewhale-core/target/debug/takewhale add your-file.psd
+../takewhale-core/target/debug/takewhale commit -m "First commit"
+../takewhale-core/target/debug/takewhale push origin main
 
 # Pull changes
-../mediagit-core/target/debug/mediagit pull origin main
+../takewhale-core/target/debug/takewhale pull origin main
 
 # Clone
-../mediagit-core/target/debug/mediagit clone http://localhost:3000/my-project
+../takewhale-core/target/debug/takewhale clone http://localhost:3000/my-project
 ```
 
 ### Debugging Transfers
@@ -380,7 +380,7 @@ knowing when debugging slow or failing transfers:
 To see which path is active, run the server with storage-level logs:
 
 ```bash
-RUST_LOG=mediagit_server=info,mediagit_storage=info ./target/debug/mediagit-server
+RUST_LOG=takewhale_server=info,takewhale_storage=info ./target/debug/takewhale-server
 ```
 
 Design details live in `ARCHITECTURE.md`.
@@ -389,21 +389,21 @@ Design details live in `ARCHITECTURE.md`.
 
 ```bash
 # Create and push a feature branch
-mediagit branch create feature/new-asset
-mediagit push -u origin feature/new-asset
+takewhale branch create feature/new-asset
+takewhale push -u origin feature/new-asset
 
 # Work, commit, push
-mediagit add *.psd
-mediagit commit -m "Add new assets"
-mediagit push
+takewhale add *.psd
+takewhale commit -m "Add new assets"
+takewhale push
 
 # After merge, delete the remote branch
-mediagit push origin --delete feature/new-asset
-mediagit branch delete -r origin/feature/new-asset
+takewhale push origin --delete feature/new-asset
+takewhale branch delete -r origin/feature/new-asset
 
 # Reclaim storage from orphaned chunks/manifests
-mediagit gc
-mediagit gc --dry-run --verbose  # Preview
+takewhale gc
+takewhale gc --dry-run --verbose  # Preview
 ```
 
 > `push --delete` cannot delete the branch currently checked out on the
@@ -413,17 +413,17 @@ mediagit gc --dry-run --verbose  # Preview
 
 ## File Locking
 
-MediaGit supports server-enforced exclusive file locking so two people can't
+Takewhale supports server-enforced exclusive file locking so two people can't
 both edit the same binary asset unnoticed. Implementation:
-`crates/mediagit-server/src/locks.rs` (lock records, path normalization,
-push-side enforcement) and `crates/mediagit-cli/src/commands/lock.rs`
+`crates/takewhale-server/src/locks.rs` (lock records, path normalization,
+push-side enforcement) and `crates/takewhale-cli/src/commands/lock.rs`
 (`lock create` / `lock unlock` / `lock list` subcommands).
 
 Enforcement compares the tree paths touched by a push against active locks
 held by other users; a push touching a path locked by someone else is
 rejected. Debugging tips:
 
-- `MEDIAGIT_LOCKS_ENFORCE=0` disables enforcement entirely (fail-open) — set
+- `TAKEWHALE_LOCKS_ENFORCE=0` disables enforcement entirely (fail-open) — set
   this if you need to reproduce pre-locking behavior or unblock a stuck test.
 - Lock state is server-side; check `locks.rs` for how paths are normalized
   before comparison if a lock isn't matching the push you expect it to.
@@ -436,31 +436,31 @@ For debugging auth issues on a dev server, know where the state lives:
 
 - **Location**: `ServerConfig::auth_store_dir` if explicitly set, otherwise a
   sibling `auth/` directory next to `repos_dir` (see
-  `crates/mediagit-server/src/config.rs::resolved_auth_store_dir`).
+  `crates/takewhale-server/src/config.rs::resolved_auth_store_dir`).
 - **Files**: `users.jsonl`, `api_keys.jsonl`, `grants.jsonl` — one JSON object
   per line, loaded on server start via `AuthService`, `ApiKeyAuth`, and
-  `GrantsStore` respectively (`crates/mediagit-server/src/state.rs`).
-- **Ephemeral test servers**: set `MEDIAGIT_AUTH_PERSIST=0` to skip writing
+  `GrantsStore` respectively (`crates/takewhale-server/src/state.rs`).
+- **Ephemeral test servers**: set `TAKEWHALE_AUTH_PERSIST=0` to skip writing
   these files to disk entirely — useful in `cargo test` and CI where you
   don't want auth state to leak between runs (see
-  `crates/mediagit-security/src/auth/apikey.rs`).
+  `crates/takewhale-security/src/auth/apikey.rs`).
 
 ### Client Credential Resolution
 
 Client-side credential lookup for talking to a remote (used by `fetch`,
 `pull`, `push`, `clone`, `download`, `lock`) follows this precedence, in
-`crates/mediagit-cli/src/repo.rs::resolve_credentials_tiered` (repo.rs:311):
+`crates/takewhale-cli/src/repo.rs::resolve_credentials_tiered` (repo.rs:311):
 
-1. Env var `MEDIAGIT_TOKEN` (bearer token)
-2. Env var `MEDIAGIT_API_KEY`
+1. Env var `TAKEWHALE_TOKEN` (bearer token)
+2. Env var `TAKEWHALE_API_KEY`
 3. Per-remote config: `remotes.<name>.token` / `remotes.<name>.api_key` in
-   `.mediagit/config.toml` (`token` wins if both are set)
-4. OS keychain (skipped if `MEDIAGIT_NO_KEYRING` is set)
+   `.takewhale/config.toml` (`token` wins if both are set)
+4. OS keychain (skipped if `TAKEWHALE_NO_KEYRING` is set)
 
 The config tier outranks the keychain (I11) — an explicitly configured
 token is the operator's stated intent and must beat an opaque write-cache.
 
-There is no `MEDIAGIT_AUTH_TOKEN` env var or top-level `auth_token` config
+There is no `TAKEWHALE_AUTH_TOKEN` env var or top-level `auth_token` config
 key — those don't exist in the codebase; use the precedence above instead.
 
 ---
@@ -511,7 +511,7 @@ cargo bench --bench odb_bench
 
 ## Desktop app development
 
-The desktop app is `crates/mediagit-desktop` (Tauri 2 shell) plus `ui/` (Vue 3,
+The desktop app is `crates/takewhale-desktop` (Tauri 2 shell) plus `ui/` (Vue 3,
 Vite, Pinia, Reka UI). Design and process model: [ARCHITECTURE.md](ARCHITECTURE.md#desktop-app).
 
 ### Prerequisites
@@ -526,28 +526,28 @@ pnpm --dir ui install
 
 ### Run
 
-The app finds the CLI as `mediagit(.exe)` next to its own executable, or at
-`MEDIAGIT_DESKTOP_CLI` if set. A debug run needs a debug CLI built first:
+The app finds the CLI as `takewhale(.exe)` next to its own executable, or at
+`TAKEWHALE_DESKTOP_CLI` if set. A debug run needs a debug CLI built first:
 
 ```powershell
-cargo build -p mediagit-cli
+cargo build -p takewhale-cli
 pnpm --dir ui dev                      # frontend alone at http://localhost:5173
 pnpm --dir ui tauri dev                # full app; tauri.conf.json starts `pnpm dev` itself
 ```
 
-`tauri dev` runs from `crates/mediagit-desktop`, where `tauri.conf.json` lives;
+`tauri dev` runs from `crates/takewhale-desktop`, where `tauri.conf.json` lives;
 if the `tauri` script cannot find it, run `cargo tauri dev` there instead.
 
 ### Build a local installer
 
 The NSIS installer bundles the CLI as a sidecar named for the target triple.
-Build the debug CLI, stage it, then run Tauri from `crates/mediagit-desktop`:
+Build the debug CLI, stage it, then run Tauri from `crates/takewhale-desktop`:
 
 ```powershell
-cargo build -p mediagit-cli
-New-Item -ItemType Directory -Force crates/mediagit-desktop/binaries | Out-Null
-Copy-Item target/debug/mediagit.exe crates/mediagit-desktop/binaries/mediagit-x86_64-pc-windows-msvc.exe
-cd crates/mediagit-desktop
+cargo build -p takewhale-cli
+New-Item -ItemType Directory -Force crates/takewhale-desktop/binaries | Out-Null
+Copy-Item target/debug/takewhale.exe crates/takewhale-desktop/binaries/takewhale-x86_64-pc-windows-msvc.exe
+cd crates/takewhale-desktop
 ../../ui/node_modules/.bin/tauri build --debug --bundles nsis --config tauri.bundle.conf.json
 ```
 
@@ -561,13 +561,13 @@ The `--machine` report structs derive `ts-rs`; `ui/src/api/generated/` is
 written by the CLI's tests. Commit the result with the Rust change:
 
 ```powershell
-cargo test -p mediagit-cli
+cargo test -p takewhale-cli
 ```
 
 ### Tests
 
 ```powershell
-cargo test -p mediagit-desktop         # engine, argv validation, throttle, cancel registry
+cargo test -p takewhale-desktop         # engine, argv validation, throttle, cancel registry
 pnpm --dir ui test                     # vitest unit tests
 pnpm --dir ui typecheck                # vue-tsc
 pnpm --dir ui e2e                      # Playwright against the dev server with a mocked backend
@@ -577,7 +577,7 @@ pnpm --dir ui e2e:real                 # Playwright against the real app over We
 - `e2e` runs with 2 workers and 1 retry: more than two Chromium start-ups at
   once stall on Windows.
 - `e2e:real` (1 worker, no retries) starts its own repo, server and app; build
-  `mediagit-cli`, `mediagit-server` and `mediagit-desktop` in debug first.
+  `takewhale-cli`, `takewhale-server` and `takewhale-desktop` in debug first.
 
 ### QA phases
 
@@ -590,12 +590,12 @@ Opt-in phases under `dev-tests/qa-suite/scripts/`:
 
 | Knob | Effect |
 |------|--------|
-| `MG_QA_DESKTOP_E2E_REAL=1` | also run the `desktop_ui_e2e_real` gate (otherwise SKIP) |
-| `MG_QA_DESKTOP_LATENCY_ONLY=1` | only `desktop_exe_machine` and the two timing gates; no cargo, no UI builds |
-| `MG_QA_DESKTOP_SPAWN_P95_MS` / `MG_QA_DESKTOP_STATUS_P95_MS` | timing ceilings (defaults 50 / 300) |
-| `MG_QA_DESKTOP_RUNS` | timed runs (default 20) |
-| `MG_QA_DESKTOP_KILL_OPS` | comma list of ops to kill-test (default `push,fetch,pull,clone`) |
-| `MG_QA_DESKTOP_KILLS`, `_KILL_BACKEND`, `_KILL_MB`, `_KILL_SEED` | kills per op (20), backend (`local`), payload MB (24), RNG seed |
+| `TW_QA_DESKTOP_E2E_REAL=1` | also run the `desktop_ui_e2e_real` gate (otherwise SKIP) |
+| `TW_QA_DESKTOP_LATENCY_ONLY=1` | only `desktop_exe_machine` and the two timing gates; no cargo, no UI builds |
+| `TW_QA_DESKTOP_SPAWN_P95_MS` / `TW_QA_DESKTOP_STATUS_P95_MS` | timing ceilings (defaults 50 / 300) |
+| `TW_QA_DESKTOP_RUNS` | timed runs (default 20) |
+| `TW_QA_DESKTOP_KILL_OPS` | comma list of ops to kill-test (default `push,fetch,pull,clone`) |
+| `TW_QA_DESKTOP_KILLS`, `_KILL_BACKEND`, `_KILL_MB`, `_KILL_SEED` | kills per op (20), backend (`local`), payload MB (24), RNG seed |
 
 A missing pnpm or `node_modules` makes the UI gates SKIP with the reason.
 
@@ -605,13 +605,13 @@ A missing pnpm or `node_modules` makes the UI gates SKIP with the reason.
 
 ### "Binary not found" error
 
-**Problem**: `./target/debug/mediagit: No such file or directory`
+**Problem**: `./target/debug/takewhale: No such file or directory`
 
-**Solution**: `cargo build` first, then `ls -lh target/debug/mediagit` to confirm.
+**Solution**: `cargo build` first, then `ls -lh target/debug/takewhale` to confirm.
 
 ### "Rust version too old" error
 
-**Solution**: `rustup update` — MediaGit requires 1.97+ (see `rust-version`
+**Solution**: `rustup update` — Takewhale requires 1.97+ (see `rust-version`
 in root `Cargo.toml`).
 
 ### Tests consuming too much RAM
@@ -681,9 +681,9 @@ git update-index --chmod=+x .husky/pre-commit .husky/commit-msg
 
 ### "Server not responding" error
 
-**Problem**: `mediagit push` fails with connection refused or timeout.
+**Problem**: `takewhale push` fails with connection refused or timeout.
 
-**Solution**: Start `mediagit-server` first — push/pull need a running
+**Solution**: Start `takewhale-server` first — push/pull need a running
 server; `init`/`add`/`commit`/`status` don't.
 
 ```bash
@@ -693,27 +693,27 @@ curl http://localhost:3000/health   # should return {"status":"ok", ...}
 ### Client credentials rejected / auth confusion
 
 See [Auth State](#auth-state) above for where server-side auth state lives
-and the client credential precedence — there is no `MEDIAGIT_AUTH_TOKEN` env
+and the client credential precedence — there is no `TAKEWHALE_AUTH_TOKEN` env
 var or `auth_token` config key.
 
 ### Debug Logging
 
 ```bash
 export RUST_LOG=debug
-./target/debug/mediagit add large-file.mp4
+./target/debug/takewhale add large-file.mp4
 
 export RUST_LOG=trace   # very verbose
-./target/debug/mediagit commit -m "Debug commit"
+./target/debug/takewhale commit -m "Debug commit"
 
-export RUST_LOG=mediagit_storage=debug,mediagit_versioning=info   # per-module
+export RUST_LOG=takewhale_storage=debug,takewhale_versioning=info   # per-module
 ```
 
 ### Getting Help
 
 ```bash
-./target/debug/mediagit --help
-./target/debug/mediagit add --help
-./target/debug/mediagit-server --help
+./target/debug/takewhale --help
+./target/debug/takewhale add --help
+./target/debug/takewhale-server --help
 ```
 
 For cloud-backend-specific issues (MinIO connection, S3 access denied, Azure
@@ -735,17 +735,17 @@ the `[compression]` config section was removed in v0.4.0 because nothing read it
 ### Benchmark Instrumentation
 
 ```bash
-MEDIAGIT_BENCH=1 mediagit push origin main   # emits [bench] throughput summary
+TAKEWHALE_BENCH=1 takewhale push origin main   # emits [bench] throughput summary
 ```
 
 ### Frequently-Used Knobs
 
 | Variable | Default | Tunes |
 |----------|---------|-------|
-| `MEDIAGIT_UPLOAD_CONCURRENCY` | `32` | Total upload semaphore slots per push |
-| `MEDIAGIT_DOWNLOAD_CONCURRENCY` | `32` (24 for pack range reads) | Total chunk downloads during pull/clone |
-| `MEDIAGIT_BENCH` | `0` | Set `1` to emit throughput summary after push/pull |
-| `MEDIAGIT_HASH_PARALLEL` | `1` (ON) | BLAKE3 tree-parallel mmap hashing for files ≥ 5 MiB (~2.6× faster). Set `0` to force sequential. |
+| `TAKEWHALE_UPLOAD_CONCURRENCY` | `32` | Total upload semaphore slots per push |
+| `TAKEWHALE_DOWNLOAD_CONCURRENCY` | `32` (24 for pack range reads) | Total chunk downloads during pull/clone |
+| `TAKEWHALE_BENCH` | `0` | Set `1` to emit throughput summary after push/pull |
+| `TAKEWHALE_HASH_PARALLEL` | `1` (ON) | BLAKE3 tree-parallel mmap hashing for files ≥ 5 MiB (~2.6× faster). Set `0` to force sequential. |
 | `RUST_LOG` | — | Module-scoped log levels, see Debug Logging above |
 
 See **env-knobs.md** for the complete list (30+ knobs covering upload/
@@ -772,7 +772,7 @@ download concurrency, MPU, range-parallel GET, GCS-specific tuning, etc.).
 | What does config key X do? | **CONFIGURATION.md** |
 | What does env knob X do? | `env-knobs.md` |
 | How does push/pull/clone work internally? | `ARCHITECTURE.md` |
-| How does file locking work? | [File Locking](#file-locking) above, `crates/mediagit-server/src/locks.rs` |
+| How does file locking work? | [File Locking](#file-locking) above, `crates/takewhale-server/src/locks.rs` |
 | Where does server auth state live? | [Auth State](#auth-state) above |
 
 ---
@@ -793,4 +793,4 @@ find . -name "*.tmp" -o -name "*.log" -o -name "*~"
 
 **Version**: 0.3.0-rc.5
 **Last Updated**: July 18, 2026
-**Maintained by**: MediaGit Core Team
+**Maintained by**: Takewhale Core Team

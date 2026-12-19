@@ -1,6 +1,6 @@
 # Commercial Licensing
 
-MediaGit is **source available** under the [Business Source License 1.1](LICENSE).
+Takewhale is **source available** under the [Business Source License 1.1](LICENSE).
 It is not open source. This page explains where the line falls, so you can tell
 in a minute whether you need to talk to us.
 
@@ -23,9 +23,9 @@ Organisations.
 
 If that is you, all of the following are free:
 
-- Running MediaGit to version **your own** media: films, games, campaigns,
+- Running Takewhale to version **your own** media: films, games, campaigns,
   archives, whatever you make.
-- Self-hosting `mediagit-server` on your own infrastructure or your own cloud
+- Self-hosting `takewhale-server` on your own infrastructure or your own cloud
   account, for your own team.
 - Commercial work of any kind.
 - Building tools, plugins and integrations on top of it, and selling them.
@@ -35,7 +35,7 @@ If that is you, all of the following are free:
 - Reading, modifying, forking and redistributing the source.
 - Non-production use of every kind: evaluation, pilots, development, testing,
   CI, research and teaching.
-- Consulting, deploying, configuring or supporting MediaGit for a client, where
+- Consulting, deploying, configuring or supporting Takewhale for a client, where
   the client runs their own instance. The client needs its own licence if it is
   not a Small Organisation.
 
@@ -52,7 +52,7 @@ equity funding raised, counted together with your affiliates. Production use
 then needs a **Team licence** or, for larger organisations, an **Enterprise
 licence**.
 
-**2. You offer MediaGit as a service to others,** whatever your size:
+**2. You offer Takewhale as a service to others,** whatever your size:
 
 > Offering the Licensed Work, **or a service whose primary value derives from the
 > Licensed Work**, to third parties as a **hosted, managed, or
@@ -60,10 +60,10 @@ licence**.
 
 In plain terms, this covers:
 
-- Running MediaGit **as a service for other people**: a hosted "MediaGit
-  cloud", a managed offering, or MediaGit operated on behalf of someone outside
+- Running Takewhale **as a service for other people**: a hosted "Takewhale
+  cloud", a managed offering, or Takewhale operated on behalf of someone outside
   your own organisation.
-- Selling a product whose **primary value comes from MediaGit**: wrapping the
+- Selling a product whose **primary value comes from Takewhale**: wrapping the
   versioning, dedup or delta engine in a thin layer and selling access to it.
 
 If you are unsure which side of the line you are on, ask. It costs nothing to
@@ -74,12 +74,12 @@ check.
 - **Studio support:** priority help, onboarding and an SLA, for teams of any
   size.
 - **Team licence:** for studios above the Small Organisation threshold that
-  self-host MediaGit on their own storage. Priced per seat.
+  self-host Takewhale on their own storage. Priced per seat.
 - **Pilot licence:** a written, free, time-limited licence for studios trialling
-  MediaGit in production before buying a Team licence.
+  Takewhale in production before buying a Team licence.
 - **Enterprise licence:** for larger organisations. It includes the enterprise add-on module (SSO/SAML, fine-grained
   RBAC, audit logging and compliance reporting) and an SLA.
-- **MediaGit Cloud:** hosted, managed and backed up, with no infrastructure to
+- **Takewhale Cloud:** hosted, managed and backed up, with no infrastructure to
   run.
 - **Commercial licences** for the hosted and embedded use reserved above.
 
@@ -98,9 +98,9 @@ four years after that version is published**, automatically, under the terms of
 
 ## Contact
 
-**licensing@mediagit.dev**
+**licensing@takewhale.com**
 
-Please include what you are building, roughly how you intend to deploy MediaGit,
+Please include what you are building, roughly how you intend to deploy Takewhale,
 your organisation's size, and who the end users are. That is normally enough to
 answer the licensing question in one reply.
 

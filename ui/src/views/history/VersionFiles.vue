@@ -20,7 +20,7 @@ const MODES = [
   { value: 'tree', label: 'Tree' },
   { value: 'flat', label: 'Flat' },
 ]
-const mode = ref<string>(load('mg.history.mode', 'tree'))
+const mode = ref<string>(load('tw.history.mode', 'tree'))
 const collapsed = ref<ReadonlySet<string>>(new Set())
 const selected = ref<ReadonlySet<string>>(new Set())
 
@@ -29,7 +29,7 @@ const rows = computed(() => (mode.value === 'tree' ? flattenTree(tree.value, col
 
 function setMode(m: string) {
   mode.value = m
-  save('mg.history.mode', m)
+  save('tw.history.mode', m)
 }
 
 function toggle(path: string) {

@@ -1,7 +1,7 @@
 # Phase 16: video frame-chunker gates (dedup chain, round-trip, >16 GiB, RSS). ASCII-only, PS 5.1.
 #
 # Standalone by design - NOT in run_all's default phase list, for the same reason
-# as 11_memprofile / 15_packmem: peak-RSS sampling reads `Get-Process mediagit`
+# as 11_memprofile / 15_packmem: peak-RSS sampling reads `Get-Process takewhale`
 # process-wide, so a concurrent campaign pollutes every number, and the >16 GiB
 # stage writes ~20 GB of scratch. It is in run_ga.ps1's explicit list. Run alone:
 #
@@ -22,31 +22,31 @@
 # A missing fixture / ffmpeg / disk makes the dependent gate SKIP with the reason, never PASS.
 #
 # KNOBS (all optional):
-#   MG_QA_VIDEO_RSS_MB       private-bytes ceiling in MB, default 512 (video_rss)
-#   MG_QA_VIDEO_WS_MB        working-set ceiling in MB, default 1024 (video_rss)
-#   MG_QA_VIDEO_GROWTH_MB    per-commit store growth ceiling, default 3 (video_dedup_chain)
-#   MG_QA_VIDEO_FFMPEG       path to ffmpeg.exe; default = the winget Gyan.FFmpeg install.
+#   TW_QA_VIDEO_RSS_MB       private-bytes ceiling in MB, default 512 (video_rss)
+#   TW_QA_VIDEO_WS_MB        working-set ceiling in MB, default 1024 (video_rss)
+#   TW_QA_VIDEO_GROWTH_MB    per-commit store growth ceiling, default 3 (video_dedup_chain)
+#   TW_QA_VIDEO_FFMPEG       path to ffmpeg.exe; default = the winget Gyan.FFmpeg install.
 #                            A path that does not exist means SKIP (no silent fallback).
-#   MG_QA_VIDEO_BIG_COPIES   U0 copies concatenated for the big file, default 40 (~17.9 GiB)
-#   MG_QA_VIDEO_BIG_MIN_GIB  size the big file must exceed, default 16
-#   MG_QA_VIDEO_FREE_GB      free disk required before the big stage, default 25
-#   MG_QA_VIDEO_INJECT_CORRUPT=1  RED-PROOF HOOK, test-only: flip one byte in the largest stored object
+#   TW_QA_VIDEO_BIG_COPIES   U0 copies concatenated for the big file, default 40 (~17.9 GiB)
+#   TW_QA_VIDEO_BIG_MIN_GIB  size the big file must exceed, default 16
+#   TW_QA_VIDEO_FREE_GB      free disk required before the big stage, default 25
+#   TW_QA_VIDEO_INJECT_CORRUPT=1  RED-PROOF HOOK, test-only: flip one byte in the largest stored object
 #                            after each commit stage, so roundtrip / fsck gates must go red.
-#   MEDIAGIT_VIDEO_CHUNKER=cdc    product knob, forces the old chunker: video_dedup_chain must go red.
-# The environment pins MEDIAGIT_CDC_SEED so chunk boundaries are reproducible.
+#   TAKEWHALE_VIDEO_CHUNKER=cdc    product knob, forces the old chunker: video_dedup_chain must go red.
+# The environment pins TAKEWHALE_CDC_SEED so chunk boundaries are reproducible.
 
 . (Join-Path $PSScriptRoot "lib\common.ps1")
 
 $Phase = "16_video"
-$rssCeilMB = [double](_Env "MG_QA_VIDEO_RSS_MB" "512")
-$wsCeilMB = [double](_Env "MG_QA_VIDEO_WS_MB" "1024")
-$growthCeilMB = [double](_Env "MG_QA_VIDEO_GROWTH_MB" "3")
-$bigCopies = [int](_Env "MG_QA_VIDEO_BIG_COPIES" "40")
-$bigMinGiB = [double](_Env "MG_QA_VIDEO_BIG_MIN_GIB" "16")
-$freeNeedGB = [double](_Env "MG_QA_VIDEO_FREE_GB" "25")
-$inject = (_Env "MG_QA_VIDEO_INJECT_CORRUPT" "0") -eq "1"
+$rssCeilMB = [double](_Env "TW_QA_VIDEO_RSS_MB" "512")
+$wsCeilMB = [double](_Env "TW_QA_VIDEO_WS_MB" "1024")
+$growthCeilMB = [double](_Env "TW_QA_VIDEO_GROWTH_MB" "3")
+$bigCopies = [int](_Env "TW_QA_VIDEO_BIG_COPIES" "40")
+$bigMinGiB = [double](_Env "TW_QA_VIDEO_BIG_MIN_GIB" "16")
+$freeNeedGB = [double](_Env "TW_QA_VIDEO_FREE_GB" "25")
+$inject = (_Env "TW_QA_VIDEO_INJECT_CORRUPT" "0") -eq "1"
 
-if (-not $env:MEDIAGIT_CDC_SEED) { $env:MEDIAGIT_CDC_SEED = "20260716" }
+if (-not $env:TAKEWHALE_CDC_SEED) { $env:TAKEWHALE_CDC_SEED = "20260716" }
 
 $fixDir = Join-Path $QA.TestFiles "video-implementation\NLE-pairs"
 $fixU0 = Join-Path $fixDir "U0_v1.mov"
@@ -59,7 +59,7 @@ $bigRepo = Join-Path $QA.Work "video-big"
 $showTmp = Join-Path $QA.Work "video-show.tmp"
 
 function Get-OdbMB([string]$Repo) {
-  $s = (Get-ChildItem (Join-Path $Repo ".mediagit") -Recurse -File -Force -EA SilentlyContinue | Measure-Object Length -Sum).Sum
+  $s = (Get-ChildItem (Join-Path $Repo ".takewhale") -Recurse -File -Force -EA SilentlyContinue | Measure-Object Length -Sum).Sum
   return [math]::Round(([double]$s) / 1MB, 2)
 }
 
@@ -71,7 +71,7 @@ function Set-HardLink([string]$Link, [string]$Target) {
 # Red-proof hook: flip one byte in the middle of the largest stored object.
 function Invoke-InjectCorruption([string]$Repo) {
   if (-not $inject) { return }
-  $f = Get-ChildItem (Join-Path $Repo ".mediagit\objects") -Recurse -File -Force |
+  $f = Get-ChildItem (Join-Path $Repo ".takewhale\objects") -Recurse -File -Force |
     Sort-Object Length -Descending | Select-Object -First 1
   $fs = [System.IO.File]::Open($f.FullName, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite)
   try {
@@ -86,16 +86,16 @@ function Invoke-InjectCorruption([string]$Repo) {
 
 function Test-FsckPerfect($R) { ($R.Exit -eq 0) -and ($R.Out -match "integrity:\s*PERFECT") }
 
-# Invoke-MG buffers stdout as text; a blob must go to disk byte-exact.
-function Invoke-MGToFile([string]$Repo, [string[]]$MgArgs, [string]$OutFile) {
-  $argLine = (@("-C", $Repo) + $MgArgs | ForEach-Object { '"' + $_ + '"' }) -join " "
-  $p = Start-Process -FilePath $QA.MG -ArgumentList $argLine -NoNewWindow -Wait -PassThru `
+# Invoke-TW buffers stdout as text; a blob must go to disk byte-exact.
+function Invoke-MGToFile([string]$Repo, [string[]]$TwArgs, [string]$OutFile) {
+  $argLine = (@("-C", $Repo) + $TwArgs | ForEach-Object { '"' + $_ + '"' }) -join " "
+  $p = Start-Process -FilePath $QA.TW -ArgumentList $argLine -NoNewWindow -Wait -PassThru `
     -RedirectStandardOutput $OutFile -RedirectStandardError ($OutFile + ".err")
   return $p.ExitCode
 }
 
 function Find-Ffmpeg {
-  $o = $env:MG_QA_VIDEO_FFMPEG
+  $o = $env:TW_QA_VIDEO_FFMPEG
   if ($o) { if (Test-Path $o) { return $o } else { return $null } }
   $root = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
   if (-not (Test-Path $root)) { return $null }
@@ -114,7 +114,7 @@ function Measure-VideoOp([string]$Name, [scriptblock]$Action) {
 }
 
 function Get-HeadOid([string]$Repo) {
-  return ((Invoke-MG $Repo @("log", "--oneline", "-n", "1") $Phase).Out.Trim() -split " ")[0]
+  return ((Invoke-TW $Repo @("log", "--oneline", "-n", "1") $Phase).Out.Trim() -split " ")[0]
 }
 
 $g = @{}   # gate name -> @{ Pass; Detail }
@@ -122,7 +122,7 @@ try {
   foreach ($d in @($chainRepo, $bigRepo)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d -EA SilentlyContinue } }
   Remove-Item $showTmp, ($showTmp + ".err") -Force -EA SilentlyContinue
   Write-QaLog $Phase ("=== 16_video start: rssCeil={0}MB wsCeil={1}MB growthCeil={2}MB bigCopies={3} minGiB={4} inject={5} chunker={6} ===" -f `
-      $rssCeilMB, $wsCeilMB, $growthCeilMB, $bigCopies, $bigMinGiB, $inject, $(if ($env:MEDIAGIT_VIDEO_CHUNKER) { $env:MEDIAGIT_VIDEO_CHUNKER } else { "default" }))
+      $rssCeilMB, $wsCeilMB, $growthCeilMB, $bigCopies, $bigMinGiB, $inject, $(if ($env:TAKEWHALE_VIDEO_CHUNKER) { $env:TAKEWHALE_VIDEO_CHUNKER } else { "default" }))
 
   # ---------------- stage 1: dedup chain + round-trip ----------------
   if (-not $haveFix) {
@@ -143,8 +143,8 @@ try {
       Set-HardLink $edit $s.Src
       $hashes[$s.Name] = Get-QaHash $s.Src
       $before = Get-OdbMB $repo
-      $a = Invoke-MG $repo @("add", "edit.mov") $Phase -TimeoutSec 3600
-      $c = Invoke-MG $repo @("commit", "-m", ("video " + $s.Name)) $Phase -TimeoutSec 3600
+      $a = Invoke-TW $repo @("add", "edit.mov") $Phase -TimeoutSec 3600
+      $c = Invoke-TW $repo @("commit", "-m", ("video " + $s.Name)) $Phase -TimeoutSec 3600
       if ($a.Exit -ne 0 -or $c.Exit -ne 0) { $allOk = $false; Write-QaLog $Phase ("{0} add={1} commit={2}" -f $s.Name, $a.Exit, $c.Exit) }
       $growth[$s.Name] = [math]::Round((Get-OdbMB $repo) - $before, 2)
       $oids[$s.Name] = Get-HeadOid $repo
@@ -158,11 +158,11 @@ try {
     $bad = @()
     foreach ($n in @("U1", "U2", "U0")) {
       if (Test-Path $edit) { Remove-Item $edit -Force }
-      $r = Invoke-MG $repo @("reset", "--hard", $oids[$n]) $Phase -TimeoutSec 3600
+      $r = Invoke-TW $repo @("reset", "--hard", $oids[$n]) $Phase -TimeoutSec 3600
       $got = if (Test-Path $edit) { Get-QaHash $edit } else { "<missing>" }
       if ($got -ne $hashes[$n]) { $bad += ("{0}(exit={1})" -f $n, $r.Exit) }
     }
-    $fsckR = Invoke-MG $repo @("fsck") $Phase -TimeoutSec 3600
+    $fsckR = Invoke-TW $repo @("fsck") $Phase -TimeoutSec 3600
     $g["video_roundtrip"] = @{ Pass = ($bad.Count -eq 0); Detail = $(if ($bad.Count) { "hash mismatch: " + ($bad -join " ") } else { "U0,U2,U1 restored byte-identical (SHA256); chain fsck perfect=" + (Test-FsckPerfect $fsckR) }) }
   }
 
@@ -171,7 +171,7 @@ try {
   $freeGB = Get-QaFreeDiskGB $QA.Work
   $bigSkip = $null
   if (-not $haveFix) { $bigSkip = "SKIP: NLE-pairs fixtures missing" }
-  elseif (-not $ffmpeg) { $bigSkip = "SKIP: ffmpeg.exe not found (MG_QA_VIDEO_FFMPEG='$($env:MG_QA_VIDEO_FFMPEG)')" }
+  elseif (-not $ffmpeg) { $bigSkip = "SKIP: ffmpeg.exe not found (TW_QA_VIDEO_FFMPEG='$($env:TW_QA_VIDEO_FFMPEG)')" }
   elseif ($freeGB -lt $freeNeedGB) { $bigSkip = "SKIP: free disk ${freeGB}GB < ${freeNeedGB}GB needed" }
 
   if ($bigSkip) {
@@ -183,10 +183,10 @@ try {
     $big = Join-Path $repo "big.mov"
     $c = [ordered]@{}
     Set-Content (Join-Path $repo "base.txt") "base" -Encoding Ascii
-    Invoke-MG $repo @("add", "base.txt") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "base") $Phase | Out-Null
-    Invoke-MG $repo @("branch", "create", "big") $Phase | Out-Null
-    Invoke-MG $repo @("branch", "switch", "big") $Phase | Out-Null
+    Invoke-TW $repo @("add", "base.txt") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "base") $Phase | Out-Null
+    Invoke-TW $repo @("branch", "create", "big") $Phase | Out-Null
+    Invoke-TW $repo @("branch", "switch", "big") $Phase | Out-Null
 
     # ffmpeg stream-copy concat of U0 x N. Forward slashes: the concat demuxer treats a backslash as an escape.
     $list = Join-Path $QA.Work "video-concat.txt"
@@ -202,14 +202,14 @@ try {
 
     if ($c["build"]) {
       $srcHash = Get-QaHash $big
-      $a = Measure-VideoOp "big-add" { Invoke-MG $repo @("add", "big.mov") $Phase -TimeoutSec 7200 }
-      $ci = Invoke-MG $repo @("commit", "-m", "big") $Phase -TimeoutSec 7200
+      $a = Measure-VideoOp "big-add" { Invoke-TW $repo @("add", "big.mov") $Phase -TimeoutSec 7200 }
+      $ci = Invoke-TW $repo @("commit", "-m", "big") $Phase -TimeoutSec 7200
       $c["add+commit"] = ($a.Exit -eq 0) -and ($ci.Exit -eq 0)
       Invoke-InjectCorruption $repo
 
-      $st = Invoke-MG $repo @("status", "--porcelain") $Phase -TimeoutSec 3600
+      $st = Invoke-TW $repo @("status", "--porcelain") $Phase -TimeoutSec 3600
       $c["status"] = ($st.Exit -eq 0) -and ($st.Out -notmatch "big\.mov")
-      $fs = Measure-VideoOp "big-fsck" { Invoke-MG $repo @("fsck") $Phase -TimeoutSec 7200 }
+      $fs = Measure-VideoOp "big-fsck" { Invoke-TW $repo @("fsck") $Phase -TimeoutSec 7200 }
       $c["fsck"] = Test-FsckPerfect $fs
 
       # show HEAD:big.mov to a temp file. Delete the working copy first: source + temp must not both fit.
@@ -219,15 +219,15 @@ try {
       Remove-Item $showTmp, ($showTmp + ".err") -Force -EA SilentlyContinue
 
       # merge: main has no big.mov; fast-forward merge re-creates it.
-      $sw = Invoke-MG $repo @("branch", "switch", "main") $Phase -TimeoutSec 3600
+      $sw = Invoke-TW $repo @("branch", "switch", "main") $Phase -TimeoutSec 3600
       if (Test-Path $big) { Remove-Item $big -Force }
-      $mg = Measure-VideoOp "big-merge" { Invoke-MG $repo @("merge", "big") $Phase -TimeoutSec 7200 }
-      $c["merge"] = ($sw.Exit -eq 0) -and ($mg.Exit -eq 0) -and (Test-Path $big) -and ((Get-QaHash $big) -eq $srcHash)
+      $tw = Measure-VideoOp "big-merge" { Invoke-TW $repo @("merge", "big") $Phase -TimeoutSec 7200 }
+      $c["merge"] = ($sw.Exit -eq 0) -and ($tw.Exit -eq 0) -and (Test-Path $big) -and ((Get-QaHash $big) -eq $srcHash)
 
       # packed restore
-      $gc = Measure-VideoOp "big-repack" { Invoke-MG $repo @("gc", "--repack", "-y") $Phase -TimeoutSec 7200 }
+      $gc = Measure-VideoOp "big-repack" { Invoke-TW $repo @("gc", "--repack", "-y") $Phase -TimeoutSec 7200 }
       if (Test-Path $big) { Remove-Item $big -Force }
-      $rs = Measure-VideoOp "big-packed-restore" { Invoke-MG $repo @("reset", "--hard", "HEAD") $Phase -TimeoutSec 7200 }
+      $rs = Measure-VideoOp "big-packed-restore" { Invoke-TW $repo @("reset", "--hard", "HEAD") $Phase -TimeoutSec 7200 }
       $c["packed-restore"] = ($gc.Exit -eq 0) -and ($rs.Exit -eq 0) -and (Test-Path $big) -and ((Get-QaHash $big) -eq $srcHash)
     }
 

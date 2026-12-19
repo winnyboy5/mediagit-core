@@ -18,7 +18,7 @@ function Add-Row([string]$Scenario, [string]$StepName, [string]$Action, [string]
 }
 
 function Test-FsckGate([string]$Scenario, [string]$Repo) {
-  $r = Invoke-MG $Repo @("fsck") $Phase
+  $r = Invoke-TW $Repo @("fsck") $Phase
   $status = if ($r.Exit -eq 0) { "PASS" } else { "FAIL" }
   $detail = $r.Out.Substring(0, [Math]::Min(200, $r.Out.Length))
   Add-Row $Scenario "fsck" "fsck" "exit 0" $r.Exit $status $r.Sec $detail
@@ -67,30 +67,30 @@ function Test-BinaryConflict([string]$Id, [string]$Fixture, [string]$FileName, [
   $repo = New-SandboxRepo "gamedev-$Id-$([IO.Path]::GetFileNameWithoutExtension($FileName))" $Phase
   $dest = Join-Path $repo $FileName
   Copy-Item -LiteralPath $Fixture -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "base") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "base") $Phase | Out-Null
   $baseHash = Get-QaHash $dest
 
-  Invoke-MG $repo @("branch", "create", "side-a") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "create", "side-b") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "side-a") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "side-b") $Phase | Out-Null
 
-  Invoke-MG $repo @("branch", "switch", "side-a") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "side-a") $Phase | Out-Null
   Edit-BytesInPlace $dest ($SeedBase + 1)
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "side-a edit") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "side-a edit") $Phase | Out-Null
   $hashA = Get-QaHash $dest
   $copyA = Join-Path $QA.Work "gamedev-$Id-$FileName.side-a"
   Copy-Item -LiteralPath $dest -Destination $copyA -Force
 
-  Invoke-MG $repo @("branch", "switch", "side-b") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "side-b") $Phase | Out-Null
   Edit-BytesInPlace $dest ($SeedBase + 2)
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "side-b edit") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "side-b edit") $Phase | Out-Null
   $hashB = Get-QaHash $dest
 
-  Invoke-MG $repo @("branch", "switch", "side-a") $Phase | Out-Null
-  $mg = Invoke-MG $repo @("merge", "side-b") $Phase
-  Add-Row $Id "$FileName-merge" "merge side-b into side-a" "exit 1 (binary conflict)" $mg.Exit $(if ($mg.Exit -ne 0) { "PASS" } else { "FAIL" }) $mg.Sec $mg.Out.Substring(0, [Math]::Min(150, $mg.Out.Length))
+  Invoke-TW $repo @("branch", "switch", "side-a") $Phase | Out-Null
+  $tw = Invoke-TW $repo @("merge", "side-b") $Phase
+  Add-Row $Id "$FileName-merge" "merge side-b into side-a" "exit 1 (binary conflict)" $tw.Exit $(if ($tw.Exit -ne 0) { "PASS" } else { "FAIL" }) $tw.Sec $tw.Out.Substring(0, [Math]::Min(150, $tw.Out.Length))
 
   # DURING conflict: working tree must hold ONE intact side, not marker soup.
   $duringHash = Get-QaHash $dest
@@ -99,17 +99,17 @@ function Test-BinaryConflict([string]$Id, [string]$Fixture, [string]$FileName, [
 
   # resolve: choose side-a's version
   Copy-Item -LiteralPath $copyA -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $mc = Invoke-MG $repo @("merge", "--continue") $Phase
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $mc = Invoke-TW $repo @("merge", "--continue") $Phase
   Add-Row $Id "$FileName-resolve" "merge --continue-merge side-b" "exit 0" $mc.Exit $(if ($mc.Exit -eq 0) { "PASS" } else { "FAIL" }) $mc.Sec ""
   Assert-HashEq $Id "$FileName-after-resolve" $hashA (Get-QaHash $dest) "resolved file"
 
   # AFTER: both sides' bytes still recoverable via branch switch
-  Invoke-MG $repo @("branch", "switch", "side-b") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "side-b") $Phase | Out-Null
   Assert-HashEq $Id "$FileName-b-recoverable" $hashB (Get-QaHash $dest) "switch side-b"
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
   Assert-HashEq $Id "$FileName-base-recoverable" $baseHash (Get-QaHash $dest) "switch main (base)"
-  Invoke-MG $repo @("branch", "switch", "side-a") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "side-a") $Phase | Out-Null
   Assert-HashEq $Id "$FileName-a-recoverable" $hashA (Get-QaHash $dest) "switch side-a (post-merge tip carries side-a bytes)"
 
   Test-FsckGate $Id $repo
@@ -142,17 +142,17 @@ function Run-G1 {
   }
   Add-Row $id "import" "copy subtree" "files copied" 0 $(if ($copied -gt 0) { "PASS" } else { "FAIL" }) 0 ("files=$copied mb=" + [math]::Round($copiedMB, 1) + " cap=$capMB")
 
-  $add = Invoke-MG $repo @("add", "-A") $Phase
+  $add = Invoke-TW $repo @("add", "-A") $Phase
   Add-Row $id "add" "add -A" "exit 0" $add.Exit $(if ($add.Exit -eq 0) { "PASS" } else { "FAIL" }) $add.Sec ""
 
-  $c = Invoke-MG $repo @("commit", "-m", "import game assets") $Phase
-  Add-Row $id "commit" "commit" "exit 0" $c.Exit $(if ($c.Exit -eq 0) { "PASS" } else { "FAIL" }) $c.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.mediagit'))"
+  $c = Invoke-TW $repo @("commit", "-m", "import game assets") $Phase
+  Add-Row $id "commit" "commit" "exit 0" $c.Exit $(if ($c.Exit -eq 0) { "PASS" } else { "FAIL" }) $c.Sec "odb_mb=$(Get-DirMB (Join-Path $repo '.takewhale'))"
 
-  $st = Invoke-MG $repo @("status", "--porcelain") $Phase
+  $st = Invoke-TW $repo @("status", "--porcelain") $Phase
   $dirty = ($st.Out -split "`r?`n" | Where-Object { $_ -match "^\s*(\?\?|M |A |D )" }).Count
   Add-Row $id "status" "status --porcelain" "clean" $st.Exit $(if ($st.Exit -eq 0 -and $dirty -eq 0) { "PASS" } else { "FAIL" }) $st.Sec "dirty_lines=$dirty"
 
-  $stats = Invoke-MG $repo @("stats") $Phase
+  $stats = Invoke-TW $repo @("stats") $Phase
   Add-Row $id "stats" "stats" "exit 0" $stats.Exit $(if ($stats.Exit -eq 0) { "PASS" } else { "FAIL" }) $stats.Sec ""
 
   Test-FsckGate $id $repo
@@ -172,32 +172,32 @@ function Run-G2 {
   $ddsDest = Join-Path $repo "texture.dds"
   Copy-Item -LiteralPath $fbx -Destination $fbxDest -Force
   Copy-Item -LiteralPath $dds -Destination $ddsDest -Force
-  Invoke-MG $repo @("add", "-A") $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "fbx v1 + dds") $Phase | Out-Null
+  Invoke-TW $repo @("add", "-A") $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "fbx v1 + dds") $Phase | Out-Null
   $fbxHashes = @(Get-QaHash $fbxDest)
 
-  Invoke-MG $repo @("branch", "create", "feature/art") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "switch", "feature/art") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "feature/art") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "feature/art") $Phase | Out-Null
   for ($v = 2; $v -le 4; $v++) {
     Edit-BytesInPlace $fbxDest (600 + $v)
-    Invoke-MG $repo @("add", $fbxDest) $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "fbx v$v") $Phase | Out-Null
+    Invoke-TW $repo @("add", $fbxDest) $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "fbx v$v") $Phase | Out-Null
     $fbxHashes += Get-QaHash $fbxDest
   }
   $tipHash = $fbxHashes[3]
 
   # main advances with edits to a DIFFERENT file
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
   Edit-BytesInPlace $ddsDest 611
-  Invoke-MG $repo @("add", $ddsDest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "dds tweak 1") $Phase | Out-Null
+  Invoke-TW $repo @("add", $ddsDest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "dds tweak 1") $Phase | Out-Null
   Edit-BytesInPlace $ddsDest 612
-  Invoke-MG $repo @("add", $ddsDest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "dds tweak 2") $Phase | Out-Null
+  Invoke-TW $repo @("add", $ddsDest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "dds tweak 2") $Phase | Out-Null
   $ddsMainHash = Get-QaHash $ddsDest
 
-  Invoke-MG $repo @("branch", "switch", "feature/art") $Phase | Out-Null
-  $rb = Invoke-MG $repo @("rebase", "main") $Phase
+  Invoke-TW $repo @("branch", "switch", "feature/art") $Phase | Out-Null
+  $rb = Invoke-TW $repo @("rebase", "main") $Phase
   Add-Row $id "rebase" "rebase main (on feature/art)" "exit 0" $rb.Exit $(if ($rb.Exit -eq 0) { "PASS" } else { "FAIL" }) $rb.Sec $rb.Out.Substring(0, [Math]::Min(150, $rb.Out.Length))
 
   # final working-tree content: fbx = feature tip, dds = main's latest
@@ -205,7 +205,7 @@ function Run-G2 {
   Assert-HashEq $id "dds-from-main" $ddsMainHash (Get-QaHash $ddsDest) "dds after rebase"
 
   # all 4 fbx versions reachable: log shows >= 6 commits (1 base + 2 main + 3 rebased)
-  $log = Invoke-MG $repo @("log", "--oneline") $Phase
+  $log = Invoke-TW $repo @("log", "--oneline") $Phase
   $count = ($log.Out -split "`r?`n" | Where-Object { $_.Trim() -ne "" }).Count
   Add-Row $id "log" "log --oneline" "6 commits" $log.Exit $(if ($count -eq 6) { "PASS" } else { "FAIL" }) $log.Sec "count=$count"
 
@@ -214,9 +214,9 @@ function Run-G2 {
   # method: reset --hard HEAD~N would move the branch; instead verify via `diff` presence.
   # Minimal reachability proof: fsck connectivity + log count above; deep per-version
   # hash walk is done for tip + base below.
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
   Assert-HashEq $id "fbx-main-untouched" $fbxHashes[0] (Get-QaHash $fbxDest) "fbx v1 on main"
-  Invoke-MG $repo @("branch", "switch", "feature/art") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "feature/art") $Phase | Out-Null
 
   Test-FsckGate $id $repo
 }
@@ -232,26 +232,26 @@ function Run-G3 {
   $repo = New-SandboxRepo "gamedev-G3" $Phase
   $dest = Join-Path $repo "texture.dds"
   Copy-Item -LiteralPath $dds -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "common base") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "common base") $Phase | Out-Null
 
-  Invoke-MG $repo @("branch", "create", "release-1") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "create", "release-2") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "release-1") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "release-2") $Phase | Out-Null
 
-  Invoke-MG $repo @("branch", "switch", "release-1") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "release-1") $Phase | Out-Null
   Edit-BytesInPlace $dest 701
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $fix = Invoke-MG $repo @("commit", "-m", "texture fix") $Phase
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $fix = Invoke-TW $repo @("commit", "-m", "texture fix") $Phase
   $fixOid = Get-CommitHash $fix.Out
   $fixHash = Get-QaHash $dest
   Add-Row $id "fix-commit" "commit texture fix on release-1" "exit 0" $fix.Exit $(if ($fix.Exit -eq 0 -and $fixOid) { "PASS" } else { "FAIL" }) $fix.Sec "oid=$fixOid"
 
-  Invoke-MG $repo @("branch", "switch", "release-2") $Phase | Out-Null
-  $cp = Invoke-MG $repo @("cherry-pick", $fixOid) $Phase
+  Invoke-TW $repo @("branch", "switch", "release-2") $Phase | Out-Null
+  $cp = Invoke-TW $repo @("cherry-pick", $fixOid) $Phase
   Add-Row $id "cherry-pick" "cherry-pick <fix>" "exit 0" $cp.Exit $(if ($cp.Exit -eq 0) { "PASS" } else { "FAIL" }) $cp.Sec ""
 
   Assert-HashEq $id "release-2-dds" $fixHash (Get-QaHash $dest) "dds on release-2 after cherry-pick"
-  Invoke-MG $repo @("branch", "switch", "release-1") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "release-1") $Phase | Out-Null
   Assert-HashEq $id "release-1-dds" $fixHash (Get-QaHash $dest) "dds on release-1"
 
   Test-FsckGate $id $repo
@@ -295,20 +295,20 @@ function Run-G5 {
     "// game code" | Set-Content (Join-Path $src "main.cs") -Encoding ASCII
     $glbHash = Get-QaHash (Join-Path $assets "hero.glb")
 
-    Invoke-MG $repo @("add", "-A") $Phase | Out-Null
-    Invoke-MG $repo @("commit", "-m", "assets + src") $Phase | Out-Null
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-    $push = Invoke-MG $repo @("push", "-u", "origin", "main") $Phase
+    Invoke-TW $repo @("add", "-A") $Phase | Out-Null
+    Invoke-TW $repo @("commit", "-m", "assets + src") $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    $push = Invoke-TW $repo @("push", "-u", "origin", "main") $Phase
     Add-Row $id "push" "push -u origin main" "exit 0" $push.Exit $(if ($push.Exit -eq 0) { "PASS" } else { "FAIL" }) $push.Sec ""
 
     # clone help has no sparse flag (checked at build time) - clone then sparse-checkout set
     $cloneDir = Join-Path $QA.Work "gamedev-G5-clone"
     if (Test-Path $cloneDir) { Remove-Item -Recurse -Force $cloneDir }
-    $cl = Invoke-MG $null @("clone", $srv.Url, $cloneDir) $Phase
+    $cl = Invoke-TW $null @("clone", $srv.Url, $cloneDir) $Phase
     Add-Row $id "clone" "clone" "exit 0" $cl.Exit $(if ($cl.Exit -eq 0) { "PASS" } else { "FAIL" }) $cl.Sec "note=clone has no sparse flag; using post-clone sparse-checkout"
 
     if ($cl.Exit -eq 0) {
-      $sc = Invoke-MG $cloneDir @("sparse-checkout", "set", "assets") $Phase
+      $sc = Invoke-TW $cloneDir @("sparse-checkout", "set", "assets") $Phase
       $srcGone = -not (Test-Path (Join-Path $cloneDir "src\main.cs"))
       $assetThere = Test-Path (Join-Path $cloneDir "assets\hero.glb")
       Add-Row $id "sparse" "sparse-checkout set assets" "src absent + assets present" $sc.Exit $(if ($sc.Exit -eq 0 -and $srcGone -and $assetThere) { "PASS" } else { "FAIL" }) $sc.Sec "srcGone=$srcGone assetThere=$assetThere"
@@ -318,7 +318,7 @@ function Run-G5 {
     # single-file download by full URL, no clone
     $dlOut = Join-Path $QA.Work "gamedev-G5-download.glb"
     if (Test-Path $dlOut) { Remove-Item -Force $dlOut }
-    $dl = Invoke-MG $null @("download", "$($srv.Url)/assets/hero.glb", "-o", $dlOut) $Phase
+    $dl = Invoke-TW $null @("download", "$($srv.Url)/assets/hero.glb", "-o", $dlOut) $Phase
     $dlOk = ($dl.Exit -eq 0) -and (Test-Path $dlOut)
     Add-Row $id "download" "download <url>/assets/hero.glb" "exit 0 + file" $dl.Exit $(if ($dlOk) { "PASS" } else { "FAIL" }) $dl.Sec ""
     if ($dlOk) { Assert-HashEq $id "download-parity" $glbHash (Get-QaHash $dlOut) "downloaded glb" }
@@ -341,38 +341,38 @@ function Run-G6 {
   $repo = New-SandboxRepo "gamedev-G6" $Phase
   $dest = Join-Path $repo "texture.dds"
   Copy-Item -LiteralPath $dds -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "base") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "base") $Phase | Out-Null
 
-  $pr = Invoke-MG $repo @("branch", "protect", "main") $Phase
+  $pr = Invoke-TW $repo @("branch", "protect", "main") $Phase
   Add-Row $id "protect" "branch protect main" "exit 0" $pr.Exit $(if ($pr.Exit -eq 0) { "PASS" } else { "FAIL" }) $pr.Sec $pr.Out.Substring(0, [Math]::Min(150, $pr.Out.Length))
 
   # verify a protected op is refused: delete of the protected branch (from another branch)
-  Invoke-MG $repo @("branch", "create", "work") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "switch", "work") $Phase | Out-Null
-  $del = Invoke-MG $repo @("branch", "delete", "main") $Phase
+  Invoke-TW $repo @("branch", "create", "work") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "work") $Phase | Out-Null
+  $del = Invoke-TW $repo @("branch", "delete", "main") $Phase
   $refused = ($del.Out -match "protected") -or ($del.Exit -ne 0)
   Add-Row $id "protect-enforced" "branch delete main (protected)" "refused" $del.Exit $(if ($refused) { "PASS" } else { "FAIL" }) $del.Sec ("blocks=delete; " + $del.Out.Substring(0, [Math]::Min(120, $del.Out.Length)))
-  $stillThere = (Invoke-MG $repo @("branch", "list") $Phase).Out -match "main"
+  $stillThere = (Invoke-TW $repo @("branch", "list") $Phase).Out -match "main"
   Add-Row $id "protect-branch-alive" "branch list" "main still listed" 0 $(if ($stillThere) { "PASS" } else { "FAIL" }) 0 ""
 
   # on the work branch: commit v2, reset --hard HEAD~1, recover via reflog
   Edit-BytesInPlace $dest 901
   $v2Hash = Get-QaHash $dest
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $c2 = Invoke-MG $repo @("commit", "-m", "v2 texture") $Phase
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $c2 = Invoke-TW $repo @("commit", "-m", "v2 texture") $Phase
   $v2Oid = Get-CommitHash $c2.Out
 
-  $rs = Invoke-MG $repo @("reset", "--hard", "HEAD~1") $Phase
+  $rs = Invoke-TW $repo @("reset", "--hard", "HEAD~1") $Phase
   Add-Row $id "reset-hard" "reset --hard HEAD~1" "exit 0" $rs.Exit $(if ($rs.Exit -eq 0) { "PASS" } else { "FAIL" }) $rs.Sec ""
   $lostConfirmed = (Get-QaHash $dest) -ne $v2Hash
   Add-Row $id "v2-lost" "hash after reset" "v2 gone from worktree" 0 $(if ($lostConfirmed) { "PASS" } else { "FAIL" }) 0 ""
 
-  $rl = Invoke-MG $repo @("reflog") $Phase
+  $rl = Invoke-TW $repo @("reflog") $Phase
   $foundInReflog = $v2Oid -and ($rl.Out -match $v2Oid.Substring(0, 7))
   Add-Row $id "reflog" "reflog" "lost commit listed" $rl.Exit $(if ($foundInReflog) { "PASS" } else { "FAIL" }) $rl.Sec "v2_oid=$v2Oid"
 
-  $rb = Invoke-MG $repo @("reset", "--hard", $v2Oid) $Phase
+  $rb = Invoke-TW $repo @("reset", "--hard", $v2Oid) $Phase
   Add-Row $id "reset-back" "reset --hard <lost oid>" "exit 0" $rb.Exit $(if ($rb.Exit -eq 0) { "PASS" } else { "FAIL" }) $rb.Sec ""
   Assert-HashEq $id "v2-recovered" $v2Hash (Get-QaHash $dest) "texture after recovery"
 

@@ -1,4 +1,4 @@
-"""Generate ML-engineer fixture set (edit chains) for MediaGit delta-compression testing.
+"""Generate ML-engineer fixture set (edit chains) for Takewhale delta-compression testing.
 
 Produces:
   model_v1..v5.safetensors    ~150MB each, ~30% of tensors gaussian-perturbed per version
@@ -17,13 +17,13 @@ import pyarrow.parquet as pq
 import onnx
 from onnx import helper, numpy_helper, TensorProto
 
-OUT = os.path.join(os.environ.get("MG_QA_FIXTURES", os.path.join(os.path.dirname(__file__), "..", "fixtures-synthetic")), "ml")
+OUT = os.path.join(os.environ.get("TW_QA_FIXTURES", os.path.join(os.path.dirname(__file__), "..", "fixtures-synthetic")), "ml")
 os.makedirs(OUT, exist_ok=True)
 
 MB = 1024 * 1024
-# MG_QA_SCALE multiplies the synthetic tensor/dataset sizes (SCALE tier, phase 10).
+# TW_QA_SCALE multiplies the synthetic tensor/dataset sizes (SCALE tier, phase 10).
 # Default 1 keeps the STANDARD/STRESS sizes exactly as before.
-SCALE = max(1, int(os.environ.get("MG_QA_SCALE", "1")))
+SCALE = max(1, int(os.environ.get("TW_QA_SCALE", "1")))
 
 
 def p(name):
@@ -179,7 +179,7 @@ def gen_onnx():
         graph_input = helper.make_tensor_value_info("input", TensorProto.FLOAT, [batch, dim])
         graph_output = helper.make_tensor_value_info("output", TensorProto.FLOAT, [batch, out_dim_last])
         graph = helper.make_graph(nodes, "synthetic_ml_model", [graph_input], [graph_output], initializers)
-        model = helper.make_model(graph, producer_name="mediagit-fixture-gen")
+        model = helper.make_model(graph, producer_name="takewhale-fixture-gen")
         model.opset_import[0].version = 17
         onnx.checker.check_model(model)
         return model

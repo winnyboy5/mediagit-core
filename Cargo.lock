@@ -4372,344 +4372,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mediagit-cli"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "async-trait",
- "axum",
- "blake3",
- "chrono",
- "clap",
- "clap_complete",
- "console",
- "dialoguer",
- "dunce",
- "futures",
- "getrandom 0.4.3",
- "glob",
- "hex",
- "husky-rs",
- "ignore",
- "image",
- "indicatif",
- "keyring",
- "mediagit-compression",
- "mediagit-config",
- "mediagit-media",
- "mediagit-observability",
- "mediagit-protocol",
- "mediagit-security",
- "mediagit-server",
- "mediagit-storage",
- "mediagit-test-utils",
- "mediagit-versioning",
- "num_cpus",
- "postcard",
- "predicates",
- "rayon",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "shell-words",
- "similar",
- "ssh-key",
- "tempfile",
- "tokio",
- "toml 1.1.3+spec-1.1.0",
- "toml_edit 0.25.13+spec-1.1.0",
- "tracing",
- "ts-rs",
- "url",
-]
-
-[[package]]
-name = "mediagit-compression"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "brotli 8.0.4",
- "criterion",
- "flate2",
- "mediagit-security",
- "proptest",
- "serde",
- "serde_json",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "zstd",
-]
-
-[[package]]
-name = "mediagit-config"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "mediagit-security",
- "serde",
- "serde_json",
- "serde_yaml",
- "tempfile",
- "thiserror 2.0.19",
- "tokio",
- "toml 1.1.3+spec-1.1.0",
- "tracing",
-]
-
-[[package]]
-name = "mediagit-desktop"
-version = "0.8.0-rc.1"
-dependencies = [
- "dunce",
- "log",
- "notify-debouncer-mini",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-log",
- "tauri-plugin-single-instance",
- "tauri-plugin-window-state",
- "tempfile",
- "thiserror 2.0.19",
- "tokio",
- "toml 1.1.3+spec-1.1.0",
- "zeroize",
-]
-
-[[package]]
-name = "mediagit-media"
-version = "0.8.0-rc.1"
-dependencies = [
- "flate2",
- "image",
- "image_hasher",
- "kamadak-exif",
- "mp4parse",
- "psd",
- "regex-lite",
- "serde",
- "serde_json",
- "symphonia",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "zstd",
-]
-
-[[package]]
-name = "mediagit-metrics"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "axum",
- "criterion",
- "prometheus",
- "reqwest",
- "rustls",
- "serde",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "mediagit-observability"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "mediagit-protocol"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "bytes",
- "crc-fast",
- "crc32c",
- "futures",
- "hex",
- "http 1.4.2",
- "mediagit-compression",
- "mediagit-security",
- "mediagit-storage",
- "mediagit-versioning",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "tracing",
- "zeroize",
-]
-
-[[package]]
-name = "mediagit-security"
-version = "0.8.0-rc.1"
-dependencies = [
- "aes 0.9.3",
- "aes-gcm",
- "anyhow",
- "argon2",
- "axum",
- "bcrypt",
- "blake3",
- "chrono",
- "criterion",
- "getrandom 0.4.3",
- "hex",
- "http 1.4.2",
- "jsonwebtoken",
- "mediagit-test-utils",
- "rand 0.10.2",
- "rcgen",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "ssh-key",
- "tempfile",
- "thiserror 2.0.19",
- "time",
- "tokio",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "mediagit-server"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "axum-server",
- "blake3",
- "bytes",
- "clap",
- "dialoguer",
- "futures",
- "governor",
- "hex",
- "mediagit-compression",
- "mediagit-config",
- "mediagit-metrics",
- "mediagit-observability",
- "mediagit-protocol",
- "mediagit-security",
- "mediagit-storage",
- "mediagit-test-utils",
- "mediagit-versioning",
- "pin-project-lite",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "toml 1.1.3+spec-1.1.0",
- "tower",
- "tower-http",
- "tower_governor",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "mediagit-storage"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "async-trait",
- "aws-config",
- "aws-sdk-s3",
- "aws-smithy-http-client",
- "base64 0.22.1",
- "bytes",
- "crc-fast",
- "crc32c",
- "criterion",
- "futures",
- "getrandom 0.4.3",
- "google-cloud-auth",
- "google-cloud-gax",
- "google-cloud-storage",
- "http 1.4.2",
- "memmap2",
- "opendal",
- "reqsign-azure-storage",
- "reqsign-core",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.19",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "mediagit-test-utils"
-version = "0.8.0-rc.1"
-dependencies = [
- "assert_cmd",
- "dunce",
- "mediagit-storage",
- "predicates",
- "tempfile",
-]
-
-[[package]]
-name = "mediagit-versioning"
-version = "0.8.0-rc.1"
-dependencies = [
- "anyhow",
- "async-channel",
- "async-trait",
- "blake3",
- "chrono",
- "criterion",
- "fastcdc",
- "futures",
- "hex",
- "ignore",
- "mediagit-compression",
- "mediagit-security",
- "mediagit-storage",
- "memmap2",
- "moka",
- "num_cpus",
- "postcard",
- "proptest",
- "roaring",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "toml 1.1.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "winapi-util",
- "zstd",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7760,6 +7422,345 @@ name = "tagptr"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7b2093cf4c8eb1e67749a6762251bc9cd836b6fc171623bd0a9d324d37af2417"
+
+[[package]]
+name = "takewhale-cli"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "async-trait",
+ "axum",
+ "blake3",
+ "chrono",
+ "clap",
+ "clap_complete",
+ "console",
+ "dialoguer",
+ "dunce",
+ "futures",
+ "getrandom 0.4.3",
+ "glob",
+ "hex",
+ "husky-rs",
+ "ignore",
+ "image",
+ "indicatif",
+ "keyring",
+ "num_cpus",
+ "postcard",
+ "predicates",
+ "rayon",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "similar",
+ "ssh-key",
+ "takewhale-compression",
+ "takewhale-config",
+ "takewhale-media",
+ "takewhale-observability",
+ "takewhale-protocol",
+ "takewhale-security",
+ "takewhale-server",
+ "takewhale-storage",
+ "takewhale-test-utils",
+ "takewhale-versioning",
+ "tempfile",
+ "tokio",
+ "toml 1.1.3+spec-1.1.0",
+ "toml_edit 0.25.13+spec-1.1.0",
+ "tracing",
+ "ts-rs",
+ "url",
+]
+
+[[package]]
+name = "takewhale-compression"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "brotli 8.0.4",
+ "criterion",
+ "flate2",
+ "proptest",
+ "serde",
+ "serde_json",
+ "takewhale-security",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
+name = "takewhale-config"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "takewhale-security",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "toml 1.1.3+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
+name = "takewhale-desktop"
+version = "0.8.0-rc.1"
+dependencies = [
+ "dunce",
+ "log",
+ "notify-debouncer-mini",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-log",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-window-state",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "toml 1.1.3+spec-1.1.0",
+ "zeroize",
+]
+
+[[package]]
+name = "takewhale-media"
+version = "0.8.0-rc.1"
+dependencies = [
+ "flate2",
+ "image",
+ "image_hasher",
+ "kamadak-exif",
+ "mp4parse",
+ "psd",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "zstd",
+]
+
+[[package]]
+name = "takewhale-metrics"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "criterion",
+ "prometheus",
+ "reqwest",
+ "rustls",
+ "serde",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "takewhale-observability"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "takewhale-protocol"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "bytes",
+ "crc-fast",
+ "crc32c",
+ "futures",
+ "hex",
+ "http 1.4.2",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "takewhale-compression",
+ "takewhale-security",
+ "takewhale-storage",
+ "takewhale-versioning",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "takewhale-security"
+version = "0.8.0-rc.1"
+dependencies = [
+ "aes 0.9.3",
+ "aes-gcm",
+ "anyhow",
+ "argon2",
+ "axum",
+ "bcrypt",
+ "blake3",
+ "chrono",
+ "criterion",
+ "getrandom 0.4.3",
+ "hex",
+ "http 1.4.2",
+ "jsonwebtoken",
+ "rand 0.10.2",
+ "rcgen",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "ssh-key",
+ "takewhale-test-utils",
+ "tempfile",
+ "thiserror 2.0.19",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "takewhale-server"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "axum-server",
+ "blake3",
+ "bytes",
+ "clap",
+ "dialoguer",
+ "futures",
+ "governor",
+ "hex",
+ "pin-project-lite",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "takewhale-compression",
+ "takewhale-config",
+ "takewhale-metrics",
+ "takewhale-observability",
+ "takewhale-protocol",
+ "takewhale-security",
+ "takewhale-storage",
+ "takewhale-test-utils",
+ "takewhale-versioning",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml 1.1.3+spec-1.1.0",
+ "tower",
+ "tower-http",
+ "tower_governor",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "takewhale-storage"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "aws-config",
+ "aws-sdk-s3",
+ "aws-smithy-http-client",
+ "base64 0.22.1",
+ "bytes",
+ "crc-fast",
+ "crc32c",
+ "criterion",
+ "futures",
+ "getrandom 0.4.3",
+ "google-cloud-auth",
+ "google-cloud-gax",
+ "google-cloud-storage",
+ "http 1.4.2",
+ "memmap2",
+ "opendal",
+ "reqsign-azure-storage",
+ "reqsign-core",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "takewhale-test-utils"
+version = "0.8.0-rc.1"
+dependencies = [
+ "assert_cmd",
+ "dunce",
+ "predicates",
+ "takewhale-storage",
+ "tempfile",
+]
+
+[[package]]
+name = "takewhale-versioning"
+version = "0.8.0-rc.1"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "async-trait",
+ "blake3",
+ "chrono",
+ "criterion",
+ "fastcdc",
+ "futures",
+ "hex",
+ "ignore",
+ "memmap2",
+ "moka",
+ "num_cpus",
+ "postcard",
+ "proptest",
+ "roaring",
+ "serde",
+ "serde_json",
+ "takewhale-compression",
+ "takewhale-security",
+ "takewhale-storage",
+ "tempfile",
+ "tokio",
+ "toml 1.1.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "winapi-util",
+ "zstd",
+]
 
 [[package]]
 name = "tao"

@@ -1,18 +1,18 @@
 [workspace]
 members = [
-    "crates/mediagit-cli",
-    "crates/mediagit-storage",
-    "crates/mediagit-versioning",
-    "crates/mediagit-compression",
-    "crates/mediagit-media",
-    "crates/mediagit-config",
-    "crates/mediagit-observability",
-    "crates/mediagit-security",
-    "crates/mediagit-metrics",
-    "crates/mediagit-protocol",
-    "crates/mediagit-server",
-    "crates/mediagit-test-utils",
-    "crates/mediagit-desktop",
+    "crates/takewhale-cli",
+    "crates/takewhale-storage",
+    "crates/takewhale-versioning",
+    "crates/takewhale-compression",
+    "crates/takewhale-media",
+    "crates/takewhale-config",
+    "crates/takewhale-observability",
+    "crates/takewhale-security",
+    "crates/takewhale-metrics",
+    "crates/takewhale-protocol",
+    "crates/takewhale-server",
+    "crates/takewhale-test-utils",
+    "crates/takewhale-desktop",
 ]
 resolver = "2"
 
@@ -22,9 +22,9 @@ edition = "2024"
 rust-version = "1.97"
 license = "BUSL-1.1"
 authors = ["Aswin Krishnamoorthy <winnyboy5@gmail.com>"]
-repository = "https://github.com/winnyboy5/mediagit-core"
-homepage = "https://mediagit.dev"
-documentation = "https://winnyboy5.github.io/mediagit-core"
+repository = "https://github.com/winnyboy5/takewhale-core"
+homepage = "https://takewhale.com"
+documentation = "https://winnyboy5.github.io/takewhale-core"
 
 [workspace.dependencies]
 # Async Runtime
@@ -105,10 +105,10 @@ indicatif = { version = "0.18", features = ["rayon", "futures"] }
 console = "0.16"
 
 [workspace.lints.rust]
-# `forbid`: crates inheriting this table (mediagit-security, mediagit-config,
-# mediagit-compression) are unsafe-free. Edition-2024 made env::set_var/remove_var
+# `forbid`: crates inheriting this table (takewhale-security, takewhale-config,
+# takewhale-compression) are unsafe-free. Edition-2024 made env::set_var/remove_var
 # unsafe; test-only env mutation for these crates routes through
-# mediagit-test-utils::{set_var,remove_var}, which contains the unsafe.
+# takewhale-test-utils::{set_var,remove_var}, which contains the unsafe.
 unsafe_code = "forbid"
 unused_must_use = "deny"
 unused_imports = "deny"

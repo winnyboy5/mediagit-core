@@ -1,17 +1,17 @@
-# mediagit fetch
+# takewhale fetch
 
 Download objects and refs from a remote repository without merging.
 
 ## Synopsis
 
 ```bash
-mediagit fetch [OPTIONS] [REMOTE] [BRANCH]
+takewhale fetch [OPTIONS] [REMOTE] [BRANCH]
 ```
 
 ## Description
 
 Fetches branches and objects from a remote repository, updating remote-tracking
-refs. Does **not** modify the local working tree — use `mediagit pull` to fetch
+refs. Does **not** modify the local working tree — use `takewhale pull` to fetch
 and merge in one step. Objects are downloaded via presigned-URL direct-from-backend
 transfer, with server-proxy fallback.
 
@@ -26,7 +26,7 @@ Specific branch to fetch. If omitted, fetches the current branch only; use `--al
 A plain `fetch` also looks at the other branches on the server. Each branch
 made since your last fetch or clone gets a remote-tracking ref and is listed as
 `+ New branch on server: <name>`. Its files are not downloaded until you use
-it, for example with `mediagit branch switch <name>`. This is the same as
+it, for example with `takewhale branch switch <name>`. This is the same as
 `clone`, and `fsck` stays clean.
 
 If the remote is not set up, `fetch` fails with the machine error code
@@ -35,7 +35,7 @@ If the remote is not set up, `fetch` fails with the machine error code
 ## Options
 
 #### `--all`
-Fetch every branch of the remote (up to `MEDIAGIT_FETCH_BRANCH_CONCURRENCY`, default 4, in parallel).
+Fetch every branch of the remote (up to `TAKEWHALE_FETCH_BRANCH_CONCURRENCY`, default 4, in parallel).
 
 #### `-p`, `--prune`
 Remove remote-tracking refs that no longer exist on the remote.
@@ -51,7 +51,7 @@ Show detailed transfer information.
 ### Fetch from origin
 
 ```bash
-$ mediagit fetch
+$ takewhale fetch
 From http://media-server.example.com/my-project
    abc1234..def5678  main       -> origin/main
    new branch        feature/vfx -> origin/feature/vfx
@@ -60,19 +60,19 @@ From http://media-server.example.com/my-project
 ### Fetch specific branch
 
 ```bash
-$ mediagit fetch origin feature/lighting
+$ takewhale fetch origin feature/lighting
 ```
 
 ### Fetch all branches
 
 ```bash
-$ mediagit fetch --all
+$ takewhale fetch --all
 ```
 
 ### Prune deleted remote branches
 
 ```bash
-$ mediagit fetch --prune
+$ takewhale fetch --prune
 From http://media-server.example.com/my-project
  - [deleted]         (none)     -> origin/feature/old
 ```
@@ -81,10 +81,10 @@ From http://media-server.example.com/my-project
 
 ```bash
 # Review changes from remote
-mediagit log origin/main --oneline
+takewhale log origin/main --oneline
 
 # Merge fetched changes
-mediagit merge origin/main
+takewhale merge origin/main
 ```
 
 ## Exit Status
@@ -105,6 +105,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit pull](./pull.md) - Fetch and merge in one step
-- [mediagit remote](./remote.md) - Manage remotes
-- [mediagit merge](./merge.md) - Merge branches
+- [takewhale pull](./pull.md) - Fetch and merge in one step
+- [takewhale remote](./remote.md) - Manage remotes
+- [takewhale merge](./merge.md) - Merge branches

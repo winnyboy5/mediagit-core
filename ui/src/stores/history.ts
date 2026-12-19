@@ -55,8 +55,8 @@ export const useHistoryStore = defineStore('history', () => {
   const moreError = ref<ApiError | null>(null)
 
   const query = ref('')
-  const branchOnly = ref<boolean>(load('mg.history.branchOnly', false))
-  watch(branchOnly, (v) => save('mg.history.branchOnly', v))
+  const branchOnly = ref<boolean>(load('tw.history.branchOnly', false))
+  watch(branchOnly, (v) => save('tw.history.branchOnly', v))
 
   const selectedOid = ref<string | null>(null)
   const detail = shallowRef<ShowCommitReport | null>(null)

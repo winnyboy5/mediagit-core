@@ -6,7 +6,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT, showHandler } from './ipc-
 // prompt is central (the api layer), so views need nothing of their own: one W1 view (History)
 // and one W2 view (Tags & Stash) stand for all of them.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const PASS = 'correct-horse-battery'
 
 const gate = (ok: unknown) =>

@@ -1,9 +1,9 @@
 #!/bin/bash
-# Start all test services for MediaGit integration tests
+# Start all test services for Takewhale integration tests
 
 set -e
 
-echo "🚀 Starting MediaGit test services..."
+echo "🚀 Starting Takewhale test services..."
 
 # Check if docker-compose is available
 if ! command -v docker-compose &> /dev/null; then

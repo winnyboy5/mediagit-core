@@ -20,7 +20,7 @@ rustflags = ["-C", "split-debuginfo=unpacked"]
 linker = "rust-lld.exe"
 # Disable incremental linking on Windows; the default /INCREMENTAL causes
 # link.exe to memory-map the entire previous binary, doubling peak RAM usage
-# for large binaries like mediagit-server and mediagit-cli.
+# for large binaries like takewhale-server and takewhale-cli.
 rustflags = ["-C", "link-arg=/INCREMENTAL:NO"]
 
 [env]

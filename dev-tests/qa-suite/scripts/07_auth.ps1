@@ -3,20 +3,20 @@
 # (every other phase starts its servers auth-off):
 #   A11-auth-rest    401 without token; register/login/me roundtrip
 #   A11-auth-push    push with Bearer token succeeds; push with no creds fails
-#   A11-auth-grants  admin promotion (offline `mediagit-server admin promote`),
+#   A11-auth-grants  admin promotion (offline `takewhale-server admin promote`),
 #                    admin-route gating (bob 403), per-repo grants: read-grant
 #                    clone ok / push rejected; write-grant push still ok
 #
 # Ground truth:
 #   - POST /auth/register {username,email,password} -> 201 {user{id,role},tokens{access_token}};
-#     every registered user gets Role::Write (crates/mediagit-security/src/auth/handlers.rs).
-#   - The first Admin is minted out-of-band via `mediagit-server admin promote`
+#     every registered user gets Role::Write (crates/takewhale-security/src/auth/handlers.rs).
+#   - The first Admin is minted out-of-band via `takewhale-server admin promote`
 #     (--force to mutate a live server's store); the auth store loads at boot, so
 #     a Restart is still needed to pick up the change.
-#   - check_permission (crates/mediagit-server/src/handlers/mod.rs): admin always
+#   - check_permission (crates/takewhale-server/src/handlers/mod.rs): admin always
 #     allowed; zero grants -> flat role check; any grants -> per-repo levels
 #     Read < Write < Admin.
-#   - Client sends MEDIAGIT_TOKEN as Bearer; MEDIAGIT_NO_KEYRING=1 keeps the dev
+#   - Client sends TAKEWHALE_TOKEN as Bearer; TAKEWHALE_NO_KEYRING=1 keeps the dev
 #     box's OS keychain from satisfying auth behind the drill's back.
 #
 # Output: $QA.Logs\auth_results.tsv (drill, pass, detail)
@@ -25,8 +25,8 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "07_auth"
-$env:MEDIAGIT_AUTHOR_NAME = "QA-Suite"
-$env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local"
+$env:TAKEWHALE_AUTHOR_NAME = "QA-Suite"
+$env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local"
 
 $TSV = Join-Path $QA.Logs "auth_results.tsv"
 $script:AllPass = $true
@@ -58,12 +58,12 @@ function Get-HttpStatus([scriptblock]$Call) {
 
 Write-QaLog $Phase "=== 07_auth start ==="
 
-$prevToken = $env:MEDIAGIT_TOKEN
-$prevApiKey = $env:MEDIAGIT_API_KEY
-$prevNoKeyring = $env:MEDIAGIT_NO_KEYRING
-$env:MEDIAGIT_NO_KEYRING = "1"
-Remove-Item Env:MEDIAGIT_TOKEN -ErrorAction SilentlyContinue
-Remove-Item Env:MEDIAGIT_API_KEY -ErrorAction SilentlyContinue
+$prevToken = $env:TAKEWHALE_TOKEN
+$prevApiKey = $env:TAKEWHALE_API_KEY
+$prevNoKeyring = $env:TAKEWHALE_NO_KEYRING
+$env:TAKEWHALE_NO_KEYRING = "1"
+Remove-Item Env:TAKEWHALE_TOKEN -ErrorAction SilentlyContinue
+Remove-Item Env:TAKEWHALE_API_KEY -ErrorAction SilentlyContinue
 
 $srv = $null
 $restDone = $false
@@ -115,11 +115,11 @@ try {
   # ---- A11-auth-push ----
   $seed = New-SandboxRepo "a11-seed" $Phase
   New-QaBinaryFixture (Join-Path $seed "asset.bin") 4 82001
-  Invoke-MG $seed @("add", ".") $Phase | Out-Null
-  Invoke-MG $seed @("commit", "-m", "base") $Phase | Out-Null
-  Invoke-MG $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+  Invoke-TW $seed @("add", ".") $Phase | Out-Null
+  Invoke-TW $seed @("commit", "-m", "base") $Phase | Out-Null
+  Invoke-TW $seed @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
-  $noCredPush = Invoke-MG $seed @("push", "origin") $Phase
+  $noCredPush = Invoke-TW $seed @("push", "origin") $Phase
   $noCredRejected = ($noCredPush.Exit -ne 0)
 
   # AU-3: self-registration grants Read, not Write. Open registration that
@@ -131,8 +131,8 @@ try {
   # Both halves are asserted: a Read account is refused, and the same account
   # succeeds once promoted. Testing only the success would no longer prove
   # authorization is doing anything.
-  $env:MEDIAGIT_TOKEN = $users["alice"].Token
-  $readPush = Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200
+  $env:TAKEWHALE_TOKEN = $users["alice"].Token
+  $readPush = Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200
   $readPushRejected = ($readPush.Exit -ne 0)
   # The refusal must be legible. Denying a streaming push after the client has
   # started sending drops the connection instead of delivering the status, and
@@ -148,7 +148,7 @@ try {
   # change to take effect"). Without this restart the push is still correctly
   # refused and the assertion below fails for the wrong reason.
   Restart-QaServer $srv $Phase
-  $authPush = Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200
+  $authPush = Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200
   $authPushOk = ($authPush.Exit -eq 0)
 
   Rec "A11-auth-push" ($noCredRejected -and $readPushRejected -and $readPushSaysWhy -and $authPushOk) `
@@ -159,7 +159,7 @@ try {
   $pushDone = $true
 
   # ---- A11-auth-grants ----
-  # Promote qa-admin via the offline server CLI (`mediagit-server admin promote`).
+  # Promote qa-admin via the offline server CLI (`takewhale-server admin promote`).
   # register can only mint Role::Write; the supported bootstrap is the offline
   # subcommand, not a hand-edit of users.jsonl. --force is required because the
   # server is live (the CLI refuses to mutate a running server's store otherwise);
@@ -193,22 +193,22 @@ try {
   # bob (read grant): clone allowed, push rejected
   $bobDir = Join-Path $QA.Work "a11-bob"
   if (Test-Path $bobDir) { Remove-Item -Recurse -Force $bobDir }
-  $env:MEDIAGIT_TOKEN = $users["bob"].Token
-  $bobClone = Invoke-MG $null @("clone", $srv.Url, $bobDir) $Phase -TimeoutSec 1200
+  $env:TAKEWHALE_TOKEN = $users["bob"].Token
+  $bobClone = Invoke-TW $null @("clone", $srv.Url, $bobDir) $Phase -TimeoutSec 1200
   $bobCloneOk = ($bobClone.Exit -eq 0)
 
   New-QaBinaryFixture (Join-Path $bobDir "asset.bin") 4 82002
-  Invoke-MG $bobDir @("add", "asset.bin") $Phase | Out-Null
-  Invoke-MG $bobDir @("commit", "-m", "bob edit") $Phase | Out-Null
-  $bobPush = Invoke-MG $bobDir @("push", "origin") $Phase
+  Invoke-TW $bobDir @("add", "asset.bin") $Phase | Out-Null
+  Invoke-TW $bobDir @("commit", "-m", "bob edit") $Phase | Out-Null
+  $bobPush = Invoke-TW $bobDir @("push", "origin") $Phase
   $bobPushRejected = ($bobPush.Exit -ne 0)
 
   # alice (write grant): push still succeeds with grants enforced
-  $env:MEDIAGIT_TOKEN = $users["alice"].Token
+  $env:TAKEWHALE_TOKEN = $users["alice"].Token
   New-QaBinaryFixture (Join-Path $seed "asset2.bin") 2 82003
-  Invoke-MG $seed @("add", "asset2.bin") $Phase | Out-Null
-  Invoke-MG $seed @("commit", "-m", "alice again") $Phase | Out-Null
-  $alicePush2 = Invoke-MG $seed @("push", "origin") $Phase -TimeoutSec 1200
+  Invoke-TW $seed @("add", "asset2.bin") $Phase | Out-Null
+  Invoke-TW $seed @("commit", "-m", "alice again") $Phase | Out-Null
+  $alicePush2 = Invoke-TW $seed @("push", "origin") $Phase -TimeoutSec 1200
   $alicePush2Ok = ($alicePush2.Exit -eq 0)
 
   Rec "A11-auth-grants" ($promoteOk -and $adminIsAdmin -and $adminListOk -and $bobAdminRejected -and $bobCloneOk -and $bobPushRejected -and $alicePush2Ok) `
@@ -223,9 +223,9 @@ try {
   Rec "A11-auth-grants" $tag $detail
 } finally {
   Stop-QaServer $srv
-  $env:MEDIAGIT_TOKEN = $prevToken
-  $env:MEDIAGIT_API_KEY = $prevApiKey
-  $env:MEDIAGIT_NO_KEYRING = $prevNoKeyring
+  $env:TAKEWHALE_TOKEN = $prevToken
+  $env:TAKEWHALE_API_KEY = $prevApiKey
+  $env:TAKEWHALE_NO_KEYRING = $prevNoKeyring
 }
 
 Write-QaLog $Phase "=== 07_auth done: overall=$(if ($script:AllPass) { 'PASS' } else { 'FAIL' }) ==="

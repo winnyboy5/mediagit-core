@@ -11,4 +11,4 @@ endpoint = "{{ENDPOINT}}"
 # S3Storage has no such field, so it was silently discarded. Path-style
 # addressing is switched on in code for any custom endpoint
 # (minio.rs:438 `.force_path_style(config.path_style)`), so MinIO already
-# gets it. Removed so `mediagit` stops warning about an unknown key.
+# gets it. Removed so `takewhale` stops warning about an unknown key.

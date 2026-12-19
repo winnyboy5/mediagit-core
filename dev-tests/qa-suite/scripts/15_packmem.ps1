@@ -1,7 +1,7 @@
 # Phase 15: pack-upload memory profile (X2 ratchet). ASCII-only, PS 5.1.
 #
 # Standalone by design - NOT in run_all's default phase list, for the same
-# reason as 11_memprofile: peak-RSS sampling reads `Get-Process mediagit`
+# reason as 11_memprofile: peak-RSS sampling reads `Get-Process takewhale`
 # process-wide, so any concurrent campaign pollutes every number here. Run it
 # on a quiet machine, by itself:
 #
@@ -10,7 +10,7 @@
 # WHAT IT GUARDS. X2 (v0.4.0) changed pack upload from "read the whole 64 MiB
 # pack into RAM, then upload" to "range-read one MPU part at a time". The claim
 # is that peak client residency is now one PART per in-flight pack rather than
-# one PACK, which is what makes MEDIAGIT_PACK_UPLOAD_CONCURRENCY safe to raise
+# one PACK, which is what makes TAKEWHALE_PACK_UPLOAD_CONCURRENCY safe to raise
 # above its current 8 against a limit of 64. Nothing in the campaign measures
 # memory, so without this the claim is unfalsifiable -- and it was already
 # wrong once: the first version of X2 still copied each part a second time via
@@ -19,7 +19,7 @@
 # Nobody would have noticed without a number.
 #
 # HOW THE COUNTERFACTUAL IS MEASURED, NOT ASSUMED. Arm 3 raises
-# MEDIAGIT_MPU_THRESHOLD_BYTES above the pack size, which sends the SHIPPING
+# TAKEWHALE_MPU_THRESHOLD_BYTES above the pack size, which sends the SHIPPING
 # binary down the single-PUT fallback. That fallback still reads whole packs --
 # deliberately, it has no part granularity - so it reproduces the pre-X2 memory
 # shape with no revert, no rebuild and no arithmetic. It is also a live check
@@ -37,7 +37,7 @@
 . (Join-Path $PSScriptRoot "lib\remote.ps1")
 
 $Phase = "15_packmem"
-$payloadMB = [int](_Env "MG_PACKMEM_MB" "768")
+$payloadMB = [int](_Env "TW_PACKMEM_MB" "768")
 
 # Peak working set may grow by at most this much per extra in-flight pack.
 #
@@ -47,7 +47,7 @@ $payloadMB = [int](_Env "MG_PACKMEM_MB" "768")
 # 64 MB/pack pre-X2 and 31.5 MB/pack with the Vec copy - so it fails if either
 # comes back, and above one part with room for allocator slack so it does not
 # fail on noise.
-$slopeCeilMB = [double](_Env "MG_PACKMEM_SLOPE_CEIL_MB" "24")
+$slopeCeilMB = [double](_Env "TW_PACKMEM_SLOPE_CEIL_MB" "24")
 
 # label, pack-upload concurrency, MPU threshold bytes ($null = leave default, MPU on)
 $arms = @(
@@ -82,28 +82,28 @@ foreach ($arm in $arms) {
     # deduping against the previous arm and measuring nothing.
     $repo = New-SandboxRepo ("packmem-" + $arm.Label) $Phase
     New-PackmemBlob (Join-Path $repo "big.bin") $payloadMB $seed
-    $a = Invoke-MG $repo @("add", "big.bin") $Phase -TimeoutSec 3600
-    $ci = Invoke-MG $repo @("commit", "-m", ("packmem " + $arm.Label)) $Phase -TimeoutSec 3600
+    $a = Invoke-TW $repo @("add", "big.bin") $Phase -TimeoutSec 3600
+    $ci = Invoke-TW $repo @("commit", "-m", ("packmem " + $arm.Label)) $Phase -TimeoutSec 3600
     if ($a.Exit -ne 0 -or $ci.Exit -ne 0) { throw "setup failed (add=$($a.Exit) commit=$($ci.Exit))" }
 
     $srv = Start-QaServer -Backend "minio" -Phase $Phase
-    Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+    Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
 
-    $env:MEDIAGIT_PACK_UPLOAD_CONCURRENCY = "$($arm.Conc)"
-    if ($arm.Mpu) { $env:MEDIAGIT_MPU_THRESHOLD_BYTES = $arm.Mpu }
+    $env:TAKEWHALE_PACK_UPLOAD_CONCURRENCY = "$($arm.Conc)"
+    if ($arm.Mpu) { $env:TAKEWHALE_MPU_THRESHOLD_BYTES = $arm.Mpu }
     # Scoped to one module on purpose: full debug on a 768MB push would dwarf
     # the signal and perturb the thing being measured.
-    $env:MEDIAGIT_LOG = "mediagit_protocol::pack_builder=debug"
+    $env:TAKEWHALE_LOG = "takewhale_protocol::pack_builder=debug"
 
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $m = Measure-PeakRSS -Phase $Phase -Label ("push-" + $arm.Label) -Action {
-      Invoke-MG $repo @("push", "origin") $Phase -TimeoutSec 3600
+      Invoke-TW $repo @("push", "origin") $Phase -TimeoutSec 3600
     }
     $sw.Stop()
 
-    Remove-Item Env:\MEDIAGIT_PACK_UPLOAD_CONCURRENCY -ErrorAction SilentlyContinue
-    Remove-Item Env:\MEDIAGIT_MPU_THRESHOLD_BYTES -ErrorAction SilentlyContinue
-    Remove-Item Env:\MEDIAGIT_LOG -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_PACK_UPLOAD_CONCURRENCY -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_MPU_THRESHOLD_BYTES -ErrorAction SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_LOG -ErrorAction SilentlyContinue
 
     $r = $m.Result
     $mpu = ([regex]::Matches("" + $r.Out, "Pack uploaded via MPU")).Count
@@ -154,7 +154,7 @@ Write-QaGate $Phase "packmem-arms-took-their-paths" $pathOk `
 $concMax = ($arms | ForEach-Object { $_.Conc } | Measure-Object -Maximum).Maximum
 $saturated = $ranOk -and ($c8.Mpu -ge $concMax)
 Write-QaGate $Phase "packmem-payload-saturates-concurrency" $saturated `
-("{0} packs at concurrency {1} (need >= {1}; raise MG_PACKMEM_MB - packs are 64 MiB, so ~{2}MB minimum)" -f `
+("{0} packs at concurrency {1} (need >= {1}; raise TW_PACKMEM_MB - packs are 64 MiB, so ~{2}MB minimum)" -f `
     $c8.Mpu, $concMax, ($concMax * 64))
 
 # ---- Gate 4: the ratchet. Memory per extra in-flight pack stays near one part.

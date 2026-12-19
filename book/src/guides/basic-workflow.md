@@ -6,13 +6,13 @@ See [Quickstart Guide](../quickstart.md) for complete installation and setup ins
 
 ```mermaid
 flowchart LR
-    A["mediagit init<br/>Initialize repo"] --> B["mediagit add files<br/>Stage changes"]
-    B --> C["mediagit status<br/>Review staged"]
+    A["takewhale init<br/>Initialize repo"] --> B["takewhale add files<br/>Stage changes"]
+    B --> C["takewhale status<br/>Review staged"]
     C --> D{"Changes<br/>correct?"}
-    D -->|No| E["mediagit reset<br/>Unstage & adjust"]
+    D -->|No| E["takewhale reset<br/>Unstage & adjust"]
     E --> B
-    D -->|Yes| F["mediagit commit<br/>Create commit"]
-    F --> G["mediagit log<br/>View history"]
+    D -->|Yes| F["takewhale commit<br/>Create commit"]
+    F --> G["takewhale log<br/>View history"]
     G --> H["Start next cycle"]
     
     style A fill:#e3f2fd
@@ -25,21 +25,21 @@ flowchart LR
 
 ```bash
 # Start a session (once per repo)
-mediagit init my-project
+takewhale init my-project
 cd my-project
 
 # Add or modify files
 echo "Hello" > greeting.txt
-mediagit add greeting.txt
+takewhale add greeting.txt
 
 # Check what you staged
-mediagit status
+takewhale status
 
 # Commit your work
-mediagit commit -m "Add greeting file"
+takewhale commit -m "Add greeting file"
 
 # View your commits
-mediagit log
+takewhale log
 ```
 
 For team collaboration using remotes, see [Working with Remote Repositories](./remote-repos.md).

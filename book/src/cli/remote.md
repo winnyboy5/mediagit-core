@@ -1,27 +1,27 @@
-# mediagit remote
+# takewhale remote
 
 Manage remote repository connections.
 
 ## Synopsis
 
 ```bash
-mediagit remote add <NAME> <URL> [--fetch] [--token <TOKEN> | --token-stdin]
-mediagit remote remove <NAME>
-mediagit remote list [--verbose]
-mediagit remote rename <OLD> <NEW>
-mediagit remote set-url <NAME> <URL>
-mediagit remote show <NAME>
-mediagit remote ls-tree <REMOTE> [PATH] [--ref <REF>]
-mediagit remote ping <URL>
-mediagit remote repos list   [--remote <NAME> | --server <URL>]
-mediagit remote repos create [--remote <NAME> | --server <URL>] <NAME>
-mediagit remote repos delete [--remote <NAME> | --server <URL>] [--force] [--yes] <NAME>
+takewhale remote add <NAME> <URL> [--fetch] [--token <TOKEN> | --token-stdin]
+takewhale remote remove <NAME>
+takewhale remote list [--verbose]
+takewhale remote rename <OLD> <NEW>
+takewhale remote set-url <NAME> <URL>
+takewhale remote show <NAME>
+takewhale remote ls-tree <REMOTE> [PATH] [--ref <REF>]
+takewhale remote ping <URL>
+takewhale remote repos list   [--remote <NAME> | --server <URL>]
+takewhale remote repos create [--remote <NAME> | --server <URL>] <NAME>
+takewhale remote repos delete [--remote <NAME> | --server <URL>] [--force] [--yes] <NAME>
 ```
 
 ## Description
 
 Manages the set of remotes whose branches you track. Remote URLs are stored in
-`.mediagit/config.toml`.
+`.takewhale/config.toml`.
 
 ## Subcommands
 
@@ -30,7 +30,7 @@ Manages the set of remotes whose branches you track. Remote URLs are stored in
 Add a new remote.
 
 ```bash
-mediagit remote add <NAME> <URL>
+takewhale remote add <NAME> <URL>
 ```
 
 Options:
@@ -41,7 +41,7 @@ Options:
 Remove a remote and all its tracking refs.
 
 ```bash
-mediagit remote remove <NAME>
+takewhale remote remove <NAME>
 ```
 
 The saved sign-in for that server (in the system keychain) is kept, because other
@@ -52,7 +52,7 @@ projects and `auth login` share it. Use `auth logout` to remove it.
 List all configured remotes.
 
 ```bash
-mediagit remote list [--verbose]
+takewhale remote list [--verbose]
 ```
 
 Options:
@@ -63,7 +63,7 @@ Options:
 Rename a remote.
 
 ```bash
-mediagit remote rename <OLD-NAME> <NEW-NAME>
+takewhale remote rename <OLD-NAME> <NEW-NAME>
 ```
 
 ### `set-url`
@@ -71,7 +71,7 @@ mediagit remote rename <OLD-NAME> <NEW-NAME>
 Change the URL of an existing remote.
 
 ```bash
-mediagit remote set-url <NAME> <NEW-URL>
+takewhale remote set-url <NAME> <NEW-URL>
 ```
 
 ### `show`
@@ -79,7 +79,7 @@ mediagit remote set-url <NAME> <NEW-URL>
 Show detailed information about a remote.
 
 ```bash
-mediagit remote show <NAME>
+takewhale remote show <NAME>
 ```
 
 ### `ls-tree`
@@ -88,7 +88,7 @@ List one directory of a remote repository without cloning it. Uses the same
 credentials as `fetch`.
 
 ```bash
-mediagit remote ls-tree <REMOTE> [PATH] [--ref <REF>]
+takewhale remote ls-tree <REMOTE> [PATH] [--ref <REF>]
 ```
 
 Options:
@@ -104,7 +104,7 @@ gives up after 3 seconds. The address must start with `http://` or `https://`; a
 user name or password in it is ignored and never printed.
 
 ```bash
-mediagit remote ping <URL>
+takewhale remote ping <URL>
 ```
 
 Any HTTP answer counts as reachable, including 401 and 403 (the server is there, you
@@ -112,8 +112,8 @@ are just not signed in). Not reachable means the connection was refused, timed o
 name did not resolve, or the TLS handshake failed. The command exits 0 in both cases.
 
 ```
-$ mediagit remote ping http://127.0.0.1:4100
-http://127.0.0.1:4100 answered (200), mediagit-server 0.9.0
+$ takewhale remote ping http://127.0.0.1:4100
+http://127.0.0.1:4100 answered (200), takewhale-server 0.9.0
 ```
 
 With `--machine` the data is `{reachable, status?, version?, reason?}`, where `reason`
@@ -121,14 +121,14 @@ is `refused`, `timeout`, `dns`, `tls` or `other`.
 
 ### `repos`
 
-Administer the repositories a MediaGit server hosts. You need an administrator
-account on that server. Sign in first with [`mediagit auth login`](./auth.md), or
-set `MEDIAGIT_TOKEN` or `MEDIAGIT_API_KEY`.
+Administer the repositories a Takewhale server hosts. You need an administrator
+account on that server. Sign in first with [`takewhale auth login`](./auth.md), or
+set `TAKEWHALE_TOKEN` or `TAKEWHALE_API_KEY`.
 
 ```bash
-mediagit remote repos list
-mediagit remote repos create <NAME>
-mediagit remote repos delete <NAME>
+takewhale remote repos list
+takewhale remote repos create <NAME>
+takewhale remote repos delete <NAME>
 ```
 
 Which server is used:
@@ -157,23 +157,23 @@ warns you; remove the data in the bucket yourself to reclaim the space.
 ### Add a remote
 
 ```bash
-$ mediagit remote add origin http://media-server.example.com/my-project
+$ takewhale remote add origin http://media-server.example.com/my-project
 ```
 
 ### Add a remote and fetch immediately
 
 ```bash
-$ mediagit remote add upstream http://media-server.example.com/upstream --fetch
+$ takewhale remote add upstream http://media-server.example.com/upstream --fetch
 ```
 
 ### List remotes
 
 ```bash
-$ mediagit remote list
+$ takewhale remote list
 origin
 upstream
 
-$ mediagit remote list --verbose
+$ takewhale remote list --verbose
 origin    http://media-server.example.com/my-project (fetch)
 origin    http://media-server.example.com/my-project (push)
 upstream  http://media-server.example.com/upstream   (fetch)
@@ -183,24 +183,24 @@ upstream  http://media-server.example.com/upstream   (push)
 ### Rename a remote
 
 ```bash
-$ mediagit remote rename origin production
+$ takewhale remote rename origin production
 ```
 
 ### Change URL
 
 ```bash
-$ mediagit remote set-url origin https://new-server.example.com/my-project
+$ takewhale remote set-url origin https://new-server.example.com/my-project
 ```
 
 ### Remove a remote
 
 ```bash
-$ mediagit remote remove old-server
+$ takewhale remote remove old-server
 ```
 
 ## Configuration
 
-Remotes are stored in `.mediagit/config.toml`:
+Remotes are stored in `.takewhale/config.toml`:
 
 ```toml
 [remotes.origin]
@@ -222,16 +222,16 @@ url = "http://backup-server.example.com/my-project"
 - `-f`, `--fetch` — Fetch immediately after adding the remote
 - `--token <TOKEN>` — Bearer token for the remote. It is stored in the OS
   keychain, keyed by the server address, and `config.toml` keeps no copy. If no
-  keychain can be used (none on this machine, or `MEDIAGIT_NO_KEYRING` is set),
+  keychain can be used (none on this machine, or `TAKEWHALE_NO_KEYRING` is set),
   the command is refused with the error `keychain_unavailable` and nothing is
-  saved, instead of writing the token in plain text. Set `MEDIAGIT_TOKEN`
+  saved, instead of writing the token in plain text. Set `TAKEWHALE_TOKEN`
   instead on such machines.
 - `--token-stdin` — Read the token from standard input instead of the command
   line, so it never appears in a process list. Needs `--machine --secret-stdin`
   (this is how the desktop app adds a token remote). Cannot be combined with
   `--token`. Under `--machine`, `--token` is refused with `invalid_args`.
 
-The environment variables `MEDIAGIT_TOKEN` and `MEDIAGIT_API_KEY` outrank a saved
+The environment variables `TAKEWHALE_TOKEN` and `TAKEWHALE_API_KEY` outrank a saved
 token, and credentials taken from them are never copied into the keychain.
 
 `set-url`:
@@ -251,7 +251,7 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit fetch](./fetch.md) - Fetch from a remote
-- [mediagit push](./push.md) - Push to a remote
-- [mediagit pull](./pull.md) - Fetch and merge from remote
-- [mediagit clone](./clone.md) - Clone a remote repository
+- [takewhale fetch](./fetch.md) - Fetch from a remote
+- [takewhale push](./push.md) - Push to a remote
+- [takewhale pull](./pull.md) - Fetch and merge from remote
+- [takewhale clone](./clone.md) - Clone a remote repository

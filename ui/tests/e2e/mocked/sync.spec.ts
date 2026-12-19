@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { expectFocusRing, expectNoAxeViolations } from './helpers'
 import { fixture, healthy, ipcCalls, ipcRelease, mockIpc, RECENT } from './ipc-mock'
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const toggle = (page: Page) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: /^Activity/ })
 const run = (page: Page) => page.getByTestId('transfer-progress')
 
@@ -23,7 +23,7 @@ test.describe('Sync: states', () => {
     await expect(state).toContainText('Not yet from this app')
     // Fetch is on the page; Get latest / Send are the hub header's (with a count when there is one).
     for (const n of ['Fetch', 'Get latest', 'Send']) await expect(page.getByRole('button', { name: new RegExp(`^${n}( \\d+)?$`) })).toBeEnabled()
-    await expect(page.locator('[data-remote="origin"]')).toContainText('https://mediagit.studio.example/hero-film')
+    await expect(page.locator('[data-remote="origin"]')).toContainText('https://takewhale.studio.example/hero-film')
     await expectNoAxeViolations(page)
   })
 

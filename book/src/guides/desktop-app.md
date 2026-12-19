@@ -1,8 +1,8 @@
 # Desktop App
 
-> **Preview** (targets v0.8.0, release candidate). The desktop app is a window around the `mediagit` command line. Everything it does, you can also do with the CLI, and it works on the same repositories.
+> **Preview** (targets v0.8.0, release candidate). The desktop app is a window around the `takewhale` command line. Everything it does, you can also do with the CLI, and it works on the same repositories.
 
-The app runs one `mediagit` command for each action, so results match the CLI exactly. Nothing is sent anywhere except to the remotes and servers you set up yourself.
+The app runs one `takewhale` command for each action, so results match the CLI exactly. Nothing is sent anywhere except to the remotes and servers you set up yourself.
 
 ## Finding your way around
 
@@ -88,7 +88,7 @@ Browse the folders and files of a remote at a chosen version without cloning. Se
 
 ### Server
 
-Run and manage a MediaGit server from the app. You can also point it at a server someone else runs. This section works without an open repository.
+Run and manage a Takewhale server from the app. You can also point it at a server someone else runs. This section works without an open repository.
 
 **Run a server on this computer**
 
@@ -112,8 +112,8 @@ The server listens on this computer only. Tick **Let other computers on my netwo
 You can list up to 3 local servers (a longer list from an older version is kept, but takes no new server). Each one has its own name, folder, storage and port. The app stops every server it started when you quit.
 
 - **New local server…** makes another one, as above.
-- **Add server folder…** lists a folder that already holds a MediaGit server (it has a `mediagit-server.toml`), for example one you made with the command line. You can then start, stop and manage it here. Your files are not changed.
-- **Find servers on this computer** looks on 127.0.0.1, ports 3000-3099 and 8080-8099, for MediaGit servers that are not in the list yet. You can add what it finds by address.
+- **Add server folder…** lists a folder that already holds a Takewhale server (it has a `takewhale-server.toml`), for example one you made with the command line. You can then start, stop and manage it here. Your files are not changed.
+- **Find servers on this computer** looks on 127.0.0.1, ports 3000-3099 and 8080-8099, for Takewhale servers that are not in the list yet. You can add what it finds by address.
 - **Remove server…** has two choices:
   - **Remove from list** keeps every file. You can add the folder back with **Add server folder…**.
   - **Remove and delete its data** needs you to type the server's name. When storage is a local folder, it deletes the server's repositories, settings, users, keys and log. It never deletes data in a cloud bucket, or data outside the server folder. If the folder holds other files, they stay and so does the folder.
@@ -131,7 +131,7 @@ To work with a server run by someone else, pick it from the server list or add i
 
 ## Settings
 
-- **General**: theme (light, dark or follow the system), density, your author name and email for this repository (the user-wide identity in `~/.mediagitconfig` is shown below them and is set by the dialog that appears on your first save), other repository settings, and sparse-checkout patterns. Each shows plain wording first; a "Not saved" marker appears until you save, and leaving with unsaved changes asks first.
+- **General**: theme (light, dark or follow the system), density, your author name and email for this repository (the user-wide identity in `~/.takewhaleconfig` is shown below them and is set by the dialog that appears on your first save), other repository settings, and sparse-checkout patterns. Each shows plain wording first; a "Not saved" marker appears until you save, and leaving with unsaved changes asks first.
 - **Storage**: repository size and statistics (sizes here use decimal units, GB and MB; the command line shows GiB and MiB): how much space your versions use and how much is saved by compression and deduplication.
 - **Maintenance**: **Clean up** removes data no version needs; it asks for confirmation first because removed data cannot be recovered. **Check** looks for damaged or missing data. **Verify** runs a quick integrity check. Each shows a report and live progress, and if a check finds problems the report lists them.
 - **Security**: sign in to and out of a remote server, manage encryption keys, and unlock an encrypted repository. Creating a key shows a one-time recovery code in a dialog that stays open until you choose **I saved it**; the code is not stored anywhere else. The recovery row reads **Saved** or **Not set up**.
@@ -141,13 +141,13 @@ Many actions have a **More options** disclosure that exposes the rest of what th
 
 ### Unlocking encrypted repositories
 
-When an action needs the passphrase of an encrypted repository, the app asks for it once and then runs the action. The passphrase is kept in memory for that repository for the rest of the session, so you are not asked again. It is sent to the `mediagit` program on its standard input only, never on the command line or in logs. Choose **Lock** in the sidebar or the Security section to forget it. Switching or closing the repository, or closing the app, also forgets it.
+When an action needs the passphrase of an encrypted repository, the app asks for it once and then runs the action. The passphrase is kept in memory for that repository for the rest of the session, so you are not asked again. It is sent to the `takewhale` program on its standard input only, never on the command line or in logs. Choose **Lock** in the sidebar or the Security section to forget it. Switching or closing the repository, or closing the app, also forgets it.
 
 ## Activity drawer
 
 Long actions (clone, fetch, pull, push, adding files, switching branches) appear in the activity drawer with live progress bars, so you can keep working elsewhere. The top bar shows bytes, speed and time left for push, pull and fetch.
 
-After a save that hits the auto-clean interval, the app runs `gc --auto` in the background. See [mediagit gc](../cli/gc.md).
+After a save that hits the auto-clean interval, the app runs `gc --auto` in the background. See [takewhale gc](../cli/gc.md).
 
 ## Installing
 
@@ -159,13 +159,13 @@ Release candidates are attached to the `desktop-v*` releases on GitHub:
 | macOS | disk image (`.dmg`) |
 | Linux | `.deb` package and AppImage |
 
-Each one bundles the `mediagit` and `mediagit-server` programs, so nothing else is needed. The app only uses the bundled `mediagit`; it never looks for one on your `PATH`. Opening a second copy brings the first window to the front instead.
+Each one bundles the `takewhale` and `takewhale-server` programs, so nothing else is needed. The app only uses the bundled `takewhale`; it never looks for one on your `PATH`. Opening a second copy brings the first window to the front instead.
 
-To use `mediagit` in a terminal:
+To use `takewhale` in a terminal:
 
 - **Windows** (installer or MSI): the install folder is added to the front of your user PATH. Uninstalling removes only that entry. Open a new terminal afterwards.
-- **Linux `.deb`**: installs `/usr/bin/mediagit`.
-- **macOS `.dmg` and Linux AppImage**: choose **Add mediagit to PATH** in Settings. On macOS, move the app to `/Applications` first; this then links `/usr/local/bin/mediagit` after an administrator prompt. For the AppImage it copies the CLI to `~/.local/share/mediagit/bin` and links `~/.local/bin/mediagit`; the button reads **Update** when the app's version has moved on.
+- **Linux `.deb`**: installs `/usr/bin/takewhale`.
+- **macOS `.dmg` and Linux AppImage**: choose **Add takewhale to PATH** in Settings. On macOS, move the app to `/Applications` first; this then links `/usr/local/bin/takewhale` after an administrator prompt. For the AppImage it copies the CLI to `~/.local/share/takewhale/bin` and links `~/.local/bin/takewhale`; the button reads **Update** when the app's version has moved on.
 
 When a save, merge, tag, revert or lock finds no name and email, the app asks once, stores them user-wide and retries.
 
@@ -190,6 +190,6 @@ A failed action shows a message that says what to do. Some messages have a butto
 - **Publish branch**: the branch is not on the server yet. The app pushes it and sets its upstream.
 - **Add remote**: the repository has no server yet. The button opens Sync.
 
-If something else fails, the message is from the CLI. If the app cannot find the bundled `mediagit` program next to it, or the two were built at different versions, it says so on the first action (error `cli_not_found`). Run the same step in a terminal to see full output. The app also writes a log file in its log folder, including crashes, which is useful when reporting a problem.
+If something else fails, the message is from the CLI. If the app cannot find the bundled `takewhale` program next to it, or the two were built at different versions, it says so on the first action (error `cli_not_found`). Run the same step in a terminal to see full output. The app also writes a log file in its log folder, including crashes, which is useful when reporting a problem.
 
-Developers can point the app at a different build with the `MEDIAGIT_DESKTOP_CLI`, `MEDIAGIT_DESKTOP_SERVER` and `MEDIAGIT_DESKTOP_SERVER_DIR` environment variables; see `env-knobs.md`.
+Developers can point the app at a different build with the `TAKEWHALE_DESKTOP_CLI`, `TAKEWHALE_DESKTOP_SERVER` and `TAKEWHALE_DESKTOP_SERVER_DIR` environment variables; see `env-knobs.md`.

@@ -1,18 +1,18 @@
-# mediagit commit
+# takewhale commit
 
 Record changes to the repository.
 
 ## Synopsis
 
 ```bash
-mediagit commit [OPTIONS]
+takewhale commit [OPTIONS]
 ```
 
 ## Description
 
 Creates a new commit containing the current contents of the staging area along with a log message describing the changes. The commit becomes the new tip of the current branch.
 
-MediaGit commits include:
+Takewhale commits include:
 - BLAKE3 (64-hex) hash of the commit tree
 - Parent commit references
 - Author and committer information
@@ -33,7 +33,7 @@ After a squash merge, a plain `commit` (no `-m`, `-F`) uses the saved merge mess
 Read commit message from file instead of command line.
 
 ### `-e, --edit`
-Open commit message in the default text editor. The editor is `$VISUAL`, then `$EDITOR` (arguments allowed, e.g. `code --wait`; on Windows write `code.cmd --wait`), else notepad on Windows and vi elsewhere.
+Open commit message in the default text editor. The editor is `$VISUAL`, then `$EDITOR` (arguments allowed, e.g. `code -w`; on Windows write `code.cmd -w`), else notepad on Windows and vi elsewhere.
 
 ### `--allow-empty`
 Allow creating a commit with no changes.
@@ -43,7 +43,7 @@ Stage the listed paths before committing. Useful for including files in a single
 
 ### `-a, --all`
 Stage every changed or deleted file that is already tracked, then commit. Same as
-`mediagit add -u` followed by `mediagit commit`. New files are not added, and files
+`takewhale add -u` followed by `takewhale commit`. New files are not added, and files
 outside a sparse checkout are left alone.
 
 ### `-s, --signoff`
@@ -70,23 +70,23 @@ Quiet mode.
 
 ### `--color <WHEN>`
 Colored output: `always`, `auto`, or `never`. Default: `auto`. Global option, shared by every
-`mediagit` subcommand.
+`takewhale` subcommand.
 
 ### `-C, --repository <PATH>`
 Run as if `commit` was started in `<PATH>` instead of the current directory. Global option, shared
-by every `mediagit` subcommand.
+by every `takewhale` subcommand.
 
 ### `-h, --help`
 Print help for `commit` and exit.
 
 ### `-V, --version`
-Print the `mediagit` version and exit.
+Print the `takewhale` version and exit.
 
 ## Examples
 
 ### Basic commit
 ```bash
-$ mediagit commit -m "Add promotional video assets"
+$ takewhale commit -m "Add promotional video assets"
 [main a3c8f9d] Add promotional video assets
  5 files changed
  Compression ratio: 18.5% (saved 410.2 MB)
@@ -96,7 +96,7 @@ $ mediagit commit -m "Add promotional video assets"
 
 ### Commit with detailed message
 ```bash
-$ mediagit commit -m "Update brand identity assets
+$ takewhale commit -m "Update brand identity assets
 
 - Updated logo files with new color scheme
 - Added high-res versions for print media
@@ -108,7 +108,7 @@ $ mediagit commit -m "Update brand identity assets
 
 ### Commit with verbose output
 ```bash
-$ mediagit commit -v -m "Add product photography"
+$ takewhale commit -v -m "Add product photography"
 Changes to be committed:
   new file:   product_shot_001.jpg
   new file:   product_shot_002.jpg
@@ -132,7 +132,7 @@ This commit includes:
 - Updated video backgrounds with improved compression
 - Refreshed icon set with SVG versions
 
-$ mediagit commit -F commit-message.txt
+$ takewhale commit -F commit-message.txt
 [main f8h2c5e] Major redesign of homepage assets
  28 files changed
  Compression: 820.4 MB → 142.7 MB (82.6% savings)
@@ -140,7 +140,7 @@ $ mediagit commit -F commit-message.txt
 
 ### Override author
 ```bash
-$ mediagit commit -m "Apply design changes" --author "Designer <designer@company.com>"
+$ takewhale commit -m "Apply design changes" --author "Designer <designer@company.com>"
 [main g9i3d6f] Apply design changes
  Author: Designer <designer@company.com>
  7 files changed
@@ -151,7 +151,7 @@ $ mediagit commit -m "Apply design changes" --author "Designer <designer@company
 Each commit displays optimization metrics:
 
 ```bash
-$ mediagit commit -m "Add training video series"
+$ takewhale commit -m "Add training video series"
 [main h0j4e7g] Add training video series
  12 files changed
  Original size: 3.2 GB
@@ -173,20 +173,20 @@ $ mediagit commit -m "Add training video series"
 Empty commits require explicit flag:
 
 ```bash
-$ mediagit commit -m "Trigger CI rebuild"
+$ takewhale commit -m "Trigger CI rebuild"
 Error: nothing to commit
 
-$ mediagit commit -m "Trigger CI rebuild" --allow-empty
+$ takewhale commit -m "Trigger CI rebuild" --allow-empty
 [main i1k5f8h] Trigger CI rebuild
  0 files changed
 ```
 
 ## Commit Tree
 
-View commit history with `mediagit log`:
+View commit history with `takewhale log`:
 
 ```bash
-$ mediagit log -5
+$ takewhale log -5
 i1k5f8h (HEAD -> main) Trigger CI rebuild
 h0j4e7g Add training video series
 g9i3d6f Apply design changes
@@ -211,7 +211,7 @@ the changes.
 
 ### Example
 ```bash
-$ mediagit commit -m "Optimize video encoding for mobile devices
+$ takewhale commit -m "Optimize video encoding for mobile devices
 
 Reduced bitrate for mobile-targeted videos to improve
 load times on slower connections. Videos maintain quality
@@ -238,11 +238,11 @@ Closes #456"
 1. **Atomic commits**: Each commit should represent one logical change
 2. **Descriptive messages**: Explain why changes were made, not just what changed
 3. **Test before committing**: Ensure files work as expected
-4. **Review staged changes**: Use `mediagit status` and `mediagit diff` against the index
+4. **Review staged changes**: Use `takewhale status` and `takewhale diff` against the index
 
 ### Performance
 
-MediaGit optimizes commit operations:
+Takewhale optimizes commit operations:
 - **Parallel processing**: Multiple files processed concurrently
 - **Incremental hashing**: Only new content is hashed
 - **Smart caching**: Reuse computations where possible
@@ -250,8 +250,8 @@ MediaGit optimizes commit operations:
 
 ## See Also
 
-- [mediagit add](./add.md) - Add files to the staging area
-- [mediagit status](./status.md) - Show the working tree status
-- [mediagit log](./log.md) - Show commit history
-- [mediagit diff](./diff.md) - Show changes between commits
-- [mediagit show](./show.md) - Show commit details
+- [takewhale add](./add.md) - Add files to the staging area
+- [takewhale status](./status.md) - Show the working tree status
+- [takewhale log](./log.md) - Show commit history
+- [takewhale diff](./diff.md) - Show changes between commits
+- [takewhale show](./show.md) - Show commit details

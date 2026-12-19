@@ -63,7 +63,7 @@ test('07 Branches and merging', async () => {
     put('photo.jpeg', 'Workstation_cube_lid_off.webp')
     save('Different photo on main')
     await startMerge('retouch')
-    await ch.caption('Two people changed the same picture. MediaGit asks you to choose', 4000)
+    await ch.caption('Two people changed the same picture. Takewhale asks you to choose', 4000)
 
     const group = page.getByRole('group', { name: 'Choose a version of photo.jpeg' })
     await group.waitFor({ timeout: 20_000 })

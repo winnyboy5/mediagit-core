@@ -18,7 +18,7 @@ function Add-Row([string]$Scenario, [string]$StepName, [string]$Action, [string]
 }
 
 function Test-FsckGate([string]$Scenario, [string]$Repo) {
-  $r = Invoke-MG $Repo @("fsck") $Phase
+  $r = Invoke-TW $Repo @("fsck") $Phase
   $status = if ($r.Exit -eq 0) { "PASS" } else { "FAIL" }
   $detail = $r.Out.Substring(0, [Math]::Min(200, $r.Out.Length))
   Add-Row $Scenario "fsck" "fsck" "exit 0" $r.Exit $status $r.Sec $detail
@@ -78,9 +78,9 @@ function Run-V1 {
   New-Item -ItemType Directory -Path $exrDir -Force | Out-Null
   foreach ($f in $frames) { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $exrDir $f.Name) -Force }
 
-  Invoke-MG $repo @("add", "-A") $Phase | Out-Null
-  $c1 = Invoke-MG $repo @("commit", "-m", "shot010 48 frames") $Phase
-  $odb1 = Get-DirMB (Join-Path $repo ".mediagit")
+  Invoke-TW $repo @("add", "-A") $Phase | Out-Null
+  $c1 = Invoke-TW $repo @("commit", "-m", "shot010 48 frames") $Phase
+  $odb1 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-1" "add -A + commit (48 frames)" "exit 0" $c1.Exit $(if ($c1.Exit -eq 0) { "PASS" } else { "FAIL" }) $c1.Sec "odb_mb=$odb1"
 
   # Modify 12 frames: prefer real regrade variants, else byte-edit.
@@ -96,9 +96,9 @@ function Run-V1 {
   }
   $modMB = [math]::Round((($modified | ForEach-Object { (Get-Item $_).Length } | Measure-Object -Sum).Sum) / 1MB, 2)
 
-  Invoke-MG $repo @("add", "-A") $Phase | Out-Null
-  $c2 = Invoke-MG $repo @("commit", "-m", "regrade 12 frames") $Phase
-  $odb2 = Get-DirMB (Join-Path $repo ".mediagit")
+  Invoke-TW $repo @("add", "-A") $Phase | Out-Null
+  $c2 = Invoke-TW $repo @("commit", "-m", "regrade 12 frames") $Phase
+  $odb2 = Get-DirMB (Join-Path $repo ".takewhale")
   $growth = [math]::Round($odb2 - $odb1, 2)
   Add-Row $id "commit-2" "commit (12 regraded frames)" "exit 0" $c2.Exit $(if ($c2.Exit -eq 0) { "PASS" } else { "FAIL" }) $c2.Sec "odb_growth_mb=$growth modified_frames_mb=$modMB dedup_evidence=$(if ($modMB -gt 0) { [math]::Round(100 * (1 - $growth / $modMB), 1) } else { 0 })pct"
 
@@ -118,42 +118,42 @@ function Run-V2 {
   $dest = Join-Path $repo "clip.video"
   Copy-Item -LiteralPath $h264 -Destination $dest -Force
   $h264Hash = Get-QaHash $dest
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "h264 baseline") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "h264 baseline") $Phase | Out-Null
 
-  Invoke-MG $repo @("branch", "create", "codec-test") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "switch", "codec-test") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "codec-test") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "codec-test") $Phase | Out-Null
   Copy-Item -LiteralPath $h265 -Destination $dest -Force
   $h265Hash = Get-QaHash $dest
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $cc = Invoke-MG $repo @("commit", "-m", "h265 variant") $Phase
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $cc = Invoke-TW $repo @("commit", "-m", "h265 variant") $Phase
   Add-Row $id "h265-commit" "commit h265 on codec-test" "exit 0" $cc.Exit $(if ($cc.Exit -eq 0) { "PASS" } else { "FAIL" }) $cc.Sec ""
 
-  $diff = Invoke-MG $repo @("diff", "main", "codec-test") $Phase
+  $diff = Invoke-TW $repo @("diff", "main", "codec-test") $Phase
   Add-Row $id "diff" "diff main codec-test" "exit 0" $diff.Exit $(if ($diff.Exit -eq 0) { "PASS" } else { "FAIL" }) $diff.Sec ""
 
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
   # merge codec-test into main: ff or clean expected (main has no divergent commit) - record actual
-  $mg = Invoke-MG $repo @("merge", "codec-test") $Phase
-  $mergeKind = if ($mg.Exit -eq 0) { "clean" } else { "conflict" }
+  $tw = Invoke-TW $repo @("merge", "codec-test") $Phase
+  $mergeKind = if ($tw.Exit -eq 0) { "clean" } else { "conflict" }
   # See the note in 03_persona_ml.ps1 M4: "record actual" is about which of two
   # legitimate outcomes occurred, not about accepting any exit code. A hardcoded
   # PASS here could not distinguish a conflict from a panic.
-  Add-Row $id "merge" "merge codec-test into main" "exit 0 (clean) or 1 (conflict)" $mg.Exit `
-    $(if ($mg.Exit -in 0, 1) { "PASS" } else { "FAIL" }) $mg.Sec "outcome=$mergeKind"
-  if ($mg.Exit -ne 0) {
+  Add-Row $id "merge" "merge codec-test into main" "exit 0 (clean) or 1 (conflict)" $tw.Exit `
+    $(if ($tw.Exit -in 0, 1) { "PASS" } else { "FAIL" }) $tw.Sec "outcome=$mergeKind"
+  if ($tw.Exit -ne 0) {
     # resolve by taking codec-test's version so fsck runs on a settled repo
     Copy-Item -LiteralPath $h265 -Destination $dest -Force
-    Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-    $mc = Invoke-MG $repo @("merge", "--continue") $Phase
+    Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+    $mc = Invoke-TW $repo @("merge", "--continue") $Phase
     Add-Row $id "merge-resolve" "merge --continue-merge codec-test" "exit 0" $mc.Exit $(if ($mc.Exit -eq 0) { "PASS" } else { "FAIL" }) $mc.Sec ""
   }
   Assert-HashEq $id "merged-is-h265" $h265Hash (Get-QaHash $dest) "post-merge clip"
 
   # both versions still retrievable via branch switch
-  Invoke-MG $repo @("branch", "switch", "codec-test") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "codec-test") $Phase | Out-Null
   Assert-HashEq $id "h265-retrievable" $h265Hash (Get-QaHash $dest) "codec-test branch"
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
 
   Test-FsckGate $id $repo
 
@@ -165,14 +165,14 @@ function Run-V2 {
     $repo2 = New-SandboxRepo "vfx-V2-remux" $Phase
     $d2 = Join-Path $repo2 "master.video"
     Copy-Item -LiteralPath $orig -Destination $d2 -Force
-    Invoke-MG $repo2 @("add", $d2) $Phase | Out-Null
-    Invoke-MG $repo2 @("commit", "-m", "original") $Phase | Out-Null
-    $odbA = Get-DirMB (Join-Path $repo2 ".mediagit")
+    Invoke-TW $repo2 @("add", $d2) $Phase | Out-Null
+    Invoke-TW $repo2 @("commit", "-m", "original") $Phase | Out-Null
+    $odbA = Get-DirMB (Join-Path $repo2 ".takewhale")
 
     Copy-Item -LiteralPath $remux -Destination $d2 -Force
-    Invoke-MG $repo2 @("add", $d2) $Phase | Out-Null
-    $rc = Invoke-MG $repo2 @("commit", "-m", "remux variant") $Phase
-    $odbB = Get-DirMB (Join-Path $repo2 ".mediagit")
+    Invoke-TW $repo2 @("add", $d2) $Phase | Out-Null
+    $rc = Invoke-TW $repo2 @("commit", "-m", "remux variant") $Phase
+    $odbB = Get-DirMB (Join-Path $repo2 ".takewhale")
     $remuxMB = [math]::Round((Get-Item $remux).Length / 1MB, 2)
     $growth = [math]::Round($odbB - $odbA, 2)
     $savedPct = if ($remuxMB -gt 0) { [math]::Round(100 * (1 - $growth / $remuxMB), 1) } else { 0 }
@@ -197,9 +197,9 @@ function Run-V3 {
 
   # v1: original
   Copy-Item -LiteralPath $orig -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $c1 = Invoke-MG $repo @("commit", "-m", "v1 original") $Phase
-  $odbPrev = Get-DirMB (Join-Path $repo ".mediagit")
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $c1 = Invoke-TW $repo @("commit", "-m", "v1 original") $Phase
+  $odbPrev = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v1" "commit original" "exit 0" $c1.Exit $(if ($c1.Exit -eq 0) { "PASS" } else { "FAIL" }) $c1.Sec "odb_mb=$odbPrev"
 
   # v2: real trimmed variant if present, else 60 pct byte truncation of original
@@ -209,17 +209,17 @@ function Run-V3 {
     $bytes = [IO.File]::ReadAllBytes($orig)
     [IO.File]::WriteAllBytes($dest, $bytes[0..([int]($bytes.Length * 0.6) - 1)])
   }
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $c2 = Invoke-MG $repo @("commit", "-m", "v2 trim") $Phase
-  $odb2 = Get-DirMB (Join-Path $repo ".mediagit")
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $c2 = Invoke-TW $repo @("commit", "-m", "v2 trim") $Phase
+  $odb2 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v2" "commit trim" "exit 0" $c2.Exit $(if ($c2.Exit -eq 0) { "PASS" } else { "FAIL" }) $c2.Sec "odb_growth_mb=$([math]::Round($odb2 - $odbPrev, 2)) src=$(if ($trimmed) { 'real-trimmed' } else { 'synthetic-truncate' })"
 
   # v3: synthetic tighter trim (first 80 pct of v2 bytes) - delta evidence
   $bytes = [IO.File]::ReadAllBytes($dest)
   if ($bytes.Length -gt 100) { [IO.File]::WriteAllBytes($dest, $bytes[0..([int]($bytes.Length * 0.8) - 1)]) }
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $c3 = Invoke-MG $repo @("commit", "-m", "v3 tighter trim") $Phase
-  $odb3 = Get-DirMB (Join-Path $repo ".mediagit")
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $c3 = Invoke-TW $repo @("commit", "-m", "v3 tighter trim") $Phase
+  $odb3 = Get-DirMB (Join-Path $repo ".takewhale")
   Add-Row $id "commit-v3" "commit tighter trim" "exit 0" $c3.Exit $(if ($c3.Exit -eq 0) { "PASS" } else { "FAIL" }) $c3.Sec "odb_growth_mb=$([math]::Round($odb3 - $odb2, 2))"
 
   Test-FsckGate $id $repo
@@ -249,23 +249,23 @@ function Run-V4 {
 
   # record pre-hash of every file for full-restore parity
   $preHashes = @{}
-  Get-ChildItem $repo -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.mediagit\\' } | ForEach-Object {
+  Get-ChildItem $repo -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.takewhale\\' } | ForEach-Object {
     $rel = $_.FullName.Substring($repo.Length + 1)
     $preHashes[$rel] = Get-QaHash $_.FullName
   }
 
-  Invoke-MG $repo @("add", "-A") $Phase | Out-Null
-  $c1 = Invoke-MG $repo @("commit", "-m", "exr + video") $Phase
+  Invoke-TW $repo @("add", "-A") $Phase | Out-Null
+  $c1 = Invoke-TW $repo @("commit", "-m", "exr + video") $Phase
   Add-Row $id "commit" "commit exr+video" "exit 0" $c1.Exit $(if ($c1.Exit -eq 0) { "PASS" } else { "FAIL" }) $c1.Sec ""
 
-  $sc = Invoke-MG $repo @("sparse-checkout", "set", "exr") $Phase
+  $sc = Invoke-TW $repo @("sparse-checkout", "set", "exr") $Phase
   Add-Row $id "sparse-set" "sparse-checkout set exr" "exit 0" $sc.Exit $(if ($sc.Exit -eq 0) { "PASS" } else { "FAIL" }) $sc.Sec ""
 
   $videoGone = -not (Test-Path (Join-Path $vidDir "clip1.video"))
   $exrThere  = Test-Path (Join-Path $exrDir $frames[0].Name)
   Add-Row $id "sparse-state" "verify tree" "video absent + exr present" 0 $(if ($videoGone -and $exrThere) { "PASS" } else { "FAIL" }) 0 "videoGone=$videoGone exrThere=$exrThere"
 
-  $sd = Invoke-MG $repo @("sparse-checkout", "disable") $Phase
+  $sd = Invoke-TW $repo @("sparse-checkout", "disable") $Phase
   Add-Row $id "sparse-disable" "sparse-checkout disable" "exit 0" $sd.Exit $(if ($sd.Exit -eq 0) { "PASS" } else { "FAIL" }) $sd.Sec ""
 
   $mismatch = 0
@@ -299,15 +299,15 @@ function Run-V5 {
       # corrupt frame_001 in this commit (byte-flipped copy)
       Edit-BytesInPlace (Join-Path $repo "frame_001.exr") 777
     }
-    Invoke-MG $repo @("add", "-A") $Phase | Out-Null
-    $c = Invoke-MG $repo @("commit", "-m", "add frame $n") $Phase
+    Invoke-TW $repo @("add", "-A") $Phase | Out-Null
+    $c = Invoke-TW $repo @("commit", "-m", "add frame $n") $Phase
     $oid = Get-CommitHash $c.Out
     $commitOids += $oid
     if ($c.Exit -ne 0) { Add-Row $id "commit-$n" "commit frame $n" "exit 0" $c.Exit "FAIL" $c.Sec ""; return }
   }
   Add-Row $id "history" "10 commits, corruption at commit 7" "built" 0 "PASS" 0 "bad_oid=$($commitOids[6])"
 
-  $bs = Invoke-MG $repo @("bisect", "start", $commitOids[9], $commitOids[0]) $Phase
+  $bs = Invoke-TW $repo @("bisect", "start", $commitOids[9], $commitOids[0]) $Phase
   Add-Row $id "bisect-start" "bisect start <bad> <good>" "exit 0" $bs.Exit $(if ($bs.Exit -eq 0) { "PASS" } else { "FAIL" }) $bs.Sec ""
 
   # Drive good/bad marks by hashing frame_001 in the working tree.
@@ -317,7 +317,7 @@ function Run-V5 {
     if ($lastOut -match "([0-9a-fA-F]{7,})\s+is the first bad commit") { $firstBad = $Matches[1]; break }
     $cur = Get-QaHash (Join-Path $repo "frame_001.exr")
     $mark = if ($cur -eq $goodFrame1Hash) { "good" } else { "bad" }
-    $r = Invoke-MG $repo @("bisect", $mark) $Phase
+    $r = Invoke-TW $repo @("bisect", $mark) $Phase
     Add-Row $id "bisect-step$step" "bisect $mark" "exit 0" $r.Exit $(if ($r.Exit -eq 0) { "PASS" } else { "FAIL" }) $r.Sec ""
     $lastOut = $r.Out
   }
@@ -327,7 +327,7 @@ function Run-V5 {
   $found = $firstBad -and $expected -and ($firstBad.StartsWith($expected) -or $expected.StartsWith($firstBad))
   Add-Row $id "bisect-result" "first bad commit" "commit 7" 0 $(if ($found) { "PASS" } else { "FAIL" }) 0 "expected=$expected found=$firstBad"
 
-  Invoke-MG $repo @("bisect", "reset") $Phase | Out-Null
+  Invoke-TW $repo @("bisect", "reset") $Phase | Out-Null
   Test-FsckGate $id $repo
 }
 

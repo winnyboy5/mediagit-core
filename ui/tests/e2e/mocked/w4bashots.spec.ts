@@ -11,8 +11,8 @@ const SIZES = [
   { w: 1024, h: 700 },
 ]
 const THEMES = ['light', 'dark'] as const
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
-const TWO = { remotes: [{ name: 'origin', url: 'https://mediagit.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('flat') }
+const TWO = { remotes: [{ name: 'origin', url: 'https://takewhale.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
 
 async function shot(page: Page, name: string, theme: string, w: number) {
   mkdirSync('.impeccable/review', { recursive: true })
@@ -30,7 +30,7 @@ for (const { w, h } of SIZES) {
           repo_show: showHandler(),
           repo_extract: `(a) => ({ path: '/preview/' + a.rev.slice(0, 4) + '.png', size: a.expected ?? 1000 })`,
           media_info: `() => ({ format: 'png', width: 1920, height: 1080, file_size: 1363148 })`,
-        }, storage: { ...(hash.includes('welcome') ? { 'mg.recent': RECENT } : REPO), 'mg.theme': JSON.stringify(theme) }, dialog: '/repos/new' })
+        }, storage: { ...(hash.includes('welcome') ? { 'tw.recent': RECENT } : REPO), 'tw.theme': JSON.stringify(theme) }, dialog: '/repos/new' })
       await page.goto(hash, { waitUntil: 'domcontentloaded' })
     }
     const name = (s: string) => `${s} ${w} ${theme}`

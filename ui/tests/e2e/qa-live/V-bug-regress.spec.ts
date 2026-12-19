@@ -21,7 +21,7 @@ test('V-01 CLI regressions for the fixed bugs', async () => {
   const sh = (cwd: string, args: string[]) => rec.cli(cwd, args, { quietFrame: true })
 
   // IMP-002: server and desktop answer --version
-  for (const [name, exe] of [['mediagit-server', SERVER], ['mediagit-desktop', DESKTOP]] as const) {
+  for (const [name, exe] of [['takewhale-server', SERVER], ['takewhale-desktop', DESKTOP]] as const) {
     let v = ''
     try { v = execFileSync(exe, ['--version'], { encoding: 'utf8', timeout: 20_000, env: { ...process.env, ...CLI_ENV } }) } catch (e) { v = String(e).slice(0, 200) }
     rec.check(/\d+\.\d+\.\d+/.test(v), `IMP-002: ${name} --version prints a version`, v.trim())
@@ -32,7 +32,7 @@ test('V-01 CLI regressions for the fixed bugs', async () => {
   mkdirSync(plain)
   for (const args of [['fsck'], ['verify'], ['tag', 'list'], ['gc']]) {
     const r = await sh(plain, args)
-    rec.check(r.code !== 0 && !existsSync(join(plain, '.mediagit')), `BUG-003: \`${args.join(' ')}\` in a plain folder fails and creates no .mediagit`, `exit ${r.code} ${out(r).slice(-160)}`)
+    rec.check(r.code !== 0 && !existsSync(join(plain, '.takewhale')), `BUG-003: \`${args.join(' ')}\` in a plain folder fails and creates no .takewhale`, `exit ${r.code} ${out(r).slice(-160)}`)
   }
 
   // A repository with three versions for the history checks

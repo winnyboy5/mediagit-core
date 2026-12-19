@@ -1,0 +1,24 @@
+cdc_seed = 9708335917460606098
+repo_namespace = "repo"
+layout_version = 2
+repo_id = "e09683ad18f3c78b"
+config_version = 4
+
+[storage]
+backend = "filesystem"
+base_path = ".takewhale/objects"
+create_dirs = true
+sync = false
+file_permissions = "0644"
+
+[performance]
+
+[author]
+
+[remotes]
+
+[branches]
+
+[protected_branches]
+
+[custom]

@@ -1,9 +1,9 @@
 # Authentication
 
-Reference for MediaGit server authentication: registration, login, JWT
+Reference for Takewhale server authentication: registration, login, JWT
 refresh, API keys, per-repo grants, persistence, and the client-side
 credential story. Server behavior is off by default — a repository created
-with `mediagit init` and pushed to a server with `enable_auth = false`
+with `takewhale init` and pushed to a server with `enable_auth = false`
 requires no credentials at all.
 
 ## Enabling Authentication
@@ -18,13 +18,13 @@ jwt_secret = "a long random secret"
 Or supply the secret via environment instead of the config file:
 
 ```bash
-MEDIAGIT_JWT_SECRET=a-long-random-secret mediagit-server
+TAKEWHALE_JWT_SECRET=a-long-random-secret takewhale-server
 ```
 
 If both are set, the environment variable wins (and a warning is logged).
 Starting with `enable_auth = true` and no secret in either place is a hard
 error. Starting with `enable_auth = false` on a non-loopback host is also a
-hard error, unless `MEDIAGIT_ALLOW_INSECURE_BIND=1` is set — MediaGit
+hard error, unless `TAKEWHALE_ALLOW_INSECURE_BIND=1` is set — Takewhale
 refuses to bind an open, credential-free server to the network by default.
 
 ## Setting Up Authentication
@@ -34,25 +34,25 @@ The typical workflow for multi-user collaboration:
 ```mermaid
 sequenceDiagram
     participant Op as Operator
-    participant Init as mediagit-server init
-    participant Srv as mediagit-server
+    participant Init as takewhale-server init
+    participant Srv as takewhale-server
     participant User as Client user
     participant KC as OS keychain
 
-    Op->>Init: mediagit-server init --enable-auth
-    Init-->>Op: mediagit-server.toml + JWT secret + first admin
-    Op->>Srv: mediagit-server --config mediagit-server.toml
-    User->>Srv: mediagit auth login --server https://host
+    Op->>Init: takewhale-server init --enable-auth
+    Init-->>Op: takewhale-server.toml + JWT secret + first admin
+    Op->>Srv: takewhale-server --config takewhale-server.toml
+    User->>Srv: takewhale auth login --server https://host
     Srv-->>User: JWT access token
     User->>KC: credential cached by origin
-    User->>Srv: mediagit clone / push (credential resolved from KC)
+    User->>Srv: takewhale clone / push (credential resolved from KC)
 ```
 
 After initial setup:
 
-- **Operator** runs `mediagit-server init --enable-auth`, creating the server config and first admin account
-- **Server** starts with `mediagit-server --config mediagit-server.toml`
-- **Users** run `mediagit auth login --server https://host` once per origin (prompts for username + password)
+- **Operator** runs `takewhale-server init --enable-auth`, creating the server config and first admin account
+- **Server** starts with `takewhale-server --config takewhale-server.toml`
+- **Users** run `takewhale auth login --server https://host` once per origin (prompts for username + password)
 - **Credentials** are cached in the OS keychain by origin; future `clone`, `push`, `pull` commands find them automatically
 
 ## Auth Model
@@ -132,7 +132,7 @@ fails for another reason.
 ## API Keys
 
 Any signed-in user mints a key with `POST /auth/keys` (or
-`mediagit auth key create`; an admin may pass `user_id` for another user).
+`takewhale auth key create`; an admin may pass `user_id` for another user).
 The plaintext key is returned exactly once at creation; only its SHA-256
 hash is stored. Send it as `X-API-Key: <key>`. `GET /auth/keys/mine` lists
 your own keys.
@@ -150,7 +150,7 @@ Enforcement order, per request:
 2. No authenticated user → `401`.
 3. `Role::Admin` (flat `user:manage` permission) → always allowed,
    regardless of grants.
-4. `MEDIAGIT_GRANTS_ENFORCE=0`, or **no grant recorded for the repo being
+4. `TAKEWHALE_GRANTS_ENFORCE=0`, or **no grant recorded for the repo being
    accessed** → fall back to the flat role permission check (pre-grants
    behavior).
 5. Otherwise → the user's grant level for the target repo must be at or
@@ -167,7 +167,7 @@ flowchart TD
     U -->|no| E401["401 Unauthorized"]
     U -->|yes| AD{"has user:manage<br/>(Role::Admin)?"}
     AD -->|yes| OK2["allow - bypasses grants entirely"]
-    AD -->|no| M{"MEDIAGIT_GRANTS_ENFORCE"}
+    AD -->|no| M{"TAKEWHALE_GRANTS_ENFORCE"}
     M -->|"0"| FLAT["flat role check"]
     M -->|"strict"| GR["grant check"]
     M -->|"unset (default)"| HAS{"any grant recorded<br/>for THIS repo?"}
@@ -200,7 +200,7 @@ at the same instant — locking out every user who had no explicit grant
 there. A routine onboarding step had server-wide blast radius, and nothing
 in the API hinted at it (AU-4).
 
-`MEDIAGIT_GRANTS_ENFORCE` takes three values:
+`TAKEWHALE_GRANTS_ENFORCE` takes three values:
 
 | Value | Behavior |
 |---|---|
@@ -231,7 +231,7 @@ unparsable line — is a **hard error at server startup**, not silently
 treated as an empty store: that distinction matters because "no users
 registered" and "storage is broken" must never look the same.
 
-Set `MEDIAGIT_AUTH_PERSIST=0` to force pure in-memory behavior (no load,
+Set `TAKEWHALE_AUTH_PERSIST=0` to force pure in-memory behavior (no load,
 no writes) even when a store directory is configured — useful for tests
 or an ephemeral server.
 
@@ -241,20 +241,20 @@ For remote commands (`push`, `pull`, `fetch`, `clone`, `download`,
 `lock`), the CLI resolves credentials for a given remote in this order:
 
 1. **Environment variables** (checked first, wins over everything):
-   - `MEDIAGIT_TOKEN` → sent as a bearer token
-   - `MEDIAGIT_API_KEY` → sent as an API key
+   - `TAKEWHALE_TOKEN` → sent as a bearer token
+   - `TAKEWHALE_API_KEY` → sent as an API key
 2. **Config file** — `remotes.<name>.token` / `.api_key` in `config.toml` (token wins over api_key if both are set)
 3. **OS keychain** — a per-remote entry keyed by the remote's *origin*
    (scheme+host+port, so one `auth login` covers every repo on the same
    server), falling back to the bare remote name if the URL doesn't parse
-   (skip entirely with `MEDIAGIT_NO_KEYRING`)
+   (skip entirely with `TAKEWHALE_NO_KEYRING`)
 4. **No credentials** → 401 if the server requires auth
 
-**Write-through caching**: After a successful request using a credential from the config file, the CLI writes it to the OS keychain so the next invocation resolves faster. A credential taken from `MEDIAGIT_TOKEN` or `MEDIAGIT_API_KEY` is never copied there, so a script or CI job cannot overwrite your own saved sign-in. This only happens after success — credentials are never cached speculatively — and is best-effort; a locked keychain doesn't block commands.
+**Write-through caching**: After a successful request using a credential from the config file, the CLI writes it to the OS keychain so the next invocation resolves faster. A credential taken from `TAKEWHALE_TOKEN` or `TAKEWHALE_API_KEY` is never copied there, so a script or CI job cannot overwrite your own saved sign-in. This only happens after success — credentials are never cached speculatively — and is best-effort; a locked keychain doesn't block commands.
 
 ## See Also
 
-- [mediagit lock](../cli/lock.md) — server-enforced file locking, which
+- [takewhale lock](../cli/lock.md) — server-enforced file locking, which
   uses the same authenticated identity for lock ownership when auth is
   enabled
 - [Security](../architecture/security.md) — the broader security model,

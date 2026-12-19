@@ -1,27 +1,27 @@
-# mediagit bisect
+# takewhale bisect
 
 Find the commit that introduced a problem using binary search.
 
 ## Synopsis
 
 ```bash
-mediagit bisect start [<BAD>] [<GOOD>]
-mediagit bisect good [<COMMIT>]
-mediagit bisect bad [<COMMIT>]
-mediagit bisect skip [<COMMIT>]
-mediagit bisect reset [<COMMIT>]
-mediagit bisect log
-mediagit bisect replay <LOGFILE>
+takewhale bisect start [<BAD>] [<GOOD>]
+takewhale bisect good [<COMMIT>]
+takewhale bisect bad [<COMMIT>]
+takewhale bisect skip [<COMMIT>]
+takewhale bisect reset [<COMMIT>]
+takewhale bisect log
+takewhale bisect replay <LOGFILE>
 ```
 
 ## Description
 
 Performs a binary search through commit history to efficiently find the commit
 that introduced a regression. Given a "bad" (broken) commit and a "good"
-(working) commit, MediaGit checks out the midpoint and asks you to test it.
+(working) commit, Takewhale checks out the midpoint and asks you to test it.
 After O(log N) iterations, it identifies the first bad commit.
 
-Short commit hashes (from `mediagit log --oneline`) are supported.
+Short commit hashes (from `takewhale log --oneline`) are supported.
 
 `start`, `good`, `bad` and `skip` refuse, naming the files, when you edited a tracked file or the next version has a different file than a staged new file. `commit` refuses during a bisect; run `bisect reset` first.
 
@@ -32,7 +32,7 @@ Short commit hashes (from `mediagit log --oneline`) are supported.
 Begin a bisect session.
 
 ```bash
-mediagit bisect start [<BAD>] [<GOOD>]
+takewhale bisect start [<BAD>] [<GOOD>]
 ```
 
 - `BAD` — Known-broken commit (default: `HEAD`)
@@ -43,7 +43,7 @@ mediagit bisect start [<BAD>] [<GOOD>]
 Mark the current (or specified) commit as working.
 
 ```bash
-mediagit bisect good [<COMMIT>]
+takewhale bisect good [<COMMIT>]
 ```
 
 ### `bad`
@@ -51,7 +51,7 @@ mediagit bisect good [<COMMIT>]
 Mark the current (or specified) commit as broken.
 
 ```bash
-mediagit bisect bad [<COMMIT>]
+takewhale bisect bad [<COMMIT>]
 ```
 
 ### `skip`
@@ -59,7 +59,7 @@ mediagit bisect bad [<COMMIT>]
 Skip a commit that cannot be tested (e.g., does not compile).
 
 ```bash
-mediagit bisect skip [<COMMIT>]
+takewhale bisect skip [<COMMIT>]
 ```
 
 ### `reset`
@@ -67,7 +67,7 @@ mediagit bisect skip [<COMMIT>]
 End the bisect session and return to the original branch.
 
 ```bash
-mediagit bisect reset [<COMMIT>]
+takewhale bisect reset [<COMMIT>]
 ```
 
 Refuses, naming the files, when you edited a tracked file (undo the edits or copy them elsewhere, then `bisect reset`). Removes files that only existed in a tested version and keeps your untracked files.
@@ -77,7 +77,7 @@ Refuses, naming the files, when you edited a tracked file (undo the edits or cop
 Show the bisect session log (good/bad/skip decisions made so far).
 
 ```bash
-mediagit bisect log
+takewhale bisect log
 ```
 
 ### `replay`
@@ -85,7 +85,7 @@ mediagit bisect log
 Replay a bisect session from a log file.
 
 ```bash
-mediagit bisect replay <LOGFILE>
+takewhale bisect replay <LOGFILE>
 ```
 
 ## Examples
@@ -94,17 +94,17 @@ mediagit bisect replay <LOGFILE>
 
 ```bash
 # Start: HEAD is broken, commit from 2 weeks ago was good
-$ mediagit bisect start
-$ mediagit bisect bad HEAD
-$ mediagit bisect good abc1234
+$ takewhale bisect start
+$ takewhale bisect bad HEAD
+$ takewhale bisect good abc1234
 
 Bisecting: 7 revisions left to test (about 3 steps)
 [def5678] Add dynamic lighting rig
 
 # Test the checked-out commit, then mark it:
-$ mediagit bisect good   # if this revision works
+$ takewhale bisect good   # if this revision works
 # or:
-$ mediagit bisect bad    # if this revision is broken
+$ takewhale bisect bad    # if this revision is broken
 
 Bisecting: 3 revisions left (about 2 steps)
 ...
@@ -115,20 +115,20 @@ abc1234 is the first bad commit
 ### Start with explicit commits
 
 ```bash
-$ mediagit bisect start HEAD~5 HEAD~20
+$ takewhale bisect start HEAD~5 HEAD~20
 # HEAD~5 is bad, HEAD~20 is good
 ```
 
 ### Skip untestable commits
 
 ```bash
-$ mediagit bisect skip
+$ takewhale bisect skip
 ```
 
 ### View decisions so far
 
 ```bash
-$ mediagit bisect log
+$ takewhale bisect log
 good: abc1234 (Initial asset set)
 bad:  def5678 (Reprocess render outputs)
 skip: ghi9012 (Corrupt file, untestable)
@@ -138,22 +138,22 @@ bad:  jkl3456 (Add V2 textures)
 ### Save and replay a bisect session
 
 ```bash
-$ mediagit bisect log > bisect.log
+$ takewhale bisect log > bisect.log
 # Later:
-$ mediagit bisect replay bisect.log
+$ takewhale bisect replay bisect.log
 ```
 
 ### End the session
 
 ```bash
-$ mediagit bisect reset
+$ takewhale bisect reset
 Returned to branch 'main'
 ```
 
 ## Session State
 
-Bisect state is stored in a single file, `.mediagit/BISECT_STATE`, written as
-pretty-printed JSON. `mediagit bisect reset` deletes it.
+Bisect state is stored in a single file, `.takewhale/BISECT_STATE`, written as
+pretty-printed JSON. `takewhale bisect reset` deletes it.
 
 ## Exit Status
 
@@ -180,6 +180,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit log](./log.md) - Browse commit history
-- [mediagit reflog](./reflog.md) - Track HEAD movements during bisect
-- [mediagit revert](./revert.md) - Undo the identified bad commit
+- [takewhale log](./log.md) - Browse commit history
+- [takewhale reflog](./reflog.md) - Track HEAD movements during bisect
+- [takewhale revert](./revert.md) - Undo the identified bad commit

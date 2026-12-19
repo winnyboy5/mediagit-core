@@ -68,7 +68,7 @@ const PATHS = [
 <template>
   <main class="kit">
     <header class="top">
-      <span class="brand"><img :src="logo16" alt="" width="32" height="32" />MediaGit</span>
+      <span class="brand"><img :src="logo16" alt="" width="32" height="32" />Takewhale</span>
       <h1>Component kit</h1>
       <div class="toggles">
         <SegmentedControl
@@ -94,7 +94,7 @@ const PATHS = [
     <section data-section="brand">
       <h2>Brand and type</h2>
       <div class="panel row-wrap">
-        <img :src="logo" alt="MediaGit mark" width="64" height="64" />
+        <img :src="logo" alt="Takewhale mark" width="64" height="64" />
         <img :src="logo16" alt="" width="16" height="16" />
         <img :src="logo16" alt="" width="32" height="32" />
         <Wordmark :height="32" />
@@ -188,7 +188,7 @@ const PATHS = [
     <section data-section="overlays">
       <h2>Overlays and toast</h2>
       <div class="panel row-wrap">
-        <Dialog v-model:open="dlg" title="Clone repository" description="Copy a MediaGit repository to this computer.">
+        <Dialog v-model:open="dlg" title="Clone repository" description="Copy a Takewhale repository to this computer.">
           <template #trigger><Button>Open dialog</Button></template>
           <TextField label="Remote URL" placeholder="https://studio.example/repo" />
           <template #footer>

@@ -1,6 +1,6 @@
 # Content-Addressable Storage
 
-Content-Addressable Storage (CAS) is the foundation of MediaGit's deduplication and integrity verification.
+Content-Addressable Storage (CAS) is the foundation of Takewhale's deduplication and integrity verification.
 
 ## Concept
 
@@ -10,7 +10,7 @@ In CAS, data is retrieved by its content (hash) rather than by name or location:
 
 ## BLAKE3 Hashing
 
-MediaGit uses **BLAKE3** as the content hash for every object (blobs, trees, commits, chunks). The digest is 32 bytes (64 hex characters) and is computed through a single entry point in `hash.rs`:
+Takewhale uses **BLAKE3** as the content hash for every object (blobs, trees, commits, chunks). The digest is 32 bytes (64 hex characters) and is computed through a single entry point in `hash.rs`:
 ```rust
 use blake3::Hasher;
 
@@ -60,10 +60,10 @@ Abbreviated to 7-12 characters (Git-style):
 5891b5b  // Unique prefix
 ```
 
-MediaGit accepts short OIDs if unambiguous:
+Takewhale accepts short OIDs if unambiguous:
 ```bash
-mediagit show 5891b5b
-mediagit show 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
+takewhale show 5891b5b
+takewhale show 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03
 ```
 
 ## Storage Layout

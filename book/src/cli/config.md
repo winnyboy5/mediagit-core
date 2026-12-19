@@ -1,21 +1,21 @@
-# mediagit config
+# takewhale config
 
 Get and set repository configuration.
 
 ## Synopsis
 
 ```bash
-mediagit config get <KEY>
-mediagit config set <KEY> [VALUE]
-mediagit config unset <KEY>
-mediagit config list
-mediagit config schema
+takewhale config get <KEY>
+takewhale config set <KEY> [VALUE]
+takewhale config unset <KEY>
+takewhale config list
+takewhale config schema
 ```
 
 ## Description
 
 `config` reads and writes the settings stored in the current repository's
-`.mediagit/config.toml`. It is deliberately **not** a general TOML editor: it
+`.takewhale/config.toml`. It is deliberately **not** a general TOML editor: it
 accepts a closed set of keys and rejects anything else.
 
 That refusal is the point. Silently accepting a mistyped key such as
@@ -29,7 +29,7 @@ the new value is checked against the real configuration before anything is
 written, and the file is replaced atomically. All keys are optional; unset keys
 fall back to the built-in defaults.
 
-Run `mediagit config schema` to see every key with its type, default,
+Run `takewhale config schema` to see every key with its type, default,
 description, allowed range and whether it is a secret. The desktop app builds
 its Settings page from the same list.
 
@@ -63,15 +63,15 @@ refuse with `author_missing` rather than recording an empty or guessed identity.
 ### User-wide identity
 
 Add `--global` to `config set`, `get`, `list` or `unset` to use your user-wide
-file, `~/.mediagitconfig` (home is `HOME`, then `USERPROFILE`). `--global`
+file, `~/.takewhaleconfig` (home is `HOME`, then `USERPROFILE`). `--global`
 accepts only `author.name` and `author.email`; any other key is refused.
 
 ```bash
-mediagit config set author.name "Your Name" --global
-mediagit config set author.email you@example.com --global
+takewhale config set author.name "Your Name" --global
+takewhale config set author.email you@example.com --global
 ```
 
-Precedence: `--author` flag, then `MEDIAGIT_AUTHOR_NAME` / `MEDIAGIT_AUTHOR_EMAIL`,
+Precedence: an author given on the command line, then `TAKEWHALE_AUTHOR_NAME` / `TAKEWHALE_AUTHOR_EMAIL`,
 then the repository's config, then the user-wide config.
 
 Storage identity (the backend type, bucket, base path and prefix) and the
@@ -92,7 +92,7 @@ prompted for it; from a program, add the global `--machine --secret-stdin` flags
 and write the value as one line on standard input:
 
 ```bash
-echo "the-secret" | mediagit --machine --secret-stdin config set storage.secret_access_key
+echo "the-secret" | takewhale --machine --secret-stdin config set storage.secret_access_key
 ```
 
 Under `--machine`, passing a secret as an argument is refused with
@@ -128,27 +128,27 @@ adding the remote with a token (see [remote](./remote.md)), which keeps it in th
 ### Set the identity commits are recorded under
 
 ```bash
-mediagit config set author.name "Your Name"
-mediagit config set author.email you@example.com
+takewhale config set author.name "Your Name"
+takewhale config set author.email you@example.com
 ```
 
 ### Read one value, or list everything settable
 
 ```bash
-mediagit config get author.email
-mediagit config list
+takewhale config get author.email
+takewhale config list
 ```
 
 ### See every key, its type and its default
 
 ```bash
-mediagit config schema
+takewhale config schema
 ```
 
 ### Remove a setting, restoring the default
 
 ```bash
-mediagit config unset performance.upload_concurrency
+takewhale config unset performance.upload_concurrency
 ```
 
 ## See also

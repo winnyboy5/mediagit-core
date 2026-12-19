@@ -111,7 +111,7 @@ export interface LocalServerStatus {
   lan: boolean
 }
 
-/** The "add mediagit to PATH" command for the dmg and AppImage (path_install.rs). `none`: nothing to offer. */
+/** The "add takewhale to PATH" command for the dmg and AppImage (path_install.rs). `none`: nothing to offer. */
 export interface PathStatus {
   kind: 'none' | 'macos' | 'appimage'
   state: 'missing' | 'linked' | 'update' | 'broken' | 'blocked'

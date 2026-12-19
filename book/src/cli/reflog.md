@@ -1,14 +1,14 @@
-# mediagit reflog
+# takewhale reflog
 
 Show the history of HEAD and branch movements.
 
 ## Synopsis
 
 ```bash
-mediagit reflog [OPTIONS] [REF]
-mediagit reflog show [REF] [-n <COUNT>] [--all]
-mediagit reflog expire [REF] [--keep <N>] [--yes]
-mediagit reflog delete <REFERENCE> [--yes]
+takewhale reflog [OPTIONS] [REF]
+takewhale reflog show [REF] [-n <COUNT>] [--all]
+takewhale reflog expire [REF] [--keep <N>] [--yes]
+takewhale reflog delete <REFERENCE> [--yes]
 ```
 
 ## Description
@@ -54,7 +54,7 @@ required under `--machine`.
 ### View HEAD reflog
 
 ```bash
-$ mediagit reflog
+$ takewhale reflog
 HEAD@{0}  abc1234  reset:      moving to HEAD~1
 HEAD@{1}  def5678  commit:     Add hero texture v3
 HEAD@{2}  ghi9012  cherry-pick: Pick lighting fix
@@ -65,13 +65,13 @@ HEAD@{4}  mno7890  checkout:   switching from main to feature/audio
 ### Limit to recent entries
 
 ```bash
-$ mediagit reflog --count 5
+$ takewhale reflog --count 5
 ```
 
 ### View reflog for a branch
 
 ```bash
-$ mediagit reflog main
+$ takewhale reflog main
 main@{0}  abc1234  reset:  moving to HEAD~1
 main@{1}  def5678  commit: Add hero texture v3
 ```
@@ -80,15 +80,15 @@ main@{1}  def5678  commit: Add hero texture v3
 
 ```bash
 # Accidentally reset too far back
-$ mediagit reset --hard HEAD~5
+$ takewhale reset --hard HEAD~5
 
 # Find the lost commit in the reflog
-$ mediagit reflog --count 10
+$ takewhale reflog --count 10
 HEAD@{0}  oldoid   reset: moving to HEAD~5
 HEAD@{1}  abc1234  commit: Add final render pass (THIS IS WHAT WE WANT)
 
 # Restore
-$ mediagit reset --hard HEAD@{1}
+$ takewhale reset --hard HEAD@{1}
 HEAD is now at abc1234 Add final render pass
 ```
 
@@ -96,12 +96,12 @@ HEAD is now at abc1234 Add final render pass
 
 ```bash
 # View reflog to find the last commit on the deleted branch
-$ mediagit reflog
+$ takewhale reflog
 ...
 HEAD@{3}  abc1234  checkout: moving from feature/vfx to main
 
 # Recreate the branch at that commit
-$ mediagit branch create feature/vfx abc1234
+$ takewhale branch create feature/vfx abc1234
 ```
 
 ## When Reflog Entries Are Created
@@ -142,6 +142,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit reset](./reset.md) - Reset branch (use reflog to recover)
-- [mediagit log](./log.md) - Show commit history
-- [mediagit branch](./branch.md) - Manage branches
+- [takewhale reset](./reset.md) - Reset branch (use reflog to recover)
+- [takewhale log](./log.md) - Show commit history
+- [takewhale branch](./branch.md) - Manage branches

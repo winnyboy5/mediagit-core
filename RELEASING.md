@@ -1,10 +1,10 @@
 # Release Process
 
-This document describes the release process for MediaGit.
+This document describes the release process for Takewhale.
 
 ## Overview
 
-MediaGit uses an automated release process powered by GitHub Actions. Releases are triggered by pushing git tags and automatically:
+Takewhale uses an automated release process powered by GitHub Actions. Releases are triggered by pushing git tags and automatically:
 
 1. Build binaries for 5 platforms (Linux x86_64/ARM64, macOS x86_64/ARM64,
    Windows x86_64 — no Windows ARM64 target yet, see FUTURE_TODOS.md)
@@ -69,7 +69,7 @@ git push origin v0.3.0-rc.5
 
 ### 4. Monitor Release Workflow
 
-1. Go to [GitHub Actions](https://github.com/winnyboy5/mediagit-core/actions)
+1. Go to [GitHub Actions](https://github.com/winnyboy5/takewhale-core/actions)
 2. Watch the "Release" workflow run
 3. Verify all jobs complete successfully:
    - plan
@@ -89,14 +89,14 @@ After the workflow completes:
 - [ ] Test installation scripts:
   ```bash
   # Unix/macOS
-  curl -fsSL https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.sh | sh
 
   # Windows PowerShell
-  iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/mediagit-core/main/install.ps1 | iex
+  iwr -UseBasicParsing https://raw.githubusercontent.com/winnyboy5/takewhale-core/main/install.ps1 | iex
   ```
 - [ ] Test Docker image:
   ```bash
-  docker run --rm ghcr.io/winnyboy5/mediagit-core:0.8.0-rc.1 --version
+  docker run --rm ghcr.io/winnyboy5/takewhale-core:0.8.0-rc.1 --version
   ```
 
 ### 6. Post-Release Tasks
@@ -105,7 +105,7 @@ After the workflow completes:
 - [ ] Update documentation website
 - [ ] Monitor for issues
 - [ ] Check the `homebrew` job updated `winnyboy5/homebrew-tap`, then
-      `brew install winnyboy5/tap/mediagit && mediagit --version`
+      `brew install winnyboy5/tap/takewhale && takewhale --version`
 
 ## Desktop App Releases
 
@@ -117,7 +117,7 @@ GitHub release. Run the workflow manually (`workflow_dispatch`) to build the
 bundles as artifacts without publishing.
 
 ```bash
-git tag -a desktop-v0.8.0 -m "MediaGit Desktop 0.8.0"
+git tag -a desktop-v0.8.0 -m "Takewhale Desktop 0.8.0"
 git push origin desktop-v0.8.0
 ```
 
@@ -127,12 +127,12 @@ SmartScreen shows "Windows protected your PC" (More info, then Run anyway),
 macOS Gatekeeper refuses the dmg until the user opens it from the right-click
 menu or allows it under System Settings, Privacy & Security, and the Linux
 AppImage must be marked executable first. Each bundle contains the matching
-`mediagit` and `mediagit-server` programs; none is downloaded or looked up on
+`takewhale` and `takewhale-server` programs; none is downloaded or looked up on
 `PATH` at run time.
 
 ## Versioning
 
-MediaGit follows [Semantic Versioning](https://semver.org/):
+Takewhale follows [Semantic Versioning](https://semver.org/):
 
 - **MAJOR**: Incompatible API changes
 - **MINOR**: New functionality (backwards compatible)
@@ -208,21 +208,21 @@ If automated release fails completely:
 4. Upload artifacts
 5. Publish to crates.io manually:
    ```bash
-   cargo publish -p mediagit-cli
+   cargo publish -p takewhale-cli
    ```
 
 ## Homebrew Tap
 
-Homebrew core only accepts OSI-licensed software, so MediaGit (BSL 1.1) ships
+Homebrew core only accepts OSI-licensed software, so Takewhale (BSL 1.1) ships
 through its own tap, `winnyboy5/homebrew-tap`. Users install with:
 
 ```bash
-brew install winnyboy5/tap/mediagit
+brew install winnyboy5/tap/takewhale
 ```
 
-`packaging/homebrew/mediagit.rb` is a template. On every `v*` tag the
+`packaging/homebrew/takewhale.rb` is a template. On every `v*` tag the
 `homebrew` job in `release.yml` fills in the version and the four macOS/Linux
-checksums from the release's `.sha256` files and pushes `Formula/mediagit.rb`
+checksums from the release's `.sha256` files and pushes `Formula/takewhale.rb`
 to the tap. It needs the `HOMEBREW_TAP_TOKEN` secret (a token with write
 access to the tap repository only). Without the secret the job logs a notice
 and skips, and the release itself still succeeds.
@@ -245,5 +245,5 @@ pre-release forms are accepted; any other form fails the Windows build.
 ## Support
 
 For questions about the release process:
-- Open an issue: https://github.com/winnyboy5/mediagit-core/issues
-- Email: hello@mediagit.dev
+- Open an issue: https://github.com/winnyboy5/takewhale-core/issues
+- Email: hello@takewhale.com

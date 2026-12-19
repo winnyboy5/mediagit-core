@@ -3,14 +3,14 @@ import { dirname, join } from 'node:path'
 import { test, type Page } from '@playwright/test'
 import { CORPUS, WORK, launchApp, quitApp, waitFor } from './env'
 import { Recorder, closeTerm, workDir } from './rec'
-import { dialogText, flat, go, openRepo, rowMenu, sampleProgress, store, toWelcome, visibleErrors, type ProgressSample } from './gui'
+import { dialogText, dismissToasts, flat, go, openRepo, rowMenu, sampleProgress, store, toWelcome, visibleErrors, type ProgressSample } from './gui'
 import { copyCorpus, corpusHash, hashCompare, intCheck } from './integrity'
 import { startServer, type LocalServer } from './server'
 
 // G-01 (branch fix/gui-errors-sync): a: missing author identity, b: no origin -> Publish through the server picker,
 // c: a branch that exists only on the server, d: speed and time left in the Activity pill, e: several app-managed
 // local servers (chip per repo, Start prompt, removed server), f: every repo ends with fsck + verify + hash compare.
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 const ADMIN = { user: 'g01admin', email: 'g01admin@example.test', pass: 'Qa-Live!2026-g01' }
 const S1 = 'G01 One'
 const S2 = 'G01 Two'
@@ -71,14 +71,14 @@ async function token(base: string): Promise<string | undefined> {
 async function cloneTip(rec: Recorder, base: string, repoName: string, dir: string): Promise<{ tip: string; dir: string }> {
   rmSync(dir, { recursive: true, force: true })
   const t = await token(base)
-  const r = await rec.cli(WORK, ['clone', `${base}/${repoName}`, dir], { quietFrame: true, env: { ...NOKEY, MEDIAGIT_TOKEN: t ?? '' } })
+  const r = await rec.cli(WORK, ['clone', `${base}/${repoName}`, dir], { quietFrame: true, env: { ...NOKEY, TAKEWHALE_TOKEN: t ?? '' } })
   if (r.code !== 0) { rec.note(`clone of ${base}/${repoName} failed: ${flat(r.stdout + r.stderr).slice(-300)}`); return { tip: '', dir } }
   return { tip: (await kit(rec, dir).log())[0]?.oid ?? '', dir }
 }
 
 /** The GUI publish did not land: push the same branch with the CLI (same server, same token) so the rest of the case still runs. */
 async function twinPush(rec: Recorder, repo: string, base: string) {
-  const r = await rec.cli(repo, ['push', '-u', 'origin', 'main'], { quietFrame: true, env: { ...NOKEY, MEDIAGIT_TOKEN: (await token(base)) ?? '' } })
+  const r = await rec.cli(repo, ['push', '-u', 'origin', 'main'], { quietFrame: true, env: { ...NOKEY, TAKEWHALE_TOKEN: (await token(base)) ?? '' } })
   rec.note(`CLI twin push to ${base}: exit ${r.code} ${flat(r.stdout + r.stderr).slice(-400)}`)
 }
 
@@ -89,7 +89,7 @@ async function selectServer(page: Page, name: string) {
   await page.getByRole('option', { name, exact: true }).click(); await page.waitForTimeout(1200)
 }
 async function newServer(page: Page, name: string) {
-  await go(page, 'team/server'); await page.waitForTimeout(2000)
+  await go(page, 'team/server'); await page.waitForTimeout(2000); await dismissToasts(page)
   await page.getByRole('button', { name: /Add server/ }).click(); await page.waitForTimeout(300)
   await page.getByRole('menuitem', { name: /^New local server/ }).click()
   const dlg = page.getByRole('dialog', { name: 'New local server' })
@@ -149,15 +149,15 @@ async function dropServers(page: Page, rec: Recorder) {
 }
 
 test('G-01a Missing author: the identity form opens, the save then goes through', async () => {
-  // The app has to run without MEDIAGIT_AUTHOR_*: the harness sets them for every other case.
-  // The dialog stores the identity user-wide (~/.mediagitconfig, #128), so point the
+  // The app has to run without TAKEWHALE_AUTHOR_*: the harness sets them for every other case.
+  // The dialog stores the identity user-wide (~/.takewhaleconfig, #128), so point the
   // app at a throwaway home: the real user's home is never written.
   const home = join(WORK, 'G-01a-home')
   rmSync(home, { recursive: true, force: true }); mkdirSync(home, { recursive: true })
   await quitApp()
   // HOME only: the CLI reads HOME before USERPROFILE, and moving USERPROFILE
   // breaks the app's own log-folder lookup on Windows (plugin `log`: unknown path).
-  await launchApp({ HOME: home }, ['MEDIAGIT_AUTHOR_NAME', 'MEDIAGIT_AUTHOR_EMAIL'])
+  await launchApp({ HOME: home }, ['TAKEWHALE_AUTHOR_NAME', 'TAKEWHALE_AUTHOR_EMAIL'])
   const rec = await Recorder.start('G-01a', 'author-missing', { gui: true })
   const page = rec.page!
   const k = kit(rec, workDir('G-01a'))
@@ -165,7 +165,7 @@ test('G-01a Missing author: the identity form opens, the save then goes through'
     await k.init(); k.put('art/banner.ai', { from: banner(1) })
     const NAME = 'Ada QA'
     const MAIL = 'ada.qa@example.test'
-    const cfg0 = readFileSync(join(k.repo, '.mediagit', 'config.toml'), 'utf8')
+    const cfg0 = readFileSync(join(k.repo, '.takewhale', 'config.toml'), 'utf8')
     rec.check(!/\[author\]/.test(cfg0) || !/name\s*=/.test(cfg0.slice(cfg0.indexOf('[author]'))), 'the new repository has no author in its config', cfg0.slice(0, 200))
     await rec.step('Open Changes, include the file, type a message, Save version', async () => {
       await open(page, k.repo, 'files/changes')
@@ -199,10 +199,10 @@ test('G-01a Missing author: the identity form opens, the save then goes through'
     await page.waitForTimeout(1500)
     const commits = await k.log()
     rec.check(commits.length === 1 && commits[0]!.summary.includes('First version'), 'the save was retried by itself and one version exists', JSON.stringify(commits.map((c) => c.summary)))
-    const userCfg = join(home, '.mediagitconfig')
+    const userCfg = join(home, '.takewhaleconfig')
     const cfg = existsSync(userCfg) ? readFileSync(userCfg, 'utf8') : ''
     rec.check(cfg.includes(NAME) && cfg.includes(MAIL), 'name and email are in the user-wide config', flat(cfg).slice(0, 300))
-    const repoCfg = readFileSync(join(k.repo, '.mediagit', 'config.toml'), 'utf8')
+    const repoCfg = readFileSync(join(k.repo, '.takewhale', 'config.toml'), 'utf8')
     rec.check(!repoCfg.includes(MAIL), 'the repository config is left alone', flat(repoCfg).slice(0, 300))
     rec.note(`after the retry: ${await alerts(page)}`)
     await settle(page)
@@ -386,7 +386,7 @@ test('G-01e Two app-managed local servers: chip per repository, Start prompt, re
     await a.cli('remote', 'add', 'origin', `${base(S1)}/${nameA}`)
     await b.cli('remote', 'add', 'origin', `${base(S2)}/${nameB}`)
     // Make sure the Start prompt is asked (the choice "without asking" is kept in the browser storage and read at load).
-    await page.evaluate(() => localStorage.setItem('mg.autoStartLocal', 'false'))
+    await page.evaluate(() => localStorage.setItem('tw.autoStartLocal', 'false'))
 
     await rec.step('Open A: chip names server 1; publish it', async () => { await open(page, a.repo, 'branches/sync'); await chipIs(page, /G01 One/) })
     rec.check(/G01 One/.test(await chipText(page)) && !/G01 Two/.test(await chipText(page)), `repo A: the chip says ${S1}`, await chipText(page))

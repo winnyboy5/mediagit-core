@@ -7,7 +7,7 @@ import { openSection } from './nav'
 // Output: ui/.impeccable/review/w3-<view>-<state>-<w>-<theme>.png. Every state is its own test (fresh page).
 test.skip(!process.env.SHOTS, 'screenshots only on demand')
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const SIZES = [
   { w: 1440, h: 900 },
   { w: 1024, h: 700 },

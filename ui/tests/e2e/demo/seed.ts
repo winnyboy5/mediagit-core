@@ -10,11 +10,11 @@ export function cli(cwd: string, args: string[]): string {
   return execFileSync(CLI, args, { cwd, env: { ...process.env, ...CLI_ENV }, encoding: 'utf8', windowsHide: true })
 }
 
-const PROJECTS = process.env.MG_DEMO_PROJECTS ?? 'D:\\Studio'
+const PROJECTS = process.env.TW_DEMO_PROJECTS ?? 'D:\\Studio'
 
 /** A fresh, empty project folder PROJECTS\name (shown on screen, so keep it short). Wipes only that folder. */
 export function folder(name: string): string {
-  if (!/^[A-Za-z0-9._ -]+$/.test(name) || name === '.' || name === '..' || /mediagit/i.test(name)) throw new Error(`bad project folder name: ${name}`)
+  if (!/^[A-Za-z0-9._ -]+$/.test(name) || name === '.' || name === '..' || /takewhale/i.test(name)) throw new Error(`bad project folder name: ${name}`)
   const d = resolve(PROJECTS, name)
   if (resolve(d, '..').toLowerCase() !== resolve(PROJECTS).toLowerCase()) throw new Error(`refusing to wipe outside ${PROJECTS}: ${d}`)
   rmSync(d, { recursive: true, force: true })
@@ -22,7 +22,7 @@ export function folder(name: string): string {
   return d
 }
 
-/** Copy fixtures from test-files/ (MG_QA_TESTFILES) into `dir`. */
+/** Copy fixtures from test-files/ (TW_QA_TESTFILES) into `dir`. */
 export function copyMedia(dir: string, ...names: string[]) {
   for (const n of names) copyFileSync(join(CORPUS, n), join(dir, n))
 }

@@ -91,7 +91,7 @@ function add() {
     addOpen.value = false
     address.value = ''
     addError.value = undefined
-  } else addError.value = 'Use an http(s) address like https://mediagit.studio.example'
+  } else addError.value = 'Use an http(s) address like https://takewhale.studio.example'
 }
 </script>
 
@@ -133,9 +133,9 @@ function add() {
     <AddFolderDialog v-model:open="folderOpen" :folder="folder" />
     <FindServersDialog v-model:open="findOpen" />
 
-    <Dialog v-model:open="addOpen" title="Add a server" description="Another MediaGit server you can manage, like your studio's.">
+    <Dialog v-model:open="addOpen" title="Add a server" description="Another Takewhale server you can manage, like your studio's.">
       <form id="add-server" class="form" autocomplete="off" @submit.prevent="add">
-        <TextField v-model="address" label="Server address" placeholder="https://mediagit.studio.example" :error="addError" />
+        <TextField v-model="address" label="Server address" placeholder="https://takewhale.studio.example" :error="addError" />
         <Checkbox v-model="addDefault" label="Use as default server" />
       </form>
       <template #footer>

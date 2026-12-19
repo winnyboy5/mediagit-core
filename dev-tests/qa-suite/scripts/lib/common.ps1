@@ -14,8 +14,8 @@ $ErrorActionPreference = "Continue"
 # Set here rather than per script: ten phases commit, and the four that already
 # set it locally were the only reason this was not caught sooner. A phase that
 # deliberately tests the refusal (12_safety SAFE11) clears these explicitly.
-if (-not $env:MEDIAGIT_AUTHOR_NAME)  { $env:MEDIAGIT_AUTHOR_NAME  = "QA-Suite" }
-if (-not $env:MEDIAGIT_AUTHOR_EMAIL) { $env:MEDIAGIT_AUTHOR_EMAIL = "qa-suite@mediagit.local" }
+if (-not $env:TAKEWHALE_AUTHOR_NAME)  { $env:TAKEWHALE_AUTHOR_NAME  = "QA-Suite" }
+if (-not $env:TAKEWHALE_AUTHOR_EMAIL) { $env:TAKEWHALE_AUTHOR_EMAIL = "qa-suite@takewhale.local" }
 
 # A campaign appends to a handful of shared log/TSV files thousands of times over many
 # hours; a scanner/indexer briefly opening one for a read is enough to win the race and
@@ -157,9 +157,9 @@ function Write-QaRow([string]$Path, [string[]]$Header, [object[]]$Values) {
 # Exception detail shared by every catch that logs a harness fault: type, message, inner
 # exception, flattened AggregateException, exception ToString(), and PS stack trace.
 # `"$_"` alone is MESSAGE ONLY - no type, no inner exception, no stack - which is exactly
-# why "Stream was not readable" was recorded three times (Invoke-MG's own catch, below)
+# why "Stream was not readable" was recorded three times (Invoke-TW's own catch, below)
 # and diagnosed zero times, and then recorded a fourth time by 10_scale.ps1's drill-level
-# catches with only "$_" too. This is the one place that logic lives now; Invoke-MG and
+# catches with only "$_" too. This is the one place that logic lives now; Invoke-TW and
 # Write-QaFault (below) both call it instead of re-deriving it.
 # Returns @{ ExType; Lines } - Lines is the ordered detail block, empty entries dropped.
 function Get-QaExceptionDetail($ErrorRecord) {
@@ -186,8 +186,8 @@ function Get-QaExceptionDetail($ErrorRecord) {
   }
 }
 
-# For catches OUTSIDE Invoke-MG (a drill body's own try/catch, not the subprocess wrapper):
-# logs the same class of detail Invoke-MG's catch captures to the same collated
+# For catches OUTSIDE Invoke-TW (a drill body's own try/catch, not the subprocess wrapper):
+# logs the same class of detail Invoke-TW's catch captures to the same collated
 # logs\harness-faults.log, so 09_report's campaign-no-harness-faults gate sees it too.
 # $Context identifies the call site (e.g. "S2-churn-minio") since every source appends to
 # one file. Returns a short one-line summary for a TSV cell - the long form goes to the log,
@@ -200,11 +200,11 @@ function Write-QaFault([string]$Context, $ErrorRecord) {
   return "$($xd.ExType): $ErrorRecord (see harness-faults.log)"
 }
 
-# Run mediagit against a repo. Returns @{Exit; Sec; Out} - Out is combined stdout+stderr text.
+# Run takewhale against a repo. Returns @{Exit; Sec; Out} - Out is combined stdout+stderr text.
 # Full output also appended to $QA.Logs\<Phase>-cmds.log for post-hoc digging.
 # Enforces $TimeoutSec: on timeout, kills process tree and returns exit 124.
 # -StdIn: lines fed to the child's stdin in order (one dialoguer Input/Password
-# prompt per line), for driving interactive commands like `mediagit auth login`
+# prompt per line), for driving interactive commands like `takewhale auth login`
 # non-interactively. Omit (default) for every existing non-interactive call.
 # @("") still redirects (one empty line): the child must never inherit the
 # launcher's console, or a hidden-console launch reaches a real prompt.
@@ -213,14 +213,14 @@ function Write-QaFault([string]$Context, $ErrorRecord) {
 # a throughput knob - but finite, which is the whole point.
 $script:QaDrainTimeoutMs = 30000
 
-function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [int]$TimeoutSec = 600, [string[]]$StdIn = $null) {
+function Invoke-TW([string]$Repo, [string[]]$TwArgs, [string]$Phase = "misc", [int]$TimeoutSec = 600, [string[]]$StdIn = $null) {
   $sw = [Diagnostics.Stopwatch]::StartNew()
-  $allArgs = if ($Repo) { @("-C", $Repo) + $MgArgs } else { $MgArgs }
+  $allArgs = if ($Repo) { @("-C", $Repo) + $TwArgs } else { $TwArgs }
   # Quote each arg (A6 tests spaces/unicode paths); escape embedded quotes.
   $argLine = ($allArgs | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join " "
 
   $proc = New-Object System.Diagnostics.Process
-  $proc.StartInfo.FileName = $QA.MG
+  $proc.StartInfo.FileName = $QA.TW
   $proc.StartInfo.Arguments = $argLine
   $proc.StartInfo.UseShellExecute = $false
   $proc.StartInfo.RedirectStandardOutput = $true
@@ -232,7 +232,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   # StandardError) is IDisposable, and letting $proc fall out of scope only makes
   # it GC-eligible - the handles are not freed until the finalizer runs. Disposing
   # deterministically is correct practice regardless, and measurably reduces
-  # handle churn: 400 spawns of mediagit.exe grew this host's handle count by
+  # handle churn: 400 spawns of takewhale.exe grew this host's handle count by
   # +367 without Dispose vs +47 with it (measured 2026-08-04).
   #
   # HONEST SCOPE - this is hygiene, NOT a proven cure. It was added while
@@ -293,7 +293,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
     # campaign pays nothing.
     $stage = "wait"
     $script:QaSnapPending = $null
-    $stallSnapSec = [int](_Env "MG_QA_STALL_SNAPSHOT_SEC" "240")
+    $stallSnapSec = [int](_Env "TW_QA_STALL_SNAPSHOT_SEC" "240")
     $snapped = $false
     $waitedMs = 0
     $sliceMs = 5000
@@ -303,7 +303,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
       if (-not $snapped -and -not $proc.HasExited -and $waitedMs -ge ($stallSnapSec * 1000)) {
         $snapped = $true
         try {
-          Write-QaLog $Phase "STALL-SNAPSHOT after $([int]($waitedMs/1000))s: $($QA.MG) $argLine"
+          Write-QaLog $Phase "STALL-SNAPSHOT after $([int]($waitedMs/1000))s: $($QA.TW) $argLine"
           $c1 = $proc.TotalProcessorTime.TotalSeconds
           $conns = @(Get-NetTCPConnection -OwningProcess $proc.Id -EA SilentlyContinue)
           $byState = ($conns | Group-Object State | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join " "
@@ -329,7 +329,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
           # second reading separates them.
           #
           # Identified by the ports the client is actually connected to, not by
-          # process name: a campaign runs several mediagit-server instances at
+          # process name: a campaign runs several takewhale-server instances at
           # once and blaming the wrong one is worse than saying nothing.
           $srvCpu1 = $null
           $srvPids = @()
@@ -419,7 +419,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
       # not be terminated"), and PowerShell surfaces a native command's stderr as
       # an ErrorRecord that becomes TERMINATING under the `$ErrorActionPreference
       # = 'Stop'` that phase scripts set. On 20260817-gagate3 that turned a clean
-      # 3,600s stall in S2-churn into `exit=-1` with the whole `[INVOKE-MG-ERROR]`
+      # 3,600s stall in S2-churn into `exit=-1` with the whole `[INVOKE-TW-ERROR]`
       # block in place of the product's own output -- so a real product bug was
       # both mislabelled as ours AND stripped of the evidence needed to diagnose
       # it. Exactly the run where the output matters most.
@@ -455,7 +455,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
       # 28 minutes (reproduced standalone 2026-08-25): silo, restarted by the
       # drill, inherited the harness's stdout via `Start-Process
       # -RedirectStandardOutput` and pinned it. Proven by killing silo - the
-      # harness's own log file, still locked with every powershell and mediagit
+      # harness's own log file, still locked with every powershell and takewhale
       # process already dead, became deletable the instant silo died.
       #
       # The daemon side is fixed where it belongs (start detached, so nothing is
@@ -470,10 +470,10 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
       if ($drained) {
         $out = $outTask.Result + $errTask.Result
       } else {
-        $out = "[INVOKE-MG-DRAIN-TIMEOUT] child exited but its stdout/stderr pipe never reached EOF " +
+        $out = "[INVOKE-TW-DRAIN-TIMEOUT] child exited but its stdout/stderr pipe never reached EOF " +
                "within $([int]($script:QaDrainTimeoutMs / 1000))s. Some still-running process inherited " +
                "this child's handles - look for a daemon started with " +
-               "Start-Process -RedirectStandardOutput. Command: $($QA.MG) $argLine"
+               "Start-Process -RedirectStandardOutput. Command: $($QA.TW) $argLine"
       }
       $code = $proc.ExitCode
     }
@@ -511,11 +511,11 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
     try { $handles = "$([Diagnostics.Process]::GetCurrentProcess().HandleCount)" } catch {}
 
     $detail = (@(
-      "[INVOKE-MG-ERROR] stage=$stage type=$exType"
+      "[INVOKE-TW-ERROR] stage=$stage type=$exType"
     ) + $xd.Lines + @(
       "child: hasExited=$hasExited exitCode=$childExit elapsed=$([math]::Round($sw.Elapsed.TotalSeconds,2))s"
       "harness-process-handles: $handles"
-      "command: $($QA.MG) $argLine"
+      "command: $($QA.TW) $argLine"
     )) | Where-Object { $_ } | Out-String
 
     $out = $detail
@@ -531,7 +531,7 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   }
 
   $log = Join-Path $QA.Logs "$Phase-cmds.log"
-  Add-QaContentRetry $log ("### mediagit {0}  (repo={1} exit={2} sec={3:n1})" -f ($MgArgs -join " "), $Repo, $code, $sw.Elapsed.TotalSeconds)
+  Add-QaContentRetry $log ("### takewhale {0}  (repo={1} exit={2} sec={3:n1})" -f ($TwArgs -join " "), $Repo, $code, $sw.Elapsed.TotalSeconds)
   Add-QaContentRetry $log $out
 
   # Stall visibility. Most callers discard this result with `| Out-Null` (11
@@ -544,10 +544,10 @@ function Invoke-MG([string]$Repo, [string[]]$MgArgs, [string]$Phase = "misc", [i
   # 10_scale.ps1 on absolute-time gates encoding this machine's speed rather
   # than a defect. Enforcement stays per-drill where the payload size is known
   # (e.g. A4 in 07_abuse.ps1).
-  $stallWarnSec = [int](_Env "MG_QA_STALL_WARN_SEC" "600")
+  $stallWarnSec = [int](_Env "TW_QA_STALL_WARN_SEC" "600")
   if ($sw.Elapsed.TotalSeconds -ge $stallWarnSec) {
-    Write-QaLog $Phase ("SLOW: mediagit {0} took {1:n1}s (>= MG_QA_STALL_WARN_SEC={2}s, exit={3}) - possible stall" `
-      -f ($MgArgs -join " "), $sw.Elapsed.TotalSeconds, $stallWarnSec, $code)
+    Write-QaLog $Phase ("SLOW: takewhale {0} took {1:n1}s (>= TW_QA_STALL_WARN_SEC={2}s, exit={3}) - possible stall" `
+      -f ($TwArgs -join " "), $sw.Elapsed.TotalSeconds, $stallWarnSec, $code)
   }
 
   return @{ Exit = $code; Sec = [math]::Round($sw.Elapsed.TotalSeconds, 2); Out = $out }
@@ -564,7 +564,7 @@ function New-SandboxRepo([string]$Name, [string]$Phase = "misc") {
   $p = if ([System.IO.Path]::IsPathRooted($Name)) { $Name } else { Join-Path $QA.Work $Name }
   if (Test-Path $p) { Remove-Item -Recurse -Force $p }
   New-Item -ItemType Directory -Path $p -Force | Out-Null
-  $r = Invoke-MG $null @("init", $p) $Phase
+  $r = Invoke-TW $null @("init", $p) $Phase
   if ($r.Exit -ne 0) { throw "init failed for $p : $($r.Out)" }
   return $p
 }
@@ -573,7 +573,7 @@ function Get-QaHash([string]$Path) { (Get-FileHash -Algorithm SHA256 -Path $Path
 
 function Get-DirMB([string]$Path, [switch]$ExcludeOdb) {
   $f = Get-ChildItem $Path -Recurse -File -EA SilentlyContinue
-  if ($ExcludeOdb) { $f = $f | Where-Object { $_.FullName -notmatch '\\\.mediagit\\' } }
+  if ($ExcludeOdb) { $f = $f | Where-Object { $_.FullName -notmatch '\\\.takewhale\\' } }
   return [math]::Round((($f | Measure-Object Length -Sum).Sum) / 1MB, 2)
 }
 
@@ -594,7 +594,7 @@ function Select-TierFiles([string[]]$Paths) {
 #           anything. Distinct from False on purpose: a drill that failed to run is
 #           not evidence the product is broken, and folding it into False turns a
 #           harness bug into a false product-failure report (2026-08-04 postmortem,
-#           10_scale S2/S3/S4 - see Invoke-MG's catch in this file).
+#           10_scale S2/S3/S4 - see Invoke-TW's catch in this file).
 # Anything that is not recognisably one of these is False: an unset/garbled verdict
 # is a harness bug, and the safe reading of "we don't know" is "not proven".
 # ---------------------------------------------------------------------------
@@ -611,7 +611,7 @@ function Get-QaVerdict($Pass) {
 # backend. Those are the only skips that may leave an all-skip phase green - a skip
 # from missing credentials on a SELECTED backend, or from dead infrastructure, is a
 # phase that proved nothing.
-$QA_SKIP_NOT_SELECTED = "not selected (MG_QA_BACKENDS)"
+$QA_SKIP_NOT_SELECTED = "not selected (TW_QA_BACKENDS)"
 
 # Gate helper: record the verdict in the phase gate TSV; the exit code is Exit-QaPhase's job.
 function Write-QaGate([string]$Phase, [string]$Gate, $Pass, [string]$Detail = "") {
@@ -674,14 +674,14 @@ function Exit-QaPhase([string]$Phase, [bool]$ExtraFail = $false) {
   }
 }
 
-# Sorted "hash  relpath" lines for every non-.mediagit file: full-tree content parity.
+# Sorted "hash  relpath" lines for every non-.takewhale file: full-tree content parity.
 # Used wherever a clone/pull must be proven byte-identical to its source - Test-Path
 # on the destination proves only that a directory exists, never that it holds the
 # right bytes, and that is exactly the class of defect these drills exist to catch.
 function Get-QaTreeHashes([string]$Root) {
   $full = (Get-Item $Root).FullName
   Get-ChildItem $full -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -notmatch '\\\.mediagit\\' } |
+    Where-Object { $_.FullName -notmatch '\\\.takewhale\\' } |
     ForEach-Object { "{0}  {1}" -f (Get-QaHash $_.FullName), $_.FullName.Substring($full.Length + 1) } |
     Sort-Object
 }
@@ -689,7 +689,7 @@ function Get-QaTreeHashes([string]$Root) {
 # Resolve a repo's chunk-deltas directory, whatever its object namespace is.
 # Returns $null when the repo has no chunk-delta storage yet.
 function Get-QaChunkDeltaDir([string]$Repo) {
-  $objects = Join-Path $Repo ".mediagit\objects"
+  $objects = Join-Path $Repo ".takewhale\objects"
   if (-not (Test-Path $objects)) { return $null }
   $hit = Get-ChildItem $objects -Directory -EA SilentlyContinue | ForEach-Object {
     $c = Join-Path $_.FullName "chunk-deltas"
@@ -716,7 +716,7 @@ function Get-QaChunkDeltaDir([string]$Repo) {
 # Callers must branch on -1 explicitly.
 function Get-QaChainStats([string]$Repo) {
   $stats = @{ MaxDepth = -1; CycleCount = 0; ChainCount = 0 }
-  # Objects live under .mediagit\objects\<repo_namespace>\, and the namespace
+  # Objects live under .takewhale\objects\<repo_namespace>\, and the namespace
   # is the repo directory name - not a literal "repo". Discover it instead of
   # assuming, or this silently reports zero chains on every real repository.
   $deltaDir = Get-QaChunkDeltaDir $Repo
@@ -769,8 +769,8 @@ function Get-QaFreeDiskGB([string]$Path) {
   catch { return -1 }
 }
 
-# Run $Action while sampling memory of the mediagit process(es) in a background job
-# (Invoke-MG blocks, so in-process sampling can't observe it).
+# Run $Action while sampling memory of the takewhale process(es) in a background job
+# (Invoke-TW blocks, so in-process sampling can't observe it).
 #
 # Samples PeakWorkingSet64, not just WorkingSet64: PeakWorkingSet64 is the kernel's
 # own high-water mark over the process lifetime, so a spike between two polls is still
@@ -805,8 +805,8 @@ function Measure-PeakRSS {
     "time`tpid`tname`tws_mb`tpeak_ws_mb`tprivate_mb" | Set-Content $tsv -Encoding Ascii
     $cWs = 0L; $sWs = 0L; $cPriv = 0L; $sPriv = 0L
     while (-not (Test-Path $sf)) {
-      foreach ($p in (Get-Process -Name "mediagit", "mediagit-server" -ErrorAction SilentlyContinue)) {
-        $isServer = ($p.ProcessName -eq "mediagit-server")
+      foreach ($p in (Get-Process -Name "takewhale", "takewhale-server" -ErrorAction SilentlyContinue)) {
+        $isServer = ($p.ProcessName -eq "takewhale-server")
         # PeakWorkingSet64 is monotonic per process; max across processes of a kind.
         if ($isServer) {
           if ($p.PeakWorkingSet64 -gt $sWs) { $sWs = $p.PeakWorkingSet64 }
@@ -867,9 +867,9 @@ function Measure-PeakRSS {
 # so every phase's own servers are covered without each one restating the pattern.
 #
 # Deletes inside work/ ONLY - logs/, reports/ and fixtures-synthetic/ are never touched
-# from here, and MG_QA_KEEP_SCRATCH=1 preserves everything for triage.
+# from here, and TW_QA_KEEP_SCRATCH=1 preserves everything for triage.
 function Invoke-QaTeardown([string]$Phase, [string[]]$Patterns) {
-  if ($QA.KeepScratch) { Write-QaLog $Phase "MG_QA_KEEP_SCRATCH=1 - scratch preserved under $($QA.Work)"; return }
+  if ($QA.KeepScratch) { Write-QaLog $Phase "TW_QA_KEEP_SCRATCH=1 - scratch preserved under $($QA.Work)"; return }
   if (-not (Test-Path $QA.Work)) { return }
   $all = @($Patterns) + @("server-*-$Phase-*")
   $before = Get-DirMB $QA.Work
@@ -1038,18 +1038,18 @@ function Test-QaBackendAttests([string]$Backend) {
 }
 
 # gc with the prune grace window and the reflog roots switched OFF
-# (MEDIAGIT_GC_GRACE_SECS=0, MEDIAGIT_GC_REFLOG_HORIZON_DAYS=0). With the defaults every
+# (TAKEWHALE_GC_GRACE_SECS=0, TAKEWHALE_GC_REFLOG_HORIZON_DAYS=0). With the defaults every
 # object is under the one-hour grace and gc deletes nothing, so a gc that loses data
 # would pass: a gate built on default gc cannot fail.
 function Invoke-QaGcHarsh([string]$Repo, [string]$Phase, [string[]]$GcArgs = @("-y")) {
-  $savedG = $env:MEDIAGIT_GC_GRACE_SECS
-  $savedR = $env:MEDIAGIT_GC_REFLOG_HORIZON_DAYS
+  $savedG = $env:TAKEWHALE_GC_GRACE_SECS
+  $savedR = $env:TAKEWHALE_GC_REFLOG_HORIZON_DAYS
   try {
-    $env:MEDIAGIT_GC_GRACE_SECS = "0"
-    $env:MEDIAGIT_GC_REFLOG_HORIZON_DAYS = "0"
-    return (Invoke-MG $Repo (@("gc") + $GcArgs) $Phase -TimeoutSec 3600)
+    $env:TAKEWHALE_GC_GRACE_SECS = "0"
+    $env:TAKEWHALE_GC_REFLOG_HORIZON_DAYS = "0"
+    return (Invoke-TW $Repo (@("gc") + $GcArgs) $Phase -TimeoutSec 3600)
   } finally {
-    if ($null -ne $savedG) { $env:MEDIAGIT_GC_GRACE_SECS = $savedG } else { Remove-Item Env:\MEDIAGIT_GC_GRACE_SECS -EA SilentlyContinue }
-    if ($null -ne $savedR) { $env:MEDIAGIT_GC_REFLOG_HORIZON_DAYS = $savedR } else { Remove-Item Env:\MEDIAGIT_GC_REFLOG_HORIZON_DAYS -EA SilentlyContinue }
+    if ($null -ne $savedG) { $env:TAKEWHALE_GC_GRACE_SECS = $savedG } else { Remove-Item Env:\TAKEWHALE_GC_GRACE_SECS -EA SilentlyContinue }
+    if ($null -ne $savedR) { $env:TAKEWHALE_GC_REFLOG_HORIZON_DAYS = $savedR } else { Remove-Item Env:\TAKEWHALE_GC_REFLOG_HORIZON_DAYS -EA SilentlyContinue }
   }
 }

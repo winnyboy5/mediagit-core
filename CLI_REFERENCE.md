@@ -1,6 +1,6 @@
-# MediaGit CLI Reference
+# Takewhale CLI Reference
 
-Object IDs (OIDs) throughout MediaGit — commits, blobs, chunks — are **BLAKE3** hashes displayed as 64 lowercase hex characters.
+Object IDs (OIDs) throughout Takewhale — commits, blobs, chunks — are **BLAKE3** hashes displayed as 64 lowercase hex characters.
 
 This is an index. **[book/src/cli/](book/src/cli/README.md) is the canonical source** for
 per-command flags, examples, exit codes, and environment variables — see the linked page for
@@ -44,10 +44,10 @@ see [book/src/architecture/](book/src/architecture/README.md).
 | `clone` | Clone a remote repository | [book/src/cli/clone.md](book/src/cli/clone.md) |
 | `remote` | Manage remote repositories | [book/src/cli/remote.md](book/src/cli/remote.md) |
 | `fetch` | Fetch remote changes without merging. A plain `fetch` also lists branches made on the server since the last fetch (`+ New branch on server: <name>`) as tracking refs; they are not downloaded until used | [book/src/cli/fetch.md](book/src/cli/fetch.md) |
-| `push` | Push local commits to a remote. A new branch without an upstream fails with `no_upstream`; use `mediagit push -u <remote> <branch>` | [book/src/cli/push.md](book/src/cli/push.md) |
+| `push` | Push local commits to a remote. A new branch without an upstream fails with `no_upstream`; use `takewhale push -u <remote> <branch>` | [book/src/cli/push.md](book/src/cli/push.md) |
 | `pull` | Fetch and integrate remote changes | [book/src/cli/pull.md](book/src/cli/pull.md) |
 | `download` | Download a single file from a remote repository by path | [book/src/cli/download.md](book/src/cli/download.md) |
-| `auth` | Manage authentication with a MediaGit server | [book/src/cli/auth.md](book/src/cli/auth.md) |
+| `auth` | Manage authentication with a Takewhale server | [book/src/cli/auth.md](book/src/cli/auth.md) |
 
 ## Media & Sparse Checkout
 
@@ -74,7 +74,7 @@ off colour and human output and replaces them with one JSON envelope on stdout
 and NDJSON progress on stderr.
 
 ```
-mediagit -C <repo> --machine status
+takewhale -C <repo> --machine status
 ```
 
 **Envelope** (one line, contract version `v` = 1; bumped only on incompatible change):
@@ -89,7 +89,7 @@ mediagit -C <repo> --machine status
 error chain with URL credentials and query strings removed.
 
 A success envelope has `"gc_due":true` when an auto-gc scan came due during the
-command. The scan is not run; the caller runs `mediagit gc --auto` afterwards (the
+command. The scan is not run; the caller runs `takewhale gc --auto` afterwards (the
 desktop app does this in the background). The field is absent otherwise. Without
 `--machine`, the scan runs inside the command as before.
 
@@ -98,12 +98,12 @@ desktop app does this in the background). The field is absent otherwise. Without
 | `error.code` | Meaning | Exit |
 |--------------|---------|------|
 | `json_unsupported` | Only `completions`, which prints shell code and has no machine output | 2 |
-| `keychain_unavailable` | `remote add --token` or `--token-stdin` was refused because no OS keychain can be used (none present, or `MEDIAGIT_NO_KEYRING` is set) | 1 |
+| `keychain_unavailable` | `remote add --token` or `--token-stdin` was refused because no OS keychain can be used (none present, or `TAKEWHALE_NO_KEYRING` is set) | 1 |
 | `needs_input` | A prompt (passphrase, confirmation) was reached; collect the input and re-run with it supplied | 1 |
 | `invalid_args` | Flags combined wrongly, or a secret passed in argv under `--machine` (for example `show --output` without `<rev>:<path>`, `show --tree` with `<rev>:<path>`, `remote add --token`, `config set` of a secret with a value) | 1 |
-| `author_missing` | `commit`, `merge`, annotated `tag`, `revert` or `pull`'s merge commit has no author name and email (flag, `MEDIAGIT_AUTHOR_*` env vars, repository config and user config `~/.mediagitconfig` are all unset); also `lock create` and `unlock` (not `unlock --force`). Fix: `mediagit config set --global author.name ...` and `author.email ...` | 1 |
+| `author_missing` | `commit`, `merge`, annotated `tag`, `revert` or `pull`'s merge commit has no author name and email (flag, `TAKEWHALE_AUTHOR_*` env vars, repository config and user config `~/.takewhaleconfig` are all unset); also `lock create` and `unlock` (not `unlock --force`). Fix: `takewhale config set --global author.name ...` and `author.email ...` | 1 |
 | `would_overwrite` | A checkout, merge, pull, rebase, cherry-pick, revert or bisect step would overwrite or delete uncommitted work (a different file at the same path as one you added); nothing is written; `message` lists the paths. `reset --hard` discards instead | 1 |
-| `staged_changes` | A non-fast-forward merge, pull merge, rebase, cherry-pick or revert was asked to start while the index differs from HEAD; nothing is written; `message` lists the staged paths; commit them or run `mediagit reset <path>` | 1 |
+| `staged_changes` | A non-fast-forward merge, pull merge, rebase, cherry-pick or revert was asked to start while the index differs from HEAD; nothing is written; `message` lists the staged paths; commit them or run `takewhale reset <path>` | 1 |
 | `would_conflict` | `cherry-pick --onto <branch>` would conflict on that branch; nothing is written; `message` lists the paths. Switch to the branch and cherry-pick there to resolve | 1 |
 | `would_delete` | `restore` named files that are not in the source version, without `--delete-new`; nothing is changed; `message` lists them | 1 |
 | `empty_commit` | `cherry-pick` (including `--continue`) or `revert` would create a commit whose tree equals HEAD's; nothing is committed (`revert --no-commit` skips the check) | 1 |
@@ -120,9 +120,9 @@ desktop app does this in the background). The field is absent otherwise. Without
 | `file_in_use` | Another program holds the file (Windows sharing or lock violation, Unix busy) | 1 |
 | `already_exists` | A file or folder with that name exists | 1 |
 | `disk_full` | No space left on the disk | 1 |
-| `no_upstream` | `push` of a new branch (not `main` or `master`) that has no upstream; `message` ends with `mediagit push -u <remote> <branch>` | 1 |
+| `no_upstream` | `push` of a new branch (not `main` or `master`) that has no upstream; `message` ends with `takewhale push -u <remote> <branch>` | 1 |
 | `remote_missing` | `push`, `pull` or `fetch` named a remote that is not in the configuration | 1 |
-| `gc_running` | another `gc` holds `.mediagit/gc.lock` for more than 10 s (`gc --auto` skips instead) | 1 |
+| `gc_running` | another `gc` holds `.takewhale/gc.lock` for more than 10 s (`gc --auto` skips instead) | 1 |
 | `branch_not_found` | `branch switch` found the branch neither in the repository nor on the server | 1 |
 | `internal` | The program panicked (a bug); always exit 2 | 2 |
 | `error` | Any other failure; `message` is the full error chain | 1 |
@@ -176,7 +176,7 @@ prompts occur, into a zeroizing buffer; no confirmation re-type is asked. Withou
 the flag the prompt fails `needs_input` and stdin is left unread. Empty stdin is
 `invalid_args`. `--secret-stdin` on `key init`/`rotate-master`/`clone` selects a
 passphrase master even where an OS keychain exists (a key file named by
-`MEDIAGIT_ENCRYPTION_KEYFILE` still wins and leaves stdin unread); the envelope's
+`TAKEWHALE_ENCRYPTION_KEYFILE` still wins and leaves stdin unread); the envelope's
 `source` reports which master was used. A passphrase repository is unwrapped once
 per process, so `push`/`fetch`/`pull` read exactly one line. `key recover <CODE>` and `auth login --token/--api-key` are
 `invalid_args` in machine mode, because they put the secret in argv.
@@ -207,7 +207,7 @@ human output is `<type>\t<size>\t<path>` per entry. See `book/src/cli/remote.md`
 `--machine` data: `{reachable, status?, version?, reason?}` with `reason` one of `refused|timeout|dns|tls|other`. Exit 0 either way; a folder path or other scheme is `invalid_args`.
 
 Report types are generated for TypeScript into `ui/src/api/generated/` by
-`cargo test -p mediagit-cli`.
+`cargo test -p takewhale-cli`.
 
 ## See Also
 

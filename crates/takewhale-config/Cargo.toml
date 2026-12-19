@@ -1,0 +1,51 @@
+[package]
+name = "takewhale-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Configuration management system for Takewhale Core"
+# Not published to crates.io: distribution is cargo-dist binaries, Docker
+# images and GitHub releases. This also makes deny.toml's
+# `allow-wildcard-paths` apply to our own path deps (cargo-deny exempts
+# them only for non-public crates). Flip to `true` and add `version = ...`
+# beside every internal `path = ...` if crates.io publishing is turned on.
+publish = false
+
+[dependencies]
+# Serialization and Config
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+toml = { workspace = true }
+serde_yaml = "0.9"
+
+# Error Handling
+anyhow.workspace = true
+thiserror.workspace = true
+
+# Async Runtime
+tokio = { workspace = true, features = ["fs", "io-util"] }
+
+# Observability
+tracing.workspace = true
+
+# Utilities
+
+# Owner-only ACL for config.toml on Windows
+[target.'cfg(windows)'.dependencies]
+takewhale-security = { path = "../takewhale-security", default-features = false }
+
+# O_NONBLOCK, so opening a config that turned into a FIFO cannot block (#188)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

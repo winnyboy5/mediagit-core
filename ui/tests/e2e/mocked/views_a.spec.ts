@@ -5,10 +5,10 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 // W4b: the options behind "More options" in Sync, Welcome, Locks and Changes. Each option must reach the
 // mocked command with the right arguments; risky ones must ask first and default to the safe variant.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT, 'mg.changes.mode': JSON.stringify('flat') }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT, 'tw.changes.mode': JSON.stringify('flat') }
 const PUSHED = { remote: 'origin', result: 'pushed', ref_updates: [], skipped_up_to_date: 0, bytes_uploaded: 0, objects_sent: 0 }
 const PULLED = { remote: 'origin', branch: 'main', result: 'up_to_date', old_head: null, new_head: null, tracking_refs_updated: 0, bytes_downloaded: 0, objects_received: 0 }
-const TWO = { remotes: [{ name: 'origin', url: 'https://mediagit.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
+const TWO = { remotes: [{ name: 'origin', url: 'https://takewhale.studio.example/hero-film' }, { name: 'backup', url: 'https://backup.example/hero' }] }
 const THEMES = ['light', 'dark'] as const
 
 const check = (page: Page, name: string) => page.getByRole('checkbox', { name, exact: true })
@@ -17,7 +17,7 @@ const last = async (page: Page, cmd: string) => (await ipcCalls(page, cmd)).at(-
 async function sync(page: Page, theme: (typeof THEMES)[number] = 'light', commands: Record<string, unknown> = {}) {
   await mockIpc(page, {
     commands: healthy({ remote_list: fixture('remotes'), repo_fetch: fixture('fetch_ok'), repo_pull: PULLED, repo_push: PUSHED, ...commands }),
-    storage: { ...REPO, 'mg.theme': JSON.stringify(theme) },
+    storage: { ...REPO, 'tw.theme': JSON.stringify(theme) },
   })
   await page.goto('/#/sync', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { name: 'Sync', level: 2, exact: true })).toBeVisible()
@@ -206,7 +206,7 @@ test.describe('Sync: remote actions', () => {
 
 test.describe('Welcome: init and clone options', () => {
   test('new repository: first branch name', async ({ page }) => {
-    await mockIpc(page, { commands: healthy({ repo_init: { ok: true } }), dialog: '/repos/new', storage: { 'mg.recent': RECENT } })
+    await mockIpc(page, { commands: healthy({ repo_init: { ok: true } }), dialog: '/repos/new', storage: { 'tw.recent': RECENT } })
     await page.goto('/#/welcome')
     await page.getByRole('button', { name: /New repository/ }).click()
     const dlg = page.getByRole('dialog', { name: 'Create repository' })
@@ -221,7 +221,7 @@ test.describe('Welcome: init and clone options', () => {
   })
 
   test('clone: branch to check out', async ({ page }) => {
-    await mockIpc(page, { commands: healthy(), scripts: { repo_clone: fixture('clone_progress') }, storage: { 'mg.recent': RECENT } })
+    await mockIpc(page, { commands: healthy(), scripts: { repo_clone: fixture('clone_progress') }, storage: { 'tw.recent': RECENT } })
     await page.goto('/#/welcome')
     await page.getByRole('button', { name: /Clone/ }).click()
     const dlg = page.getByRole('dialog')
@@ -241,7 +241,7 @@ test.describe('Locks: remote and owner', () => {
     test(`remote picker and "lock as" reach the commands (${theme})`, async ({ page }) => {
       await mockIpc(page, {
         commands: healthy({ lock_list: fixture('locks'), remote_list: TWO, lock_create: { lock_id: 'l-9', path: 'a.wav', owner: 'ana', created_at: 1793000000 } }),
-        storage: { ...REPO, 'mg.theme': JSON.stringify(theme) },
+        storage: { ...REPO, 'tw.theme': JSON.stringify(theme) },
       })
       await page.goto('/#/locks')
       await expect(page.getByRole('heading', { name: 'Locks', level: 2 })).toBeVisible()
@@ -261,7 +261,7 @@ test.describe('Locks: remote and owner', () => {
   }
 
   test('unlock uses the chosen remote', async ({ page }) => {
-    await mockIpc(page, { commands: healthy({ lock_list: fixture('locks'), remote_list: TWO, lock_unlock: {} }), storage: { ...REPO, 'mg.lock.owner': JSON.stringify('Mira Okafor') } })
+    await mockIpc(page, { commands: healthy({ lock_list: fixture('locks'), remote_list: TWO, lock_unlock: {} }), storage: { ...REPO, 'tw.lock.owner': JSON.stringify('Mira Okafor') } })
     await page.goto('/#/locks')
     await page.getByRole('combobox', { name: 'Remote' }).click()
     await page.getByRole('option', { name: 'backup' }).click()
@@ -274,7 +274,7 @@ test.describe('Locks: remote and owner', () => {
 
 test.describe('Changes: staging, saving and unstaging options', () => {
   async function changes(page: Page, theme: (typeof THEMES)[number] = 'light', extra: Record<string, unknown> = {}) {
-    await mockIpc(page, { commands: healthy({ repo_add: { added: 2, modified: 0, deleted: 1, bytes: 0 }, repo_commit: { oid: 'abc', branch: 'main', summary: 'x' }, repo_unstage: {}, ...extra }), storage: { ...REPO, 'mg.theme': JSON.stringify(theme) } })
+    await mockIpc(page, { commands: healthy({ repo_add: { added: 2, modified: 0, deleted: 1, bytes: 0 }, repo_commit: { oid: 'abc', branch: 'main', summary: 'x' }, repo_unstage: {}, ...extra }), storage: { ...REPO, 'tw.theme': JSON.stringify(theme) } })
     await page.goto('/#/changes')
     await expect(page.getByRole('heading', { name: 'Changes', level: 2 })).toBeVisible()
   }

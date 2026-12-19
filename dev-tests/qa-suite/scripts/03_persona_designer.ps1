@@ -19,7 +19,7 @@ function Add-Row([string]$Scenario, [string]$StepName, [string]$Action, [string]
 
 function Test-FsckGate([string]$Scenario, [string]$Repo, [string[]]$ExtraArgs = @()) {
   $fsckArgs = @("fsck") + $ExtraArgs
-  $r = Invoke-MG $Repo $fsckArgs $Phase
+  $r = Invoke-TW $Repo $fsckArgs $Phase
   $status = if ($r.Exit -eq 0) { "PASS" } else { "FAIL" }
   $detail = $r.Out.Substring(0, [Math]::Min(200, $r.Out.Length))
   Add-Row $Scenario "fsck" ($fsckArgs -join " ") "exit 0" $r.Exit $status $r.Sec $detail
@@ -89,26 +89,26 @@ function Run-D1 {
   $hashes = @()
   for ($v = 1; $v -le 5; $v++) {
     if ($v -eq 1) { Copy-Item -LiteralPath $psd -Destination $dest -Force } else { Edit-BytesInPlace $dest (1000 + $v) }
-    $r1 = Invoke-MG $repo @("add", $dest) $Phase
-    $r2 = Invoke-MG $repo @("commit", "-m", "v$v") $Phase
+    $r1 = Invoke-TW $repo @("add", $dest) $Phase
+    $r2 = Invoke-TW $repo @("commit", "-m", "v$v") $Phase
     $status = if ($r2.Exit -eq 0) { "PASS" } else { "FAIL" }
     $hash = Get-CommitHash $r2.Out
     $hashes += $hash
-    $odbMB = Get-DirMB (Join-Path $repo ".mediagit")
+    $odbMB = Get-DirMB (Join-Path $repo ".takewhale")
     Add-Row $id "commit-v$v" "add+commit" "exit 0" $r2.Exit $status $r2.Sec "odb_mb=$odbMB hash=$hash"
   }
 
-  $log = Invoke-MG $repo @("log", "--oneline") $Phase
+  $log = Invoke-TW $repo @("log", "--oneline") $Phase
   $count = ($log.Out -split "`r?`n" | Where-Object { $_.Trim() -ne "" }).Count
   $status = if ($count -eq 5) { "PASS" } else { "FAIL" }
   Add-Row $id "log" "log --oneline" "5 commits" 0 $status $log.Sec "count=$count"
 
   if ($hashes.Count -eq 5 -and $hashes[3] -and $hashes[4]) {
-    $diff = Invoke-MG $repo @("diff", $hashes[3], $hashes[4]) $Phase
+    $diff = Invoke-TW $repo @("diff", $hashes[3], $hashes[4]) $Phase
     Add-Row $id "diff" "diff v4..v5" "exit 0" $diff.Exit $(if ($diff.Exit -eq 0) { "PASS" } else { "FAIL" }) $diff.Sec ""
   }
 
-  $show = Invoke-MG $repo @("show") $Phase
+  $show = Invoke-TW $repo @("show") $Phase
   Add-Row $id "show" "show HEAD" "exit 0" $show.Exit $(if ($show.Exit -eq 0) { "PASS" } else { "FAIL" }) $show.Sec ""
 
   Test-FsckGate $id $repo | Out-Null
@@ -125,42 +125,42 @@ function Run-D2 {
 
   $dest = Join-Path $repo "art.psd"
   Copy-Item -LiteralPath $psd -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "base") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "base") $Phase | Out-Null
 
-  Invoke-MG $repo @("branch", "create", "client-a") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "create", "client-b") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "client-a") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "client-b") $Phase | Out-Null
 
-  Invoke-MG $repo @("branch", "switch", "client-a") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "client-a") $Phase | Out-Null
   Edit-BytesInPlace $dest 201
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "client-a edit") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "client-a edit") $Phase | Out-Null
   $hashA = Get-QaHash $dest
   $sideA = Join-Path $QA.Work "designer-D2-client-a.bin"
   Copy-Item -LiteralPath $dest -Destination $sideA -Force
 
-  Invoke-MG $repo @("branch", "switch", "client-b") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "client-b") $Phase | Out-Null
   Edit-BytesInPlace $dest 202
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "client-b edit") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "client-b edit") $Phase | Out-Null
   $hashB = Get-QaHash $dest
   $sideB = Join-Path $QA.Work "designer-D2-client-b.bin"
   Copy-Item -LiteralPath $dest -Destination $sideB -Force
 
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
-  $m1 = Invoke-MG $repo @("merge", "client-a") $Phase
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
+  $m1 = Invoke-TW $repo @("merge", "client-a") $Phase
   Add-Row $id "merge-a" "merge client-a" "exit 0 (clean)" $m1.Exit $(if ($m1.Exit -eq 0) { "PASS" } else { "FAIL" }) $m1.Sec ""
 
-  $m2 = Invoke-MG $repo @("merge", "client-b") $Phase
+  $m2 = Invoke-TW $repo @("merge", "client-b") $Phase
   Add-Row $id "merge-b" "merge client-b" "exit 1 (conflict)" $m2.Exit $(if ($m2.Exit -ne 0) { "PASS" } else { "FAIL" }) $m2.Sec $m2.Out.Substring(0, [Math]::Min(200, $m2.Out.Length))
 
-  $st = Invoke-MG $repo @("status") $Phase
+  $st = Invoke-TW $repo @("status") $Phase
   # The expect column says "shows conflict"; until now nothing checked that, so
   # a status command that printed nothing about the conflict still passed.
   #
-  # Matched against MediaGit's actual wording, not git's. The first version of
+  # Matched against Takewhale's actual wording, not git's. The first version of
   # this assertion looked for "conflict"/"unmerged"/"both modified" and failed a
-  # perfectly correct status: MediaGit says "Merge in progress" and lists
+  # perfectly correct status: Takewhale says "Merge in progress" and lists
   # "Unresolved path(s)". Both halves are required, so a status that mentions
   # the merge but forgets to name the unresolved files still fails.
   $stShowsConflict = ($st.Out -match "(?i)merge in progress") -and `
@@ -171,21 +171,21 @@ function Run-D2 {
 
   # resolve by choosing client-b's version
   Copy-Item -LiteralPath $sideB -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  $mc = Invoke-MG $repo @("merge", "--continue") $Phase
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  $mc = Invoke-TW $repo @("merge", "--continue") $Phase
   Add-Row $id "resolve" "merge --continue-merge client-b" "exit 0" $mc.Exit $(if ($mc.Exit -eq 0) { "PASS" } else { "FAIL" }) $mc.Sec ""
 
   $resolvedHash = Get-QaHash $dest
   Assert-HashEq $id "resolved-is-b" $hashB $resolvedHash "resolved file should equal client-b bytes"
 
   # verify both branch versions still retrievable
-  Invoke-MG $repo @("branch", "switch", "client-a") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "client-a") $Phase | Out-Null
   Assert-HashEq $id "client-a-retrievable" $hashA (Get-QaHash $dest) "switch to client-a"
 
-  Invoke-MG $repo @("branch", "switch", "client-b") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "client-b") $Phase | Out-Null
   Assert-HashEq $id "client-b-retrievable" $hashB (Get-QaHash $dest) "switch to client-b"
 
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
   Test-FsckGate $id $repo | Out-Null
 }
 
@@ -200,22 +200,22 @@ function Run-D3 {
 
   $dest = Join-Path $repo "art.ai"
   Copy-Item -LiteralPath $ai -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "base") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "base") $Phase | Out-Null
   $headHash = Get-QaHash $dest
 
   Edit-BytesInPlace $dest 303
   $modifiedHash = Get-QaHash $dest
 
-  $sp = Invoke-MG $repo @("stash", "push", "-m", "wip-ai-edit") $Phase
+  $sp = Invoke-TW $repo @("stash", "push", "-m", "wip-ai-edit") $Phase
   Add-Row $id "stash-push" "stash push" "exit 0" $sp.Exit $(if ($sp.Exit -eq 0) { "PASS" } else { "FAIL" }) $sp.Sec ""
   Assert-HashEq $id "restored-to-head" $headHash (Get-QaHash $dest) "working tree after stash push"
 
-  Invoke-MG $repo @("branch", "create", "tmp-d3") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "switch", "tmp-d3") $Phase | Out-Null
-  Invoke-MG $repo @("branch", "switch", "main") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "create", "tmp-d3") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "tmp-d3") $Phase | Out-Null
+  Invoke-TW $repo @("branch", "switch", "main") $Phase | Out-Null
 
-  $pop = Invoke-MG $repo @("stash", "pop") $Phase
+  $pop = Invoke-TW $repo @("stash", "pop") $Phase
   Add-Row $id "stash-pop" "stash pop" "exit 0" $pop.Exit $(if ($pop.Exit -eq 0) { "PASS" } else { "FAIL" }) $pop.Sec ""
   Assert-HashEq $id "modified-returned" $modifiedHash (Get-QaHash $dest) "working tree after stash pop"
 
@@ -233,15 +233,15 @@ function Run-D4 {
 
   $dest = Join-Path $repo "logo.svg"
   Copy-Item -LiteralPath $svg -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "good") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "good") $Phase | Out-Null
   $goodHash = Get-QaHash $dest
 
   Edit-BytesInPlace $dest 404
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "bad change") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "bad change") $Phase | Out-Null
 
-  $rv = Invoke-MG $repo @("revert", "HEAD") $Phase
+  $rv = Invoke-TW $repo @("revert", "HEAD") $Phase
   Add-Row $id "revert" "revert HEAD" "exit 0" $rv.Exit $(if ($rv.Exit -eq 0) { "PASS" } else { "FAIL" }) $rv.Sec ""
   Assert-HashEq $id "reverted-matches-good" $goodHash (Get-QaHash $dest) "file after revert HEAD"
 
@@ -267,16 +267,16 @@ function Run-D5 {
 
   $dest = Join-Path $repo "release.svg"
   Copy-Item -LiteralPath $svg -Destination $dest -Force
-  Invoke-MG $repo @("add", $dest) $Phase | Out-Null
-  Invoke-MG $repo @("commit", "-m", "release payload") $Phase | Out-Null
+  Invoke-TW $repo @("add", $dest) $Phase | Out-Null
+  Invoke-TW $repo @("commit", "-m", "release payload") $Phase | Out-Null
 
-  $env:MEDIAGIT_SIGN = "1"
-  $env:MEDIAGIT_SIGN_KEY = $keyPath
+  $env:TAKEWHALE_SIGN = "1"
+  $env:TAKEWHALE_SIGN_KEY = $keyPath
   try {
-    $tc = Invoke-MG $repo @("tag", "create", "-a", "-m", "release v1.0", "v1.0") $Phase
-    Add-Row $id "tag-create" "tag create -a -m ... v1.0 (MEDIAGIT_SIGN=1)" "exit 0" $tc.Exit $(if ($tc.Exit -eq 0) { "PASS" } else { "FAIL" }) $tc.Sec ""
+    $tc = Invoke-TW $repo @("tag", "create", "-a", "-m", "release v1.0", "v1.0") $Phase
+    Add-Row $id "tag-create" "tag create -a -m ... v1.0 (TAKEWHALE_SIGN=1)" "exit 0" $tc.Exit $(if ($tc.Exit -eq 0) { "PASS" } else { "FAIL" }) $tc.Sec ""
 
-    $tv = Invoke-MG $repo @("tag", "verify", "v1.0") $Phase
+    $tv = Invoke-TW $repo @("tag", "verify", "v1.0") $Phase
     $tvPass = ($tv.Exit -eq 0) -and ($tv.Out -match "valid signature")
     Add-Row $id "tag-verify" "tag verify v1.0" "valid signature" $tv.Exit $(if ($tvPass) { "PASS" } else { "FAIL" }) $tv.Sec $tv.Out.Substring(0, [Math]::Min(150, $tv.Out.Length))
 
@@ -291,16 +291,16 @@ function Run-D5 {
     }
     if ($srv) {
       try {
-        Invoke-MG $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
-        $push = Invoke-MG $repo @("push", "-u", "origin", "main", "--tags") $Phase
+        Invoke-TW $repo @("remote", "add", "origin", $srv.Url) $Phase | Out-Null
+        $push = Invoke-TW $repo @("push", "-u", "origin", "main", "--tags") $Phase
         Add-Row $id "push" "push origin main --tags" "exit 0" $push.Exit $(if ($push.Exit -eq 0) { "PASS" } else { "FAIL" }) $push.Sec ""
 
         $cloneDir = Join-Path $QA.Work "designer-D5-clone"
         if (Test-Path $cloneDir) { Remove-Item -Recurse -Force $cloneDir }
-        $cl = Invoke-MG $null @("clone", $srv.Url, $cloneDir) $Phase
+        $cl = Invoke-TW $null @("clone", $srv.Url, $cloneDir) $Phase
         Add-Row $id "clone" "clone (fresh)" "exit 0" $cl.Exit $(if ($cl.Exit -eq 0) { "PASS" } else { "FAIL" }) $cl.Sec ""
 
-        $tv2 = Invoke-MG $cloneDir @("tag", "verify", "v1.0") $Phase
+        $tv2 = Invoke-TW $cloneDir @("tag", "verify", "v1.0") $Phase
         $tv2Pass = ($tv2.Exit -eq 0) -and ($tv2.Out -match "valid signature")
         Add-Row $id "clone-tag-verify" "tag verify v1.0 (clone)" "valid signature" $tv2.Exit $(if ($tv2Pass) { "PASS" } else { "FAIL" }) $tv2.Sec ""
 
@@ -313,8 +313,8 @@ function Run-D5 {
       Add-Row $id "clone" "clone (fresh)" "exit 0" 0 "SKIP" 0 "no server"
     }
   } finally {
-    Remove-Item Env:\MEDIAGIT_SIGN -EA SilentlyContinue
-    Remove-Item Env:\MEDIAGIT_SIGN_KEY -EA SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_SIGN -EA SilentlyContinue
+    Remove-Item Env:\TAKEWHALE_SIGN_KEY -EA SilentlyContinue
   }
 
   Test-FsckGate $id $repo | Out-Null

@@ -6,9 +6,9 @@ import { Recorder, closeTerm, workDir } from './rec'
 import { QA_SERVER, answerPicker, choose, clearLocalServers, dialogText, flat, go, localServer, openNewServerDialog, openRepo, serverDir, toWelcome, visibleErrors } from './gui'
 import { intCheck } from './integrity'
 
-// S-01..S-06: a local mediagit-server run from the app (Team > Server), then people, access, keys, repositories.
+// S-01..S-06: a local takewhale-server run from the app (Team > Server), then people, access, keys, repositories.
 // The server (named "QA local server") is made with its folder on "Use default" and is left running between cases. S-06 stops it at the end.
-// The harness starts the app with MEDIAGIT_DESKTOP_SERVER_DIR=work/app-server, which the app treats as its data root:
+// The harness starts the app with TAKEWHALE_DESKTOP_SERVER_DIR=work/app-server, which the app treats as its data root:
 // servers.json lives there and the default folder of a server is work/app-server/servers/<id>.
 // A folder inside a client repository is tried through the dialog (it must be refused); a valid custom folder is NOT made.
 const SRV = join(WORK, 'app-server')
@@ -16,7 +16,7 @@ const client = workDir('S-cli')
 const ADMIN = { user: 'qaadmin', email: 'qaadmin@example.test', pass: 'Qa-Live!2026-admin' }
 const ARTIST = { user: 'artist1', email: 'artist1@example.test', pass: 'Qa-Live!2026-artist' }
 const LEAD = { user: 'lead1', email: 'lead1@example.test', pass: 'Qa-Live!2026-lead' }
-const NOKEY = { MEDIAGIT_NO_KEYRING: '1' }
+const NOKEY = { TAKEWHALE_NO_KEYRING: '1' }
 
 const tab = async (page: Page, name: string) => { await page.getByLabel('Server pages').getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(1500) }
 const alerts = async (page: Page) => JSON.stringify(await visibleErrors(page)).slice(0, 500)
@@ -36,9 +36,9 @@ async function login(b: string, who: { user: string; pass: string }): Promise<{ 
   }
   return { status: 0, body: 'no login body shape was accepted' }
 }
-const as = (token: string) => ({ ...NOKEY, MEDIAGIT_TOKEN: token })
+const as = (token: string) => ({ ...NOKEY, TAKEWHALE_TOKEN: token })
 async function openServer(page: Page) {
-  if (existsSync(join(client, '.mediagit'))) { await toWelcome(page); await openRepo(page, client) }
+  if (existsSync(join(client, '.takewhale'))) { await toWelcome(page); await openRepo(page, client) }
   await go(page, 'team/server')
   await page.waitForTimeout(2500)
 }
@@ -74,7 +74,7 @@ test('S-01 Local server from the app: folder, set up, start, stop', async () => 
   await rec.step('Open Team > Server', () => openServer(page))
   const removed = await rec.step('Remove servers left by earlier cases (with their data), so this case starts from no server', () => clearLocalServers(page))
   rec.note(`servers removed before the case: ${removed}`)
-  const before = pidsOf('mediagit-server.exe')
+  const before = pidsOf('takewhale-server.exe')
   let l = await local(page)
   rec.check(l === null, 'on arrival the QA server does not exist yet', JSON.stringify(l))
   rec.note(`on arrival: local=${JSON.stringify(l)} | ${flat(await page.locator('#app').innerText()).slice(-500)}`)
@@ -94,7 +94,7 @@ test('S-01 Local server from the app: folder, set up, start, stop', async () => 
   rec.note(`folder inside a repository: ${inside}`)
   rec.check(await dlg.isVisible().catch(() => false) && (await dlg.getByRole('alert').count()) > 0, 'a folder inside a project is refused with a message in the dialog', inside)
   rec.check(!raw(inside), 'the refusal is in plain words', inside.slice(0, 300))
-  rec.check((await local(page)) === null && !existsSync(join(client, 'art', 'mediagit-server.toml')), 'no server was made, and nothing was written into the project folder', JSON.stringify(await local(page)))
+  rec.check((await local(page)) === null && !existsSync(join(client, 'art', 'takewhale-server.toml')), 'no server was made, and nothing was written into the project folder', JSON.stringify(await local(page)))
   await rec.step('Choose folder…: cancel the picker', async () => { const p0 = await folderText(); await answerPicker(page, null); await dlg.getByRole('button', { name: 'Choose folder…' }).click(); await page.waitForTimeout(1200); rec.check((await folderText()) === p0, 'cancel keeps the folder', `${p0} -> ${await folderText()}`) })
   await rec.step('Use default', async () => { const u = dlg.getByRole('button', { name: 'Use default' }); if (await u.isVisible()) { await u.click(); await page.waitForTimeout(400) } })
   rec.check(/default/i.test(await folderText()), 'Use default puts the folder back to the app default', await folderText())
@@ -119,10 +119,10 @@ test('S-01 Local server from the app: folder, set up, start, stop', async () => 
   const b = await base(page)
   rec.check(await up(b), `the address answers /health (${b})`)
   rec.check(/127\.0\.0\.1|localhost/.test(b) && l?.lan === false, 'it listens on this computer only by default', b)
-  const mine = pidsOf('mediagit-server.exe').filter((p) => !before.includes(p))
+  const mine = pidsOf('takewhale-server.exe').filter((p) => !before.includes(p))
   const SD = await serverDir(page, SRV)
   rec.note(`server process: ${mine.join(',')} | server folder ${SD} holds: ${existsSync(SD) ? readdirSync(SD).join(', ') : '(unreadable)'} | app data root holds: ${readdirSync(SRV).join(', ')}`)
-  rec.check(mine.length === 1, 'exactly one new mediagit-server process', String(mine.length))
+  rec.check(mine.length === 1, 'exactly one new takewhale-server process', String(mine.length))
   // The card reads "Checking…" while the sign-in probe runs; read it once that ends.
   await page.getByTestId('me-card').filter({ hasNotText: 'Checking' }).waitFor({ timeout: 30_000 }).catch(() => {})
   const me = flat(await page.getByTestId('me-card').innerText().catch(() => ''))
@@ -140,7 +140,7 @@ test('S-01 Local server from the app: folder, set up, start, stop', async () => 
   await rec.step('Stop server…, confirm', async () => { await page.getByRole('button', { name: 'Stop server…' }).click(); await page.waitForTimeout(500); await page.getByRole('button', { name: 'Stop server', exact: true }).click(); await page.waitForFunction(() => !!document.querySelector('[data-testid="local-state"].stopped') || /stopped|Stopped|not running/i.test((document.querySelector('[data-testid="local-state"]') as HTMLElement | null)?.innerText ?? ''), null, { timeout: 30_000 }).catch(() => {}) })
   rec.note(`stop took ${Date.now() - t1} ms; state ${JSON.stringify(await local(page))}`)
   rec.check(!(await up(b)), 'after Stop the address no longer answers')
-  rec.check(pidsOf('mediagit-server.exe').filter((p) => mine.includes(p)).length === 0, 'the server process is really gone')
+  rec.check(pidsOf('takewhale-server.exe').filter((p) => mine.includes(p)).length === 0, 'the server process is really gone')
   await rec.step('Tick "Let other computers on my network connect", then untick', async () => { const c = page.getByText('Let other computers on my network connect'); await c.click(); await page.waitForTimeout(800); rec.note(`lan ticked: ${JSON.stringify(await local(page))} | ${flat(await page.getByTestId('local-card').innerText()).slice(0, 300)}`); await c.click(); await page.waitForTimeout(800) })
   const t2 = Date.now()
   await rec.step('Start server', async () => { await page.getByRole('button', { name: 'Start server' }).click(); for (let i = 0; i < 100 && !(await up(b)); i++) await page.waitForTimeout(100) })
@@ -322,7 +322,7 @@ test('S-05 API keys: make, use, revoke', async () => {
   rec.note(`keys table: ${JSON.stringify(rows).replace(key, '<FULL KEY IN TABLE>')}`)
   rec.check(rows.some((r) => r.includes('build machine')) && !JSON.stringify(rows).includes(key), 'the key is listed by name, never in full')
   rec.check(!(await page.locator('#app').innerText()).includes(key), 'the key is nowhere on the page after Done')
-  const use = { ...NOKEY, MEDIAGIT_API_KEY: key }
+  const use = { ...NOKEY, TAKEWHALE_API_KEY: key }
   const kl = await rec.cli(client, ['auth', 'key', 'list', '--server', b], { env: use })
   rec.note(`CLI auth key list: exit ${kl.code} ${flat(kl.stdout + kl.stderr).slice(0, 300).replace(key, '<key>')}`)
   writeFileSync(join(client, 'notes.txt'), `key note ${Date.now()}\n`); await rec.cli(client, ['add', '--all'], { quietFrame: true }); await rec.cli(client, ['commit', '-m', 'pushed with a key'], { quietFrame: true })
@@ -330,7 +330,7 @@ test('S-05 API keys: make, use, revoke', async () => {
   rec.check(r.code === 0, 'a push with the API key works', flat(r.stdout + r.stderr).slice(-200))
   const who = await rec.cli(client, ['auth', 'whoami', '--server', b], { env: use })
   rec.check(who.code === 0 && who.stdout.includes(ADMIN.user), '`auth whoami` with the key is the admin', flat(who.stdout + who.stderr).slice(0, 200))
-  const leaks = [...filesWith(SRV, key), ...filesWith(join(WORK, 'logs'), key), ...filesWith(join(client, '.mediagit'), key), ...filesWith(join(WORK, 'app-server'), key)]
+  const leaks = [...filesWith(SRV, key), ...filesWith(join(WORK, 'logs'), key), ...filesWith(join(client, '.takewhale'), key), ...filesWith(join(WORK, 'app-server'), key)]
   rec.check(leaks.length === 0, 'the key is in no server file, client config or log', leaks.join(', '))
   await rec.step('Revoke…: cancel, then confirm', async () => {
     await page.getByRole('button', { name: 'Revoke key build machine' }).click(); await page.waitForTimeout(500); rec.note(`revoke dialog: ${await dialogText(page)}`)

@@ -1,4 +1,4 @@
-# S3-backend-only Docker Compose for MediaGit.
+# S3-backend-only Docker Compose for Takewhale.
 # Usage: docker compose -f docker-compose.minio.yml up -d
 #
 # Backed by SILO (https://silo.pgsty.com/), the Pigsty community fork of MinIO,
@@ -13,14 +13,14 @@
 # throughput floors are calibrated per-backend (baselines/scale.tsv).
 #
 # Service, container and volume names are deliberately still "minio": the A7
-# outage drill (07_abuse.ps1) stops and starts `mediagit-minio` by name, and
-# MG_QA_MINIO is the documented endpoint knob. Renaming them buys nothing and
+# outage drill (07_abuse.ps1) stops and starts `takewhale-minio` by name, and
+# TW_QA_MINIO is the documented endpoint knob. Renaming them buys nothing and
 # breaks a drill.
 
 services:
   minio:
     image: pgsty/silo:RELEASE.2026-08-06T00-00-00Z
-    container_name: mediagit-minio
+    container_name: takewhale-minio
     ports:
       - "9000:9000"      # S3 API
       - "9001:9001"      # Console UI
@@ -41,16 +41,16 @@ services:
 
   minio-init:
     image: pgsty/mc:RELEASE.2026-08-06T00-00-00Z
-    container_name: mediagit-minio-init
+    container_name: takewhale-minio-init
     depends_on:
       minio:
         condition: service_healthy
     entrypoint: >
       /bin/sh -c "
       mc alias set myminio http://minio:9000 minioadmin minioadmin;
-      mc mb myminio/mediagit-test --ignore-existing;
-      mc mb myminio/mediagit-repos --ignore-existing;
-      mc anonymous set download myminio/mediagit-test;
+      mc mb myminio/takewhale-test --ignore-existing;
+      mc mb myminio/takewhale-repos --ignore-existing;
+      mc anonymous set download myminio/takewhale-test;
       echo 'MinIO buckets created successfully!';
       "
 

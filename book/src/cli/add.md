@@ -1,16 +1,16 @@
-# mediagit add
+# takewhale add
 
 Add file contents to the staging area for the next commit.
 
 ## Synopsis
 
 ```bash
-mediagit add [OPTIONS] <PATH>...
+takewhale add [OPTIONS] <PATH>...
 ```
 
 ## Description
 
-Adds the current content of specified files to the staging area (index), preparing them for inclusion in the next commit. MediaGit automatically handles:
+Adds the current content of specified files to the staging area (index), preparing them for inclusion in the next commit. Takewhale automatically handles:
 
 - **Content deduplication**: Identical content stored only once
 - **Delta compression**: Efficient storage of file modifications
@@ -39,7 +39,7 @@ Stage additions and modifications but skip deleted files (do not stage deletions
 A deletion is decided by the exact name stored in the folder, so renaming a file
 by letter case only (`Hero.txt` to `hero.txt`) stages the old name as deleted on
 Windows and macOS too. A version holding two names that differ only by letter case
-cannot be saved; keep one name and run `mediagit add --all`.
+cannot be saved; keep one name and run `takewhale add --all`.
 
 ### `--dry-run`
 Show what would be added without actually adding files.
@@ -48,7 +48,7 @@ Show what would be added without actually adding files.
 Show detailed information about added files.
 
 ### `-f, --force`
-Add files even if they match `.mediagitignore` patterns.
+Add files even if they match `.takewhaleignore` patterns.
 
 ### `--no-chunking`
 Disable automatic chunking for large files.
@@ -66,13 +66,13 @@ Number of parallel worker threads (default: CPU count, max 8).
 
 ### Add single file
 ```bash
-$ mediagit add video.mp4
+$ takewhale add video.mp4
 ✓ Added video.mp4 (150.2 MB → 22.5 MB after compression)
 ```
 
 ### Add multiple files
 ```bash
-$ mediagit add image1.jpg image2.jpg video.mp4
+$ takewhale add image1.jpg image2.jpg video.mp4
 ✓ Added 3 files
   image1.jpg: 2.5 MB → 1.8 MB
   image2.jpg: 3.1 MB → 2.2 MB
@@ -82,7 +82,7 @@ $ mediagit add image1.jpg image2.jpg video.mp4
 
 ### Add entire directory
 ```bash
-$ mediagit add assets/
+$ takewhale add assets/
 ✓ Added 24 files from assets/
   Compression: 840.5 MB → 156.2 MB (81.4% savings)
   Deduplication: 3 files already exist
@@ -90,7 +90,7 @@ $ mediagit add assets/
 
 ### Add with glob pattern
 ```bash
-$ mediagit add "*.psd"
+$ takewhale add "*.psd"
 ✓ Added 5 PSD files
   total_design.psd: 450.2 MB → 89.1 MB
   header_mockup.psd: 120.5 MB → 28.3 MB
@@ -99,7 +99,7 @@ $ mediagit add "*.psd"
 
 ### Add all files
 ```bash
-$ mediagit add --all
+$ takewhale add --all
 ✓ Added 42 files, removed 3 deleted files
   New files: 35
   Modified files: 7
@@ -109,7 +109,7 @@ $ mediagit add --all
 
 ### Dry run
 ```bash
-$ mediagit add --dry-run *.mp4
+$ takewhale add --dry-run *.mp4
 Would add:
   video1.mp4 (150.2 MB)
   video2.mp4 (200.5 MB)
@@ -119,7 +119,7 @@ Total: 531.0 MB (estimated: 95.6 MB after compression)
 
 ### Verbose output
 ```bash
-$ mediagit add -v large_video.mp4
+$ takewhale add -v large_video.mp4
 Processing large_video.mp4...
   Size: 1.2 GB
   Chunks: 307 (4 MB each)
@@ -134,23 +134,23 @@ Processing large_video.mp4...
 
 ## Deduplication
 
-MediaGit automatically deduplicates content:
+Takewhale automatically deduplicates content:
 
 ```bash
-$ mediagit add copy1.jpg
+$ takewhale add copy1.jpg
 ✓ Added copy1.jpg (5.2 MB → 3.8 MB)
 
-$ mediagit add copy2.jpg
+$ takewhale add copy2.jpg
 ✓ Added copy2.jpg (5.2 MB → 0 bytes)
   ℹ File content identical to copy1.jpg (deduplicated)
 ```
 
 ## Large File Handling
 
-For files >100 MB, MediaGit provides progress indicators:
+For files >100 MB, Takewhale provides progress indicators:
 
 ```bash
-$ mediagit add huge_video.mov
+$ takewhale add huge_video.mov
 Adding huge_video.mov...
 [████████████████████] 100% | 4.2 GB / 4.2 GB | 45s
   Chunks processed: 1075/1075
@@ -160,15 +160,15 @@ Adding huge_video.mov...
 
 ## Staging Area Status
 
-View staged changes with `mediagit status`:
+View staged changes with `takewhale status`:
 
 ```bash
-$ mediagit add video.mp4 image.jpg
-$ mediagit status
+$ takewhale add video.mp4 image.jpg
+$ takewhale status
 On branch: main
 
 Changes to be committed:
-  (use "mediagit reset <file>..." to unstage)
+  (use "takewhale reset <file>..." to unstage)
         new file:   video.mp4
         new file:   image.jpg
 ```
@@ -190,17 +190,17 @@ checkout would recreate the file under a different name. The warning says so.
 Rename the file and add it again. Such a file still appears in `status` as
 untracked, so it is not silently left out. A symbolic link that points outside
 the repository is refused the same way, and the warning names the link; add a
-rule for it to `.mediagitignore` to stop the warning.
+rule for it to `.takewhaleignore` to stop the warning.
 
 ### Repositories that already hold an unsafe path
 
 Versions made by older releases may hold an absolute path (for example
 `//?/D:/work/file.txt`) or one containing `..`. `commit`, `merge`, `rebase`,
 `cherry-pick`, `revert` and `stash` refuse to build on such a version before they
-change anything, and the message names the path. Run `mediagit add --all`: it
+change anything, and the message names the path. Run `takewhale add --all`: it
 drops the bad entry and, if the file still exists, adds it again under its
 repo-relative path; then `commit`. If the bad path is only in the staging area,
-`mediagit reset -- PATH` also removes it. `add` names every path it replaced or
+`takewhale reset -- PATH` also removes it. `add` names every path it replaced or
 removed, even with `--quiet`, and says when the file is no longer in the working
 folder (the path is then just removed from the next version). With `--machine`
 the list is in `repaired_unsafe_paths`. The exit status stays 0 when the repair
@@ -213,24 +213,24 @@ version.
 ### Performance Tips
 
 - **Batch operations**: Add multiple files in one command for better performance
-- **Parallel processing**: MediaGit automatically uses multiple cores
+- **Parallel processing**: Takewhale automatically uses multiple cores
 - **Network optimization**: For remote backends, files are chunked and uploaded in parallel
 
 ### Storage Optimization
 
-MediaGit optimizes storage through:
+Takewhale optimizes storage through:
 
 1. **Content-addressable storage**: Identical content stored once
 2. **Compression**: Zstd or Brotli compression
 3. **Delta encoding**: Store differences for similar files
 4. **Chunking**: Efficient handling of large files
 
-## `.mediagitignore`
+## `.takewhaleignore`
 
-Create a `.mediagitignore` file in the repository root to prevent certain files from ever being staged. Uses the same glob syntax as `.gitignore`:
+Create a `.takewhaleignore` file in the repository root to prevent certain files from ever being staged. Uses the same glob syntax as `.gitignore`:
 
 ```
-# .mediagitignore
+# .takewhaleignore
 
 # Ignore temporary files
 *.tmp
@@ -253,27 +253,27 @@ Thumbs.db
 ### Ignoring files example
 
 ```bash
-$ cat .mediagitignore
+$ cat .takewhaleignore
 *.tmp
 build/
 
-$ mediagit add --all
+$ takewhale add --all
 ✓ Staged 5 file(s)
 # file.tmp and build/ contents silently skipped
 
-$ mediagit add --all --verbose
+$ takewhale add --all --verbose
 ✓ Staged 5 file(s)
-  ignored (.mediagitignore): file.tmp
-  ignored (.mediagitignore): build/output.bin
+  ignored (.takewhaleignore): file.tmp
+  ignored (.takewhaleignore): build/output.bin
 ```
 
 ### Force-adding an ignored file
 
 ```bash
-$ mediagit add important.tmp
-Warning: 'important.tmp' is ignored by .mediagitignore — use --force to override
+$ takewhale add important.tmp
+Warning: 'important.tmp' is ignored by .takewhaleignore — use --force to override
 
-$ mediagit add --force important.tmp
+$ takewhale add --force important.tmp
 ✓ Staged 1 file(s)
 ```
 
@@ -291,6 +291,6 @@ Accepted by this command in addition to the options above.
 | `-V`, `--version` | Print version |
 ## See Also
 
-- [mediagit status](./status.md) - Show the working tree status
-- [mediagit commit](./commit.md) - Record changes to the repository
-- [mediagit diff](./diff.md) - Show changes between commits
+- [takewhale status](./status.md) - Show the working tree status
+- [takewhale commit](./commit.md) - Record changes to the repository
+- [takewhale diff](./diff.md) - Show changes between commits

@@ -6,7 +6,7 @@ import { fixture, healthy, ipcCalls, mockIpc, RECENT } from './ipc-mock'
 // key rotate-master is reachable. Each test opens the disclosure, sets the option and
 // checks the exact arguments the mocked command receives.
 
-const REPO = { 'mg.repo': JSON.stringify('/repos/hero-film'), 'mg.recent': RECENT }
+const REPO = { 'tw.repo': JSON.stringify('/repos/hero-film'), 'tw.recent': RECENT }
 const PW = 'Zebra-pw-Quiet-91!'
 const calls = async (page: Page, cmd: string) => (await ipcCalls(page, cmd)).map((c) => c.args)
 const polled = (page: Page, cmd: string) => expect.poll(async () => (await ipcCalls(page, cmd)).length)
@@ -313,7 +313,7 @@ test.describe('Security: account and key options', () => {
     await sboot(page, OUT, undefined, { auth_register: { action: 'register' } })
     await page.getByRole('button', { name: 'Create account…' }).click()
     const dlg = page.getByRole('dialog', { name: 'Create account' })
-    await dlg.getByLabel('Server address (optional)').fill('https://mediagit.studio.example')
+    await dlg.getByLabel('Server address (optional)').fill('https://takewhale.studio.example')
     await dlg.getByLabel('Username').fill('lena')
     await dlg.getByLabel('Email').fill('lena@studio.example')
     await dlg.getByLabel('Password', { exact: true }).fill(PW)
@@ -324,7 +324,7 @@ test.describe('Security: account and key options', () => {
     await dlg.getByLabel('Repeat password').fill(PW)
     await dlg.getByRole('button', { name: 'Create account' }).click()
     await polled(page, 'auth_register').toBe(1)
-    expect((await calls(page, 'auth_register'))[0]).toEqual({ repo: '/repos/hero-film', server: 'https://mediagit.studio.example', username: 'lena', email: 'lena@studio.example', password: PW })
+    expect((await calls(page, 'auth_register'))[0]).toEqual({ repo: '/repos/hero-film', server: 'https://takewhale.studio.example', username: 'lena', email: 'lena@studio.example', password: PW })
     expect(await seen(page)).not.toContain(PW)
   })
 
