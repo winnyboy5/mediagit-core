@@ -77,7 +77,7 @@ pub fn init_tracing_with_config(config: LogConfig) -> Result<(), LogError> {
                 .with_span_events(FmtSpan::ACTIVE);
             // No `.pretty()`: it prints `at file:line` source locations, which
             // are noise for a user. Colour only when the stream is a terminal.
-            let ansi = config.use_color && stream_is_terminal(&config.output);
+            let ansi = colour_on(&config);
 
             if config.use_timestamps {
                 registry
@@ -104,7 +104,7 @@ pub fn init_tracing_with_config(config: LogConfig) -> Result<(), LogError> {
                 .with(
                     fmt::layer()
                         .with_writer(get_writer(&config.output))
-                        .with_ansi(stream_is_terminal(&config.output)),
+                        .with_ansi(colour_on(&config)),
                 )
                 .init();
         }
@@ -119,7 +119,7 @@ pub fn init_tracing_with_config(config: LogConfig) -> Result<(), LogError> {
 
             // As for Pretty: colour only when the stream is a terminal, so a
             // pipe or a log file never gets escape codes.
-            let ansi = config.use_color && stream_is_terminal(&config.output);
+            let ansi = colour_on(&config);
             if config.use_timestamps {
                 registry
                     .with(layer.with_timer(fmt::time::SystemTime).with_ansi(ansi))
@@ -148,6 +148,21 @@ pub fn init_tracing_with_config(config: LogConfig) -> Result<(), LogError> {
     }
 
     Ok(())
+}
+
+/// Whether log lines carry ANSI colour (#187): only on a real terminal, only
+/// when the config allows it, and never when `NO_COLOR` is set to anything
+/// non-empty (<https://no-color.org>).
+fn colour_on(config: &LogConfig) -> bool {
+    colour_allowed(
+        config.use_color,
+        std::env::var_os("NO_COLOR").as_deref(),
+        stream_is_terminal(&config.output),
+    )
+}
+
+fn colour_allowed(use_color: bool, no_color: Option<&std::ffi::OsStr>, terminal: bool) -> bool {
+    use_color && terminal && no_color.is_none_or(|v| v.is_empty())
 }
 
 fn stream_is_terminal(output: &LogOutput) -> bool {
@@ -218,6 +233,21 @@ mod tests {
         // Test just the filter parsing logic
         let result = build_env_filter(&LogConfig::new().with_level("debug"));
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn no_color_turns_colour_off() {
+        use std::ffi::OsStr;
+        assert!(colour_allowed(true, None, true));
+        assert!(!colour_allowed(true, Some(OsStr::new("1")), true));
+        assert!(!colour_allowed(true, Some(OsStr::new("anything")), true));
+        // An empty NO_COLOR does not count, per no-color.org.
+        assert!(colour_allowed(true, Some(OsStr::new("")), true));
+        assert!(
+            !colour_allowed(true, None, false),
+            "never colour a pipe or file"
+        );
+        assert!(!colour_allowed(false, None, true), "--color never wins");
     }
 
     #[test]
