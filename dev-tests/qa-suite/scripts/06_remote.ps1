@@ -2,7 +2,7 @@
 # Generalizes dev-tests\standalone-deep-v11\scripts\run_remote.ps1 onto the qa-suite contract.
 # For each backend in $QA.Backends: start a per-run takewhale-server (scripts\lib\remote.ps1),
 # push a mixed fixture set, clone, hash-parity, fetch, pull, single-file download, branch
-# delete on remote, tag push/pull. Missing credentials -> backend recorded as SKIP, phase
+# delete on remote, tag push/pull, partial clone (#154). Missing credentials -> backend recorded as SKIP, phase
 # still passes; any parity/op failure on a non-skipped backend fails the phase.
 #
 # Output: $QA.Logs\remote_results.tsv (backend, op, sizeMB, sec, MBps, parity, detail)
@@ -253,6 +253,82 @@ foreach ($backend in $QA.Backends) {
     $tags = (Invoke-TW $CL3 @("tag", "list") $Phase).Out
     $tagOk = ($tags -match "qa-tag-$backend") -and ($tags -match "qa-ann-$backend")
     Rec $backend "tag-push-pull" "" $r.Sec (($r.Exit -eq 0) -and $tagOk) "light+annotated-visible-in-clone=$tagOk"
+
+    # -- partial clone (#154): one version stored, older ones on demand --
+    # The cargo e2e tests cover this against a local test server; this pass runs the
+    # release binaries against every backend, where large files come from cloud packs
+    # and presigned URLs. Three 12 MB versions of one file; the partial clone must hold
+    # about one of them, restore an older one byte for byte, keep a fetch from
+    # downloading new large files, push without downloading, and pass fsck.
+    $scene = Join-Path $SRC "gen\scene.bin"
+    $sceneHash = @()
+    # Count only the commits that landed, so the reset below goes back exactly that far.
+    $made = 0
+    foreach ($v in 1..3) {
+      New-QaBinaryFixture $scene 12 (61100 + $v)
+      $sceneHash += Get-QaHash $scene
+      Invoke-TW $SRC @("add", "gen\scene.bin") $Phase | Out-Null
+      if ((Invoke-TW $SRC @("commit", "-m", "partial v$v $backend") $Phase).Exit -eq 0) { $made++ }
+    }
+    $r = Invoke-TW $SRC @("push", "origin") $Phase -TimeoutSec 1200
+    if ($r.Exit -ne 0) {
+      Rec $backend "partial-setup" "" $r.Sec $false "push of the scene versions failed: exit=$($r.Exit)"
+    } else {
+      $FULL = Join-Path $QA.Work "remote-full-$backend"
+      $PC = Join-Path $QA.Work "remote-partial-$backend"
+      foreach ($d in @($FULL, $PC)) { if (Test-Path $d) { Remove-Item -Recurse -Force $d } }
+      $fullExit = (Invoke-TW $null @("clone", $srv.Url, $FULL) $Phase -TimeoutSec 3600).Exit
+      $r = Invoke-TW $null @("clone", "--partial", $srv.Url, $PC) $Phase -TimeoutSec 3600
+      $pcOk = ($r.Exit -eq 0) -and (Test-Path $PC)
+      $fullMB = Get-DirMB (Join-Path $FULL ".takewhale")
+      $pcMB = Get-DirMB (Join-Path $PC ".takewhale")
+      $mism = -1
+      if ($pcOk) { $mism = (Compare-Object (Get-QaTreeHashes $SRC) (Get-QaTreeHashes $PC) | Measure-Object).Count }
+      # The full clone stores all three versions; the partial clone must be at least
+      # 18 MB smaller (it lacks two 12 MB versions, less some slack for compression).
+      $smaller = $pcOk -and (($fullMB - $pcMB) -ge 18)
+      Rec $backend "partial-clone" $pcMB $r.Sec ($pcOk -and ($mism -eq 0) -and $smaller) `
+        "exit=$($r.Exit) mismatches=$mism partialMB=$pcMB fullMB=$fullMB full-clone-exit=$fullExit"
+
+      if ($pcOk) {
+        $r = Invoke-TW $PC @("restore", "--source", "HEAD~2", "-y", "gen\scene.bin") $Phase -TimeoutSec 1200
+        $v1Ok = (Get-QaHash (Join-Path $PC "gen\scene.bin")) -eq $sceneHash[0]
+        $backExit = (Invoke-TW $PC @("restore", "--source", "HEAD", "-y", "gen\scene.bin") $Phase).Exit
+        Rec $backend "partial-restore-old" 12 $r.Sec (($r.Exit -eq 0) -and $v1Ok -and ($backExit -eq 0)) `
+          "exit=$($r.Exit) v1-hash-ok=$v1Ok restore-back-exit=$backExit"
+
+        New-QaBinaryFixture $scene 12 61104
+        $v4Hash = Get-QaHash $scene
+        Invoke-TW $SRC @("add", "gen\scene.bin") $Phase | Out-Null
+        if ((Invoke-TW $SRC @("commit", "-m", "partial v4 $backend") $Phase).Exit -eq 0) { $made++ }
+        $v4PushOk = (Invoke-TW $SRC @("push", "origin") $Phase -TimeoutSec 1200).Exit -eq 0
+        $before = Get-DirMB (Join-Path $PC ".takewhale")
+        $r = Invoke-TW $PC @("fetch", "origin") $Phase -TimeoutSec 1200
+        $grew = [math]::Round((Get-DirMB (Join-Path $PC ".takewhale")) - $before, 2)
+        Rec $backend "partial-fetch" "" $r.Sec ($v4PushOk -and ($r.Exit -eq 0) -and ($grew -lt 4)) `
+          "exit=$($r.Exit) v4-push-ok=$v4PushOk grewMB=$grew (v4 must stay on the server)"
+        $r = Invoke-TW $PC @("pull") $Phase -TimeoutSec 1200
+        $v4Ok = (Get-QaHash (Join-Path $PC "gen\scene.bin")) -eq $v4Hash
+        Rec $backend "partial-pull" 12 $r.Sec (($r.Exit -eq 0) -and $v4Ok) "exit=$($r.Exit) v4-hash-ok=$v4Ok"
+
+        Invoke-TW $PC @("branch", "create", "qa-partial-$backend") $Phase | Out-Null
+        Invoke-TW $PC @("branch", "switch", "qa-partial-$backend") $Phase | Out-Null
+        Set-Content -Path (Join-Path $PC "partial-note.txt") -Value "from a partial clone" -Encoding ascii
+        Invoke-TW $PC @("add", "partial-note.txt") $Phase | Out-Null
+        Invoke-TW $PC @("commit", "-m", "partial push $backend") $Phase | Out-Null
+        $before = Get-DirMB (Join-Path $PC ".takewhale")
+        $r = Invoke-TW $PC @("push", "-u", "origin", "qa-partial-$backend") $Phase -TimeoutSec 1200
+        $grew = [math]::Round((Get-DirMB (Join-Path $PC ".takewhale")) - $before, 2)
+        Rec $backend "partial-push" "" $r.Sec (($r.Exit -eq 0) -and ($grew -lt 4)) "exit=$($r.Exit) grewMB=$grew (older versions must not download)"
+
+        $r = Invoke-TW $PC @("fsck") $Phase -TimeoutSec 1200
+        $counted = $r.Out -match 'not downloaded yet \(partial clone\): [1-9]'
+        Rec $backend "partial-fsck" "" $r.Sec (($r.Exit -eq 0) -and $counted) "exit=$($r.Exit) promised-counted=$counted"
+      }
+    }
+    # back to the incremental commit: drop the scene commits made above
+    Invoke-TW $SRC @("reset", "--hard", "HEAD~$made") $Phase | Out-Null
+    Remove-Item $scene -Force -ErrorAction SilentlyContinue
 
     # -- reset source for the next backend: drop the incremental commit/tag/branch state --
     Invoke-TW $SRC @("reset", "--hard", "HEAD~1") $Phase | Out-Null
