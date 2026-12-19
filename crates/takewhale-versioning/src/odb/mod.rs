@@ -1033,6 +1033,10 @@ pub struct ObjectDatabase {
     /// Bytes of base + result a `deltas/` blob read may hold at once, shared
     /// by every clone (`DECODE_BUDGET_BYTES`).
     decode_budget: chunks::InflightBudget,
+
+    /// #154: where a partial clone's promised objects come from. `None` (the
+    /// default, and always on the server) keeps every read exactly as before.
+    fetcher: Option<Arc<dyn ObjectFetcher>>,
 }
 
 /// Total bytes of base + result that concurrent `deltas/` reads of large
@@ -1059,6 +1063,7 @@ impl Clone for ObjectDatabase {
             delta_written_pairs: self.delta_written_pairs.clone(),
             pack_membership: self.pack_membership.clone(),
             decode_budget: self.decode_budget.clone(),
+            fetcher: self.fetcher.clone(),
         }
     }
 }
@@ -1082,7 +1087,21 @@ pub trait ChunkSource: Send + Sync {
     async fn fetch_full_chunk(&self, id: &Oid) -> anyhow::Result<Option<Vec<u8>>>;
 }
 
+/// #154: downloads whole objects a partial clone knows about but does not hold
+/// yet (a promised object) into this store, through the normal download path
+/// with all its checks. Installed only by the CLI in a partial repository.
+#[async_trait::async_trait]
+pub trait ObjectFetcher: Send + Sync {
+    /// Fetch `oids` into this store. Ids already present may be skipped.
+    ///
+    /// Each fetched object must arrive whole: a chunked file with its manifest
+    /// and every chunk, a delta with its whole base chain. The read paths fetch
+    /// only the object asked for, never the pieces a present object refers to.
+    async fn fetch(&self, oids: &[Oid]) -> anyhow::Result<()>;
+}
+
 mod pack_locator;
+mod promised;
 use pack_locator::{PackLocation, PackLocator};
 pub(crate) mod chunks;
 pub(crate) mod core;

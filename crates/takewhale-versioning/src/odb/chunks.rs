@@ -2459,7 +2459,7 @@ impl ObjectDatabase {
     }
 
     /// Pick up packs written since the locator was built (e.g. by another process).
-    async fn refresh_pack_locator(&self) -> anyhow::Result<()> {
+    pub(super) async fn refresh_pack_locator(&self) -> anyhow::Result<()> {
         let mut guard = self.pack_membership.write().await;
         let mut locator = guard.take().unwrap_or_default();
         let result = self.index_new_packs(&mut locator).await;
@@ -2712,6 +2712,11 @@ impl ObjectDatabase {
         // Check for chunk manifest (use to_hex() for consistent storage paths)
         let manifest_key = format!("manifests/{}", oid.to_hex());
 
+        // #154: fetch a promised object before deciding how to read it, or a
+        // promised large file would be read whole into memory below.
+        if self.has_fetcher() && !self.storage.exists(&manifest_key).await? {
+            self.fetch_if_absent(oid).await?;
+        }
         if !self.storage.exists(&manifest_key).await? {
             // NON-CHUNKED OBJECT: Read and write normally
             let data = self.read(oid).await?;
@@ -2885,9 +2890,28 @@ impl ObjectDatabase {
     /// # }
     /// ```
     pub async fn read(&self, oid: &Oid) -> anyhow::Result<Vec<u8>> {
-        self.read_impl(oid, false)
+        self.read_fetching(oid, false)
             .await?
             .ok_or_else(|| anyhow::anyhow!("object {oid} is large"))
+    }
+
+    /// `read_impl`, and in a partial clone (#154) one fetch and retry when the
+    /// object is absent. Only the error path pays for the absence check.
+    async fn read_fetching(
+        &self,
+        oid: &Oid,
+        refuse_large: bool,
+    ) -> anyhow::Result<Option<Vec<u8>>> {
+        match self.read_impl(oid, refuse_large).await {
+            Err(e) if self.has_fetcher() && !self.exists(oid).await.unwrap_or(true) => {
+                if let Err(f) = self.fetch_if_absent(oid).await {
+                    tracing::debug!(oid = %oid, read_error = %e, "promised object fetch failed");
+                    return Err(f);
+                }
+                self.read_impl(oid, refuse_large).await
+            }
+            other => other,
+        }
     }
 
     /// Run `fut`, a pass that reads each object once (gc, fsck, the
@@ -2910,7 +2934,13 @@ impl ObjectDatabase {
     /// the probes `read` makes, so a walk that needs both the answer and the
     /// bytes of ordinary objects pays for them once.
     pub async fn read_unless_large(&self, oid: &Oid) -> anyhow::Result<Option<Vec<u8>>> {
-        self.read_impl(oid, true).await
+        match self.read_impl(oid, true).await {
+            // #154: a partial clone leaves out only large files, so an absent
+            // object there is a large leaf. Answer that without downloading it
+            // (gc walks remote history with this).
+            Err(_) if self.has_fetcher() && !self.exists(oid).await.unwrap_or(true) => Ok(None),
+            other => other,
+        }
     }
 
     async fn read_impl(&self, oid: &Oid, refuse_large: bool) -> anyhow::Result<Option<Vec<u8>>> {
@@ -3112,6 +3142,9 @@ impl ObjectDatabase {
         if let Some(cached) = self.cache.get(oid).await {
             return Ok(cached.len());
         }
+        // #154: a promised large file is fetched before it is measured, or the
+        // whole-object read at the end would load it into memory.
+        self.fetch_if_absent(oid).await?;
 
         // For chunked objects, read the manifest to get size without
         // reconstructing the entire file (avoids loading multi-GB files)
@@ -3143,6 +3176,15 @@ impl ObjectDatabase {
     /// without loading them fully into memory.
     pub async fn is_chunked(&self, oid: &Oid) -> anyhow::Result<bool> {
         let manifest_key = format!("manifests/{}", oid.to_hex());
+        if self.storage.exists(&manifest_key).await? {
+            return Ok(true);
+        }
+        // #154: an absent object in a partial clone may be a promised large
+        // file; fetch it so it is never taken for a small one.
+        if !self.has_fetcher() {
+            return Ok(false);
+        }
+        self.fetch_if_absent(oid).await?;
         self.storage.exists(&manifest_key).await
     }
 
@@ -3191,7 +3233,15 @@ impl ObjectDatabase {
         let manifest_key = format!("manifests/{}", oid.to_hex());
 
         if !self.storage.exists(&manifest_key).await? {
-            return Ok(None);
+            // #154: callers take None to mean "small object" and read it
+            // whole, so a promised large file is fetched before answering.
+            if !self.has_fetcher() {
+                return Ok(None);
+            }
+            self.fetch_if_absent(oid).await?;
+            if !self.storage.exists(&manifest_key).await? {
+                return Ok(None);
+            }
         }
 
         let manifest_data = self.storage.get(&manifest_key).await?;
@@ -3307,6 +3357,12 @@ impl ObjectDatabase {
         let manifest_key = format!("manifests/{}", oid.to_hex());
         if self.storage.exists(&manifest_key).await.unwrap_or(false) {
             debug!(oid = %oid, "Skipping seed_similarity_from_blob: chunked object");
+            return Ok(());
+        }
+        // #154: seeding is best-effort; never download an absent old version
+        // of a file (it may be a promised large one) just to sample it.
+        if self.has_fetcher() && !self.exists(oid).await.unwrap_or(false) {
+            debug!(oid = %oid, "Skipping seed_similarity_from_blob: not stored locally");
             return Ok(());
         }
         let data = self.read(oid).await?;

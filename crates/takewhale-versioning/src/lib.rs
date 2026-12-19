@@ -75,6 +75,7 @@ mod object;
 mod odb;
 mod oid;
 mod pack;
+pub mod partial;
 pub mod reachability;
 mod reflog;
 mod refs;
@@ -119,7 +120,7 @@ pub use merge::{
 };
 pub use metrics::OdbMetrics;
 pub use object::ObjectType;
-pub use odb::{CHUNKED_ZP_MAX_DEPTH, ChunkSource, ObjectDatabase, RepackStats};
+pub use odb::{CHUNKED_ZP_MAX_DEPTH, ChunkSource, ObjectDatabase, ObjectFetcher, RepackStats};
 pub use oid::{Oid, StorageKey};
 pub use pack::{
     DEFAULT_PACK_BYTES, DEFAULT_PACK_CHUNKS, PackHeader, PackIndex, PackKind, PackMetadata,

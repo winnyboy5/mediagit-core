@@ -84,6 +84,7 @@ impl ObjectDatabase {
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
             decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
+            fetcher: None,
         }
     }
 
@@ -132,6 +133,7 @@ impl ObjectDatabase {
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
             decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
+            fetcher: None,
         }
     }
 
@@ -166,6 +168,7 @@ impl ObjectDatabase {
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
             decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
+            fetcher: None,
         }
     }
 
@@ -237,6 +240,7 @@ impl ObjectDatabase {
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
             decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
+            fetcher: None,
         }
     }
 
@@ -274,6 +278,7 @@ impl ObjectDatabase {
             delta_written_pairs: Arc::new(Mutex::new(crate::odb::DeltaGraph::default())),
             pack_membership: Arc::new(RwLock::new(None)),
             decode_budget: chunks::InflightBudget::new(DECODE_BUDGET_BYTES),
+            fetcher: None,
         }
     }
 

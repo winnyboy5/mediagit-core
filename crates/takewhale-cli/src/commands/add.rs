@@ -1128,7 +1128,13 @@ impl AddCmd {
 
         // Seed similarity detector from previous version (manifest for chunked, blob for small)
         let mut positional = None;
-        if let Some(head_oid) = head_files.get(&relative_path) {
+        // #154: in a partial clone the previous version may be promised, not
+        // stored; seeding is best-effort, so never download it just to seed.
+        let head_oid = match head_files.get(&relative_path) {
+            Some(oid) if odb.fetches_promised() && !odb.exists(oid).await.unwrap_or(false) => None,
+            other => other,
+        };
+        if let Some(head_oid) = head_oid {
             match odb.get_chunk_manifest(head_oid).await {
                 Ok(Some(old_manifest)) => {
                     let _ = odb.seed_similarity_from_manifest(&old_manifest).await;
